@@ -8,6 +8,11 @@ import { groupExamples, type ExampleEntry } from "@shared/examples";
 import { TOOL_PANELS, panelCommand } from "@shared/panels";
 
 const isMac = process.platform === "darwin";
+/**
+ * Reload and Toggle Developer Tools: in development only, or with BRICKED_DEVTOOLS=1 (to look
+ * into a problem in a released build). Reloading would throw away the open documents unasked.
+ */
+const developer = () => !app.isPackaged || process.env.BRICKED_DEVTOOLS === "1";
 
 export interface MenuActions {
   send(command: MenuCommand): void;
@@ -183,9 +188,7 @@ function render(): void {
         item("Add 3D View", "add-view"),
         { label: "Panels", submenu: TOOL_PANELS.map((p) => item(p.title, panelCommand(p.id))) },
         item("Reset Layout", "reset-layout"),
-        { type: "separator" },
-        { role: "reload" },
-        { role: "toggleDevTools" },
+        ...(developer() ? [{ type: "separator" } as const, { role: "reload" } as const, { role: "toggleDevTools" } as const] : []),
         // On a Mac the system adds Enter Full Screen to the View menu itself: ours would be a second one.
         ...(isMac ? [] : [{ type: "separator" } as const, { role: "togglefullscreen" } as const]),
       ],

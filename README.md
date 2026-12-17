@@ -51,6 +51,8 @@ The **Release** workflow (`.github/workflows/release.yml`) makes release builds 
 2. The workflow stops if the tag doesn't match `package.json`'s version. Otherwise it builds each platform on its own runner, typechecking first.
 3. The DMGs and zips, the Windows installer, and the AppImages and `.tar.gz` archives go on a **draft** release for the tag, with notes made from the commits since the last release. A tag with a suffix, such as `v0.1.0-beta`, makes a pre-release. Check it, then publish it on GitHub. Running it again for the same tag replaces the packages.
 
+Packaged builds leave **View > Reload** and **Toggle Developer Tools** out of the menu, as reloading would throw away the open documents without asking. Start the app with `BRICKED_DEVTOOLS=1` to get them back, to look into a problem.
+
 The packages carry no LDraw library: on first launch BrickEd asks for the folder holding `complete.zip`. They include Rebrickable's data when `resources/rebrickable/all_downloads.zip` is there as they're built, so packages built from a clone, or by the workflow, go without it.
 
 ### Updates
