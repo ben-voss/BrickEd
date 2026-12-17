@@ -242,6 +242,46 @@ test("a row's menu moves the selection to the top or bottom of its step, when it
   expect(errors).toEqual([]);
 });
 
+test("moving the selection to the top or bottom of its step scrolls the list to follow it", async ({ page }) => {
+  const errors = await openModel(page, "pyramid50");
+  const refs = await mainRefs(page);
+  // The biggest step: far longer than the list is high.
+  const sizes = new Map<number, number>();
+  for (const r of refs) sizes.set(r.step, (sizes.get(r.step) ?? 0) + 1);
+  const big = [...sizes].sort((a, b) => b[1] - a[1])[0][0];
+  const ids = refs.filter((r) => r.step === big).map((r) => r.id);
+  const row = (id: number) => tree(page).locator(`li[data-id="${id}"]`);
+  const run = (code: string) =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    page.evaluate((code) => new Function("ed", code)((window as any).brickedStore.editor), code);
+
+  // The last two parts of the step, selected: the list scrolls to them, at the step's end.
+  const set = ids.slice(-2);
+  await run(`ed.select(${JSON.stringify(set)})`);
+  await expect(row(set[0])).toBeInViewport();
+
+  // To the top of the step: the list follows them up, the whole set in sight.
+  await run(`ed.moveSelectionInStep("top")`);
+  await expect
+    .poll(async () =>
+      (await mainRefs(page))
+        .filter((r) => r.step === big)
+        .map((r) => r.id)
+        .slice(0, 2),
+    )
+    .toEqual(set);
+  await expect(row(set[0])).toBeInViewport();
+  await expect(row(set[1])).toBeInViewport();
+  await expect(row(ids.at(-3)!)).not.toBeInViewport();
+
+  // And back to the bottom: down again.
+  await run(`ed.moveSelectionInStep("bottom")`);
+  await expect(row(set[0])).toBeInViewport();
+  await expect(row(set[1])).toBeInViewport();
+  await expect(row(ids[0])).not.toBeInViewport();
+  expect(errors).toEqual([]);
+});
+
 test("a step header's delete button deletes the step and its parts, one undo step", async ({ page }) => {
   const errors = await openModel(page, "duck");
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();

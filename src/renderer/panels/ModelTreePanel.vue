@@ -410,6 +410,29 @@ watch(
   },
 );
 
+// The selected parts moving in the list (Move to Top or Bottom of Step, a drag, an undo of
+// one): follow them, so the top of the set shows, with as much of it as fits below.
+watch(
+  () => {
+    void store.rev;
+    return [store.context.join("/"), store.selection.join(","), store.editor?.selectionLines().join(",") ?? ""] as const;
+  },
+  async ([context, selection, lines], old) => {
+    if (!old || context !== old[0] || selection !== old[1] || lines === old[2] || !lines) return;
+    for (const id of store.selection) revealPath([...store.context, id]);
+    await nextTick();
+    const el = scroller.value;
+    const first = firstSelected();
+    if (!el || first < 0) return;
+    let last = first;
+    rows.value.forEach((r, i) => {
+      if (r.kind === "part" && r.top && selected.value.has(r.id)) last = i;
+    });
+    const shown = first * ROW >= el.scrollTop && (last + 1) * ROW <= el.scrollTop + el.clientHeight;
+    if (!shown) el.scrollTop = Math.max(0, (first - 1) * ROW);
+  },
+);
+
 // Entering a submodel (or leaving one): bring its rows into view, the selection's if there is one.
 watch(
   () => store.context.join("/"),

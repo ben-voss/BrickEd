@@ -983,6 +983,15 @@ export class Editor {
     return refsOf(this.resolved().file).filter((r) => this.selection.has(r.id));
   }
 
+  /** Where the selected references are in the file being edited: their line numbers, in order. */
+  selectionLines(): number[] {
+    const out: number[] = [];
+    this.resolved().file.lines.forEach((l, i) => {
+      if (l.kind === "ref" && this.selection.has(l.id)) out.push(i);
+    });
+    return out;
+  }
+
   // ---- Transforms --------------------------------------------------------------------
 
   /**
