@@ -101,13 +101,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          ls -l packages
+          # Every package, wherever it sits: the artifacts keep their version folder (0.1.0/…).
+          mapfile -t files < <(find packages -type f | sort)
+          printf '%s\n' "${files[@]}"
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::No packages to release."
+            exit 1
+          fi
           if gh release view "$TAG" > /dev/null 2>&1; then
-            # Run again for the same tag: replace the packages.
-            gh release upload "$TAG" packages/* --clobber
+            # Run again for the same tag (its draft is there): replace the packages.
+            gh release upload "$TAG" "${files[@]}" --clobber
           else
             # A tag with a suffix (v0.1.0-beta, v0.2.0-rc.1) is a pre-release.
-            prerelease=""
-            case "$TAG" in *-*) prerelease="--prerelease" ;; esac
-            gh release create "$TAG" packages/* --draft $prerelease --title "BrickEd ${TAG#v}" --generate-notes --verify-tag
+            prerelease=()
+            case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+            gh release create "$TAG" "${files[@]}" --draft "${prerelease[@]}" --title "BrickEd ${TAG#v}" --generate-notes --verify-tag
           fi
