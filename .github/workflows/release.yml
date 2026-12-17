@@ -106,5 +106,8 @@ jobs:
             # Run again for the same tag: replace the packages.
             gh release upload "$TAG" packages/* --clobber
           else
-            gh release create "$TAG" packages/* --draft --title "BrickEd ${TAG#v}" --generate-notes --verify-tag
+            # A tag with a suffix (v0.1.0-beta, v0.2.0-rc.1) is a pre-release.
+            prerelease=""
+            case "$TAG" in *-*) prerelease="--prerelease" ;; esac
+            gh release create "$TAG" packages/* --draft $prerelease --title "BrickEd ${TAG#v}" --generate-notes --verify-tag
           fi
