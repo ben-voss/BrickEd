@@ -1,0 +1,101 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+/**
+ * The keys and mouse actions, for Help > Keyboard and Mouse. They are written
+ * as on a Mac (⌘ ⌥ ⌃ ⇧) and shown in Windows and Linux form elsewhere: ⌘ and
+ * ⌃ become Ctrl, ⌥ Alt, ⇧ Shift. Where the platforms differ in more than the
+ * names of the keys, an entry gives both. docs/input-and-shortcuts.md is the
+ * full account; keep the two in step.
+ */
+export interface Shortcut {
+  /** As on a Mac; alternatives separated by " or ". */
+  mac: string;
+  /** On Windows and Linux, where it isn't just `mac` with the keys renamed. */
+  other?: string;
+  action: string;
+  /** Electron or browser only. */
+  only?: "electron" | "web";
+}
+export interface ShortcutGroup {
+  title: string;
+  note?: string;
+  items: Shortcut[];
+}
+
+export const SHORTCUTS: ShortcutGroup[] = [
+  {
+    title: "In a 3D view",
+    note: "These go to the active view: the last one clicked.",
+    items: [
+      { mac: "← → ↑ ↓", action: "Move the selection along the nearest grid axis" },
+      { mac: "PgUp / PgDn", action: "Raise / lower the selection" },
+      { mac: "R / ⇧R", action: "Turn about the vertical" },
+      { mac: "T / ⇧T", action: "Tilt" },
+      { mac: "G", action: "Snap the selection to the grid" },
+      { mac: "1 / 2 / 3", action: "Large, medium or small grid" },
+      { mac: "H / ⇧H / ⌥H", action: "Hide the selection / hide the rest / show all" },
+      { mac: "⌫ or ⌦", other: "Delete or Backspace", action: "Delete the selection" },
+      { mac: "Esc", action: "Select none; again, stop editing the submodel" },
+      { mac: "F / ⇧F", action: "Frame the model / the selection" },
+      { mac: "P / ⇧P", action: "Pick a pivot point / clear it" },
+      { mac: "O", action: "Perspective or orthographic" },
+      { mac: "⌥← / ⌥→", action: "Previous / next step" },
+    ],
+  },
+  {
+    title: "Mouse and trackpad",
+    items: [
+      { mac: "Click", action: "Select" },
+      { mac: "⇧-click or ⌘-click", action: "Add to or take from the selection" },
+      { mac: "Right-click or ⌃-click", other: "Right-click", action: "Menu of commands for what's under the pointer" },
+      { mac: "Drag", action: "Orbit" },
+      { mac: "Right-drag", action: "Pan" },
+      { mac: "Scroll or pinch", other: "Scroll wheel", action: "Zoom" },
+      { mac: "⇧-drag", action: "Box select: rightwards what's inside, leftwards what it touches" },
+      { mac: "⇧⌥-drag or ⇧⌘-drag", action: "Box: take out of the selection" },
+      { mac: "Drag a selected part", action: "Move the selection: onto the studs under the pointer, else level" },
+      { mac: "⌥ while dragging a part", other: "Alt while dragging a part", action: "Move it without snapping onto studs" },
+      { mac: "Double-click", action: "On a submodel: edit it. On a part: orbit about it" },
+      { mac: "Double-click outside", action: "Stop editing the submodel" },
+    ],
+  },
+  {
+    title: "Files and editing",
+    items: [
+      { mac: "⌘N", action: "New document", only: "electron" },
+      { mac: "⌘O", action: "Open…" },
+      { mac: "⌘S / ⇧⌘S", action: "Save / Save As…" },
+      { mac: "⌘W", action: "Close the document", only: "electron" },
+      { mac: "⇧⌘E", action: "Export Image…" },
+      { mac: "⌘Z", action: "Undo" },
+      { mac: "⇧⌘Z or ⌘Y", action: "Redo" },
+      { mac: "⌘X / ⌘C / ⌘V", action: "Cut / Copy / Paste" },
+      { mac: "⌘A / ⇧⌘A", action: "Select all / none" },
+      { mac: "⌘I", action: "Invert the selection" },
+      { mac: "⌘G / ⇧⌘G", action: "Move to a new submodel / inline a submodel" },
+      { mac: "⌘,", action: "Settings" },
+      { mac: "F1", action: "Help" },
+    ],
+  },
+];
+
+const MODS: Record<string, string> = { "⌃": "Ctrl", "⌘": "Ctrl", "⇧": "Shift", "⌥": "Alt" };
+const ORDER = ["Ctrl", "Shift", "Alt"];
+
+/** A Mac key combination in Windows and Linux form: "⇧⌘S" → "Ctrl+Shift+S", "⇧-click" → "Shift-click". */
+export function toOther(mac: string): string {
+  return mac.replace(/([⌃⌥⇧⌘]+)(\S*)/g, (_m, mods: string, rest: string) => {
+    const names = [...new Set([...mods].map((c) => MODS[c]))].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
+    if (!rest) return names.join("+");
+    return rest.startsWith("-") ? `${names.join("+")}${rest}` : `${names.join("+")}+${rest}`;
+  });
+}
+
+export const isMac = typeof navigator !== "undefined" && navigator.platform.startsWith("Mac");
+
+/** An entry's keys for this platform, split into its alternatives (" or "). */
+export function keysOf(s: Shortcut, mac = isMac): string[] {
+  return (mac ? s.mac : (s.other ?? toOther(s.mac))).split(" or ");
+}

@@ -1,0 +1,77 @@
+# Copyright (c) 2021-2026 Ben Voß
+# Licensed under the MIT License. See LICENCE in the project root.
+# SPDX-License-Identifier: MIT
+
+# Packaging: `npm run dist` (this platform), or dist:mac, dist:win, dist:linux.
+# Packages go to release/<version>/.
+
+appId: io.github.ben-voss.bricked
+productName: BrickEd
+copyright: Copyright © 2021-2026 Ben Voß
+
+directories:
+  # Not build/, which holds build scripts.
+  buildResources: resources
+  output: release/${version}
+
+# The app is what electron-vite built; the renderer's packages are bundled into it,
+# so only main's own (dependencies in package.json) come along.
+files:
+  - out/**
+  - package.json
+  - "!**/*.map"
+
+# Outside the asar, read through process.resourcesPath (src/main/index.ts).
+# Rebrickable's data goes in only when resources/rebrickable/ has it.
+extraResources:
+  - from: resources/icon.png
+    to: icon.png
+  - from: resources/rebrickable
+    to: rebrickable
+    filter:
+      - all_downloads.zip
+
+fileAssociations:
+  - ext: ldr
+    name: LDraw Model
+    role: Editor
+  - ext: mpd
+    name: LDraw Multi-Part Model
+    role: Editor
+  - ext: io
+    name: BrickLink Studio Model
+    role: Editor
+
+mac:
+  category: public.app-category.graphics-design
+  # Signed ad hoc, so it runs on Apple silicon, but not notarised: Gatekeeper asks before the first launch.
+  # To sign with a Developer ID (and notarise), remove these two and set hardenedRuntime back to true.
+  identity: "-"
+  hardenedRuntime: false
+  icon: icon.icns
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+
+win:
+  icon: icon.ico
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+
+linux:
+  icon: icon.png
+  category: Graphics
+  target:
+    - target: AppImage
+      arch: [x64, arm64]
+    - target: tar.gz
+      arch: [x64, arm64]
+
+publish: null

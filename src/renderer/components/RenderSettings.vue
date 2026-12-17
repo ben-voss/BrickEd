@@ -1,0 +1,189 @@
+<!--
+  Copyright (c) 2021-2026 Ben Voß
+  Licensed under the MIT License. See LICENCE in the project root.
+  SPDX-License-Identifier: MIT
+-->
+
+<script setup lang="ts">
+import { computed } from "vue";
+import { GROUND_COLOURS, useViewStore } from "../stores/view";
+
+/**
+ * Every render setting: the renderer (editor or realistic) and its
+ * parameters. Shown in the Render panel, and with descriptions and values in
+ * the Settings dialog (`detailed`). Changes apply at once and are saved.
+ */
+defineProps<{ detailed?: boolean }>();
+
+const view = useViewStore();
+const s = view.settings;
+const realistic = computed(() => s.style === "realistic");
+const fixed = (v: number, digits = 2) => v.toFixed(digits);
+</script>
+
+<template>
+  <div class="render-settings" :class="{ detailed }">
+    <h3>Renderer</h3>
+    <div class="segmented" role="radiogroup" aria-label="Renderer">
+      <button :class="{ on: s.style === 'editor' }" role="radio" :aria-checked="s.style === 'editor'" @click="s.style = 'editor'">
+        Editor
+      </button>
+      <button :class="{ on: s.style === 'realistic' }" role="radio" :aria-checked="s.style === 'realistic'" @click="s.style = 'realistic'">
+        Realistic
+      </button>
+    </div>
+    <p v-if="detailed" class="note">
+      {{
+        realistic
+          ? "Rounded edges, studio lighting with sunshine, reflections and bloom: for looking at a model."
+          : "Flat colours with LDraw edge lines, quick to draw: for building."
+      }}
+    </p>
+
+    <h3>Display</h3>
+    <label :class="{ off: realistic }"
+      ><input v-model="s.edges" type="checkbox" :disabled="realistic" /> Edges
+      <small v-if="detailed">LDraw edge lines (editor renderer)</small></label
+    >
+    <label :class="{ off: realistic }"
+      ><input v-model="s.conditional" type="checkbox" :disabled="realistic" /> Conditional lines
+      <small v-if="detailed">Outlines of curved surfaces</small></label
+    >
+    <label :class="{ off: realistic }" title="Fade edge lines as parts get small on screen"
+      ><input v-model="s.fadeEdges" type="checkbox" :disabled="realistic" /> Fade edges
+      <small v-if="detailed">Fade lines on parts far away</small></label
+    >
+    <label title="Fewer stud segments far away, none in the distance"
+      ><input v-model="s.studLod" type="checkbox" /> Stud level of detail
+      <small v-if="detailed">Simpler studs far away: faster on big models</small></label
+    >
+    <label><input v-model="s.shadows" type="checkbox" /> Shadows</label>
+    <label
+      ><input v-model="s.reflections" type="checkbox" /> Reflections
+      <small v-if="detailed">Parts reflect each other (screen-space)</small></label
+    >
+    <label class="row" title="The brick in the top right of each view: click a side to look from it"
+      >Axis indicator
+      <select v-model="s.axisIndicator" aria-label="Axis indicator">
+        <option value="sides">Sides (Top, Front…)</option>
+        <option value="axes">Axes (X, Y, Z)</option>
+        <option value="off">Hidden</option>
+      </select></label
+    >
+
+    <template v-if="realistic || detailed">
+      <h3>Realistic</h3>
+      <p v-if="detailed && !realistic" class="note">Used by the realistic renderer.</p>
+      <label title="Light passing into light-coloured plastic"
+        ><input v-model="s.subsurface" type="checkbox" /> Subsurface scattering
+        <small v-if="detailed">Light glowing through light-coloured plastic</small></label
+      >
+      <label class="row">
+        Ground
+        <select v-model="s.ground">
+          <option v-for="g in GROUND_COLOURS" :key="String(g.code)" :value="g.code">{{ g.label }}</option>
+        </select>
+      </label>
+      <label class="row" title="Slight colour differences between copies, like real bricks">
+        Colour variation
+        <span class="slider"
+          ><input v-model.number="s.variation" type="range" min="0" max="3" step="0.05" /><output v-if="detailed">{{
+            fixed(s.variation)
+          }}</output></span
+        >
+      </label>
+      <label class="row" title="Brighter sun: stronger contrast, and highlights that glow with bloom">
+        Sun
+        <span class="slider"
+          ><input v-model.number="s.sunBrightness" type="range" min="0.5" max="3" step="0.05" aria-label="Sun brightness" /><output
+            v-if="detailed"
+            >{{ fixed(s.sunBrightness) }}</output
+          ></span
+        >
+      </label>
+      <label title="Highlights brighter than white glow, as through a camera lens"
+        ><input v-model="s.bloom" type="checkbox" /> Bloom
+        <small v-if="detailed">Glow around the brightest highlights (a brighter sun makes more)</small></label
+      >
+      <label class="row" :class="{ off: !s.bloom }"
+        >Glow
+        <span class="slider"
+          ><input v-model.number="s.bloomStrength" type="range" min="0" max="3" step="0.05" :disabled="!s.bloom" /><output
+            v-if="detailed"
+            >{{ fixed(s.bloomStrength) }}</output
+          ></span
+        ></label
+      >
+      <label title="Double-click a part to focus on it"
+        ><input v-model="s.depthOfField" type="checkbox" /> Depth of field
+        <small v-if="detailed">Double-click a part to focus on it</small></label
+      >
+      <label class="row" :class="{ off: !s.depthOfField }"
+        >Blur
+        <span class="slider"
+          ><input v-model.number="s.dofStrength" type="range" min="0" max="2" step="0.05" :disabled="!s.depthOfField" /><output
+            v-if="detailed"
+            >{{ fixed(s.dofStrength) }}</output
+          ></span
+        ></label
+      >
+      <label class="row" :class="{ off: !s.depthOfField }"
+        >Tilt
+        <span class="slider"
+          ><input v-model.number="s.dofTilt" type="range" min="-60" max="60" step="1" :disabled="!s.depthOfField" /><output v-if="detailed"
+            >{{ s.dofTilt }}°</output
+          ></span
+        ></label
+      >
+    </template>
+
+    <p><button @click="view.reset()">Reset to defaults</button></p>
+  </div>
+</template>
+
+<style scoped>
+.render-settings label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+.render-settings label.row {
+  justify-content: space-between;
+}
+.render-settings label.row select,
+.slider {
+  width: 55%;
+}
+.slider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.slider input {
+  flex: 1;
+  min-width: 0;
+}
+output {
+  width: 3.2em;
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+small {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.note {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.detailed label {
+  padding: 3px 0;
+}
+.off {
+  opacity: 0.45;
+}
+</style>

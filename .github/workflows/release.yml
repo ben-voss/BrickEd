@@ -1,0 +1,110 @@
+# Copyright (c) 2021-2026 Ben Voß
+# Licensed under the MIT License. See LICENCE in the project root.
+# SPDX-License-Identifier: MIT
+
+# Release builds for macOS, Windows and Linux. Push a tag that matches package.json's version
+# (v0.1.0 for 0.1.0), or run it from the Actions tab for a tag that's already pushed.
+# Each platform builds on its own runner, then the packages go on a draft GitHub release
+# for that tag, to check and publish by hand: nothing is public until then.
+# Rebrickable's data isn't in the repository, so these packages go without it.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag to release (such as v0.1.0); it must already be pushed
+        required: true
+
+permissions:
+  contents: read
+
+# One release run per tag at a time.
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: The tag matches package.json's version
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "$version" ]; then
+            echo "::error::Tag $TAG doesn't match package.json's version ($version)."
+            exit 1
+          fi
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: mac
+            files: |
+              release/*/*.dmg
+              release/*/*.zip
+          - os: windows-latest
+            platform: win
+            files: |
+              release/*/*.exe
+          - os: ubuntu-latest
+            platform: linux
+            files: |
+              release/*/*.AppImage
+              release/*/*.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Typechecks, then builds the app with electron-vite.
+      - run: npm run build
+      - run: npx electron-builder --${{ matrix.platform }} --publish never
+        env:
+          # Signed ad hoc on the Mac (electron-builder.yml): no certificate to look for.
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BrickEd-${{ matrix.platform }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Draft a release with the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l packages
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            # Run again for the same tag: replace the packages.
+            gh release upload "$TAG" packages/* --clobber
+          else
+            gh release create "$TAG" packages/* --draft --title "BrickEd ${TAG#v}" --generate-notes --verify-tag
+          fi

@@ -1,0 +1,8 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "composite": true, "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["node"] },
+  "include": ["e2e/**/*", "playwright.config.ts", "build/devPaths.ts"]
+}

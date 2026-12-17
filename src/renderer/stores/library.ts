@@ -1,0 +1,218 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+import { defineStore } from "pinia";
+import { computed, ref, shallowRef } from "vue";
+import { LIBRARY_BASE, type LibraryStatus } from "@shared/ipc";
+import { parseLDConfig } from "@core/ldraw/colors";
+import type { ColorDef } from "@core/types";
+import {
+  host,
+  libraryStatus,
+  listExamples,
+  rebrickableData,
+  rebrickableStatus,
+  setLibrary,
+  setRebrickable,
+  type ModelEntry,
+} from "../host";
+import type { PartColourData, RebrickableStatus } from "@shared/rebrickable";
+import { partNumber } from "@core/document/partsList";
+import { resetPartGraphics } from "../thumbnails";
+import { useEditorStore } from "./editor";
+
+/** One entry of part-index.json (see buildPartIndex): description, file, flags. */
+export interface PartInfo {
+  d: string;
+  f: string;
+  /** "t" when unofficial */
+  iU?: string;
+  /** "t" when obsolete */
+  iO?: string;
+  /** "t" for an alias */
+  iA?: string;
+  /** "t" for a physical-colour part */
+  iP?: string;
+  /** "t" for a third-party part */
+  iT?: string;
+}
+
+/**
+ * The part index, colours and example models of the library, and which
+ * library that is. Loaded once per window, and again when the library changes.
+ */
+export const useLibraryStore = defineStore("library", () => {
+  const index = shallowRef<Record<string, PartInfo[]>>({});
+  const colors = shallowRef<ColorDef[]>([]);
+  const examples = shallowRef<ModelEntry[]>([]);
+  const loaded = ref(false);
+  /** Which library is in use; null until first loaded. */
+  const status = shallowRef<LibraryStatus | null>(null);
+  /** Goes up each time the parts are reloaded from another library (thumbnails and the preview start again). */
+  const generation = ref(0);
+  /** The part picked in the parts panel, shown in the part preview (file name, e.g. "3001.dat"). */
+  const picked = ref<string | null>(localStorage.getItem("bricked.library.picked"));
+  function pick(file: string | null) {
+    picked.value = file;
+    if (file) localStorage.setItem("bricked.library.picked", file);
+    else localStorage.removeItem("bricked.library.picked");
+  }
+  const error = ref<string | null>(null);
+
+  const categories = computed(() => Object.keys(index.value).sort((a, b) => a.localeCompare(b)));
+
+  let loading: Promise<void> | null = null;
+  function load(): Promise<void> {
+    if (loaded.value) return Promise.resolve();
+    loading ??= fetchAll().finally(() => (loading = null));
+    return loading;
+  }
+
+  async function fetchAll() {
+    try {
+      error.value = null;
+      status.value = await libraryStatus();
+      if (!status.value.path) {
+        index.value = {};
+        colors.value = [];
+        examples.value = [];
+        error.value = "No LDraw library: choose one in Settings.";
+        loaded.value = true;
+        return;
+      }
+      const [idx, ldconfig, models] = await Promise.all([
+        fetch(`${LIBRARY_BASE}part-index`).then((r) => (r.ok ? r.json() : {})),
+        fetch(`${LIBRARY_BASE}ldconfig`).then((r) => (r.ok ? r.text() : "")),
+        listExamples(),
+      ]);
+      index.value = idx;
+      colors.value = [...parseLDConfig(ldconfig).values()];
+      examples.value = models;
+      loaded.value = true;
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  const colorOf = (code: number) => colors.value.find((c) => c.code === code);
+
+  /**
+   * Full description of a part file ("Brick 2 x 2"): the index stores
+   * descriptions without their category name, so it is put back.
+   */
+  const descriptions = computed(() => {
+    const m = new Map<string, string>();
+    for (const [category, list] of Object.entries(index.value)) {
+      for (const p of list) {
+        const d = p.d.toLowerCase().startsWith(category.toLowerCase()) ? p.d : `${category} ${p.d}`;
+        m.set(p.f.toLowerCase().replace(/\.dat$/, ""), d);
+      }
+    }
+    return m;
+  });
+  const describe = (file: string) =>
+    descriptions.value.get(
+      file
+        .trim()
+        .replace(/\\/g, "/")
+        .toLowerCase()
+        .replace(/\.dat$/, ""),
+    ) ?? "";
+
+  /**
+   * After the library changed (here, or in another window): reload the parts,
+   * pictures and model. Reloads run one at a time, and a change already
+   * loaded is skipped: in Electron a window hears about its own change twice
+   * (the answer to its request, and main's broadcast to every window).
+   */
+  let reloads: Promise<void> = Promise.resolve();
+  function reload(next: LibraryStatus): Promise<void> {
+    const run = async () => {
+      const current = status.value;
+      if (current && next.generation <= current.generation) {
+        if (next.generation === current.generation) status.value = next;
+        return;
+      }
+      loaded.value = false;
+      resetPartGraphics();
+      await load();
+      generation.value++;
+      await useEditorStore().reloadLibrary();
+    };
+    const done = reloads.then(run);
+    reloads = done.catch(() => {});
+    return done;
+  }
+
+  /** Uses the library in `path` from now on (saved in settings). Throws with the reason if it can't. */
+  async function change(path: string) {
+    await reload(await setLibrary(path));
+  }
+
+  host.onLibraryChanged((s) => void reload(s));
+
+  // ---- Rebrickable's data ----
+
+  /** Which Rebrickable data is in use; null until first asked. */
+  const rebrickable = shallowRef<RebrickableStatus | null>(null);
+  /** Its summary: which colours each part was made in, BrickLink's numbers. Null until read (or if it can't be). */
+  const partData = shallowRef<PartColourData | null>(null);
+
+  /** Reads it (the server may still be unpacking it: this waits). */
+  async function loadRebrickable() {
+    try {
+      rebrickable.value = await rebrickableStatus();
+      partData.value = await rebrickableData();
+      rebrickable.value = await rebrickableStatus();
+    } catch (err) {
+      console.warn("Rebrickable data:", err);
+    }
+  }
+  let rebrickableLoad = loadRebrickable();
+  /** The data once it has been read (as the window opens, it may still be): null if it can't be. */
+  async function rebrickableReady(): Promise<PartColourData | null> {
+    await rebrickableLoad;
+    if (!partData.value) await (rebrickableLoad = loadRebrickable());
+    return partData.value;
+  }
+  host.onRebrickableChanged((s) => {
+    if (!rebrickable.value || s.generation > rebrickable.value.generation) rebrickableLoad = loadRebrickable();
+  });
+
+  /** Uses the Rebrickable data in `path` from now on (null: the copy shipped with BrickEd). Throws with the reason if it can't. */
+  async function changeRebrickable(path: string | null) {
+    rebrickable.value = await setRebrickable(path);
+    partData.value = await rebrickableData();
+  }
+
+  const partKey = (file: string) => partNumber(file.trim().replace(/\\/g, "/")).toLowerCase();
+  /** The colours a part was made in (LDraw codes), or null when Rebrickable doesn't know the part (or isn't read yet). */
+  function madeIn(file: string): ReadonlySet<number> | null {
+    const codes = partData.value?.partColours[partKey(file)];
+    return codes ? new Set(codes) : null;
+  }
+
+  return {
+    index,
+    colors,
+    examples,
+    loaded,
+    error,
+    status,
+    generation,
+    picked,
+    pick,
+    categories,
+    load,
+    reload,
+    change,
+    colorOf,
+    describe,
+    rebrickable,
+    partData,
+    changeRebrickable,
+    madeIn,
+    rebrickableReady,
+  };
+});

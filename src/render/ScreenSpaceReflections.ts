@@ -1,0 +1,1036 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+import {
+  AlwaysDepth,
+  CustomBlending,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
+  Camera,
+  DepthTexture,
+  HalfFloatType,
+  Matrix4,
+  Mesh,
+  NearestFilter,
+  OrthographicCamera,
+  PerspectiveCamera,
+  PlaneGeometry,
+  Scene,
+  Vector3,
+  ShaderMaterial,
+  Vector2,
+  WebGLRenderer,
+  WebGLRenderTarget,
+  type IUniform,
+} from "three";
+import { SKY_GLSL, skyUniforms } from "./SkyOcclusion";
+
+/**
+ * Screen-space reflections with temporal accumulation.
+ *
+ * 1. G-buffer: the scene renders once into 4 targets (4x MSAA) + depth:
+ *      [0] lit colour (linear HDR)   [1] normal (oct), metalness, roughness
+ *      [2] base colour               [3] reflected environment light (part of [0])
+ *    The brick shaders write these themselves (materials.ts, GBUFFER_GLSL).
+ *
+ * 2. Trace: ray-march reflections with a per-pixel jitter that changes every
+ *    frame. Output is the reflection *term* (rgb to add, a = how much of the
+ *    reflected environment light it replaces: where a ray hits the model,
+ *    the model is what's reflected, not the sky), so it can be averaged
+ *    over frames.
+ *
+ * 3. Accumulate: reproject last frame's term onto the same surface point
+ *    using depth and the previous camera matrices (the scene is static, so
+ *    camera motion is the only motion), reject it if the depth doesn't match
+ *    (disocclusion), and blend in the new trace. While the camera moves the
+ *    blend is fast (little lag); once it stops it converges to a clean
+ *    average over ~32 frames.
+ *
+ *    The same pass computes ambient occlusion (contact shadows between bricks
+ *    and on the ground), accumulated over frames in the hit buffer's z.
+ *
+ * 4. Composite: blur the reflection term by roughness (edge-aware, so it
+ *    doesn't bleed across bricks). Darken the diffuse environment light
+ *    where the model hides the sky (`skyStrength`, see SkyOcclusion). Take
+ *    the reflected environment light out
+ *    of the colour and put back only what isn't blocked: scaled by specular
+ *    occlusion (from the ambient occlusion, see specularOcclusion) and by
+ *    1 - a, plus the traced rgb. Tone map, and write depth for overlays. Chrome stays sharp; brushed metal and
+ *    pearl get soft reflections.
+ *
+ * 5. Depth of field (optional): the composite goes to an HDR target
+ *    instead, and a gather blur with a per-pixel circle of confusion writes
+ *    the canvas (see DOF below).
+ *
+ * 6. Bloom (optional): highlights brighter than the display can show glow
+ *    into their surroundings, as they do through a real lens. The HDR image
+ *    (after depth of field, if on) is thresholded and blurred down a mip
+ *    chain, then added back before tone mapping (see BLOOM_* below).
+ */
+export class ScreenSpaceReflections {
+  readonly target: WebGLRenderTarget;
+  private readonly traceTarget: WebGLRenderTarget;
+  /** ping-pong: [0] accumulated reflection term, [1] view-space z, [2] hit distance */
+  private history: [WebGLRenderTarget, WebGLRenderTarget];
+
+  private readonly traceMaterial: ShaderMaterial;
+  private readonly temporalMaterial: ShaderMaterial;
+  private readonly compositeMaterial: ShaderMaterial;
+  private readonly quad: Mesh;
+  private readonly quadScene = new Scene();
+  private readonly quadCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+  /** How far (LDU) a reflection ray travels. Set from the model size. */
+  maxDistance = 400;
+  /** Trace reflections (off: the pipeline only runs for ambient occlusion). */
+  reflections = true;
+  /**
+   * How much ambient occlusion darkens the colour, 0 = not at all. It is
+   * always computed: it also tells the composite where the sky is blocked
+   * (specular occlusion).
+   */
+  aoStrength = 0;
+  /** Ambient occlusion radius, LDU. */
+  aoRadius = 12;
+  /** How much the model's sky occlusion (SkyOcclusion, drawn by the caller) darkens: 0 = off. */
+  skyStrength = 0;
+  /**
+   * Depth of field. Sharp up to a plane through `focus` (world space), blurred beyond it; tilted
+   * by `tilt` radians about the screen's horizontal axis, like a tilt-shift
+   * lens. `strength` scales the blur (1 = a miniature-like shallow focus).
+   */
+  readonly dof = { enabled: false, focus: new Vector3(), tilt: 0, strength: 1 };
+  private readonly dofSource: WebGLRenderTarget;
+  private readonly dofMaterial: ShaderMaterial;
+  /**
+   * Bloom on highlights. `threshold` is the HDR brightness (1 = display white
+   * before tone mapping) where glow starts; `strength` scales it; `scatter`
+   * (0-1) is how far it spreads (low: tight halos, high: a wide haze).
+   */
+  readonly bloom = { enabled: false, strength: 1, threshold: 0.9, scatter: 0.65 };
+  /** Depth-of-field output when bloom follows it. */
+  private readonly dofOutput: WebGLRenderTarget;
+  /** Half, quarter, ... resolution: each level holds its downsample, then the upsampled sum. */
+  private readonly bloomMips: WebGLRenderTarget[] = [];
+  private readonly bloomDown: ShaderMaterial;
+  private readonly bloomUp: ShaderMaterial;
+  private readonly bloomFinal: ShaderMaterial;
+
+  private frame = 0;
+  private staticFrames = 0;
+  private historyValid = false;
+  private readonly prevViewProj = new Matrix4();
+  private readonly prevView = new Matrix4();
+  private readonly lastCamera = new Matrix4();
+  private readonly lastProj = new Matrix4();
+
+  constructor() {
+    this.target = new WebGLRenderTarget(1, 1, {
+      count: 4,
+      type: HalfFloatType,
+      samples: 4,
+      depthTexture: new DepthTexture(1, 1),
+    });
+    // [0] reflection term  [1] hit: (distance, 1) or (0, 0) on a miss
+    this.traceTarget = new WebGLRenderTarget(1, 1, { count: 2, type: HalfFloatType, depthBuffer: false });
+    const makeHistory = () => {
+      // [0] reflection term  [1] view-space z  [2] hit: (distance x weight, weight)
+      const t = new WebGLRenderTarget(1, 1, { count: 3, type: HalfFloatType, depthBuffer: false });
+      t.textures[1].minFilter = t.textures[1].magFilter = NearestFilter; // depth: never interpolate
+      return t;
+    };
+    this.history = [makeHistory(), makeHistory()];
+    this.dofSource = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
+    this.dofOutput = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
+    for (let i = 0; i < BLOOM_LEVELS; i++) {
+      this.bloomMips.push(new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false }));
+    }
+
+    const gbuffer = {
+      tColor: { value: this.target.textures[0] },
+      tInfo: { value: this.target.textures[1] },
+      tAlbedo: { value: this.target.textures[2] },
+      tEnvSpec: { value: this.target.textures[3] },
+      tDepth: { value: this.target.depthTexture },
+    };
+    const camera = {
+      uProj: { value: new Matrix4() },
+      uInvProj: { value: new Matrix4() },
+      uNear: { value: 1 },
+      uFar: { value: 1000 },
+      uOrtho: { value: 0 },
+    };
+
+    this.traceMaterial = pass(TRACE, {
+      ...gbuffer,
+      ...camera,
+      uMaxDistance: { value: 400 },
+      // Bricks are solid: a ray that goes up to a brick deep behind a surface is blocked by it.
+      uThickness: { value: 24 },
+      uPlastic: { value: 1 },
+      uMaxHit: { value: 2 },
+      uFrame: { value: 0 },
+      uReflect: { value: 1 },
+      uAO: { value: 0 },
+      uAORadius: { value: 12 },
+      uGroundNormal: { value: new Vector3(0, 1, 0) },
+      uResolution: { value: new Vector2(1, 1) },
+      ...skyUniforms,
+      uSky: { value: 0 },
+      uViewToWorld: { value: new Matrix4() },
+    });
+    this.temporalMaterial = pass(TEMPORAL, {
+      tDepth: gbuffer.tDepth,
+      ...camera,
+      tCurrent: { value: this.traceTarget.textures[0] },
+      tCurrentHit: { value: this.traceTarget.textures[1] },
+      tHistoryHit: { value: null },
+      tHistory: { value: null },
+      tHistoryZ: { value: null },
+      uCamWorld: { value: new Matrix4() },
+      uPrevViewProj: { value: new Matrix4() },
+      uPrevView: { value: new Matrix4() },
+      uAlpha: { value: 1 },
+      uHistoryValid: { value: 0 },
+    });
+    this.compositeMaterial = pass(COMPOSITE, {
+      ...gbuffer,
+      ...camera,
+      tReflect: { value: null },
+      tHit: { value: null },
+      uResolution: { value: new Vector2(1, 1) },
+      // tan(cone half-angle) = roughness^2 * uConeScale
+      uConeScale: { value: 1.0 },
+      uAOStrength: { value: 0 },
+      ...skyUniforms,
+      uSkyStrength: { value: 0 },
+      uViewToWorld: { value: new Matrix4() },
+    });
+    this.compositeMaterial.depthFunc = AlwaysDepth;
+    this.compositeMaterial.depthWrite = true;
+    this.compositeMaterial.depthTest = true;
+
+    this.dofMaterial = pass(DOF, {
+      tColor: { value: this.dofSource.texture },
+      tInfo: gbuffer.tInfo,
+      tDepth: gbuffer.tDepth,
+      uInvProj: camera.uInvProj,
+      uOrtho: camera.uOrtho,
+      uResolution: { value: new Vector2(1, 1) },
+      uFocus: { value: new Vector3() },
+      uFocusNormal: { value: new Vector3(0, 0, 1) },
+      uAperture: { value: 0 },
+      uMaxBlur: { value: 1 },
+      uFrame: { value: 0 },
+    });
+    this.dofMaterial.depthFunc = AlwaysDepth;
+    this.dofMaterial.depthWrite = true;
+    this.dofMaterial.depthTest = true;
+
+    this.bloomDown = pass(BLOOM_DOWN, {
+      tSource: { value: null },
+      tInfo: gbuffer.tInfo,
+      tDepth: gbuffer.tDepth,
+      uTexel: { value: new Vector2() },
+      uPrefilter: { value: 0 },
+      uThreshold: { value: 1 },
+    });
+    this.bloomUp = pass(BLOOM_UP, {
+      tSource: { value: null },
+      uTexel: { value: new Vector2() },
+      uScatter: { value: 0.65 },
+    });
+    // dst * (1 - scatter) + upsampled * scatter (the shader outputs alpha = scatter).
+    this.bloomUp.blending = CustomBlending;
+    this.bloomUp.blendSrc = this.bloomUp.blendSrcAlpha = OneFactor;
+    this.bloomUp.blendDst = this.bloomUp.blendDstAlpha = OneMinusSrcAlphaFactor;
+    this.bloomUp.transparent = true;
+    this.bloomFinal = pass(BLOOM_FINAL, {
+      tColor: { value: null },
+      tBloom: { value: this.bloomMips[0].texture },
+      tInfo: gbuffer.tInfo,
+      tDepth: gbuffer.tDepth,
+      uBloomTexel: { value: new Vector2() },
+      uStrength: { value: 1 },
+    });
+    this.bloomFinal.depthFunc = AlwaysDepth;
+    this.bloomFinal.depthWrite = true;
+    this.bloomFinal.depthTest = true;
+
+    this.quad = new Mesh(new PlaneGeometry(2, 2), this.compositeMaterial);
+    this.quad.frustumCulled = false;
+    this.quadScene.add(this.quad);
+  }
+
+  setSize(width: number, height: number) {
+    this.target.setSize(width, height);
+    this.traceTarget.setSize(width, height);
+    this.history[0].setSize(width, height);
+    this.history[1].setSize(width, height);
+    this.compositeMaterial.uniforms.uResolution.value.set(width, height);
+    this.traceMaterial.uniforms.uResolution.value.set(width, height);
+    this.dofSource.setSize(width, height);
+    this.dofMaterial.uniforms.uResolution.value.set(width, height);
+    this.dofOutput.setSize(width, height);
+    let w = width;
+    let h = height;
+    for (const mip of this.bloomMips) {
+      w = Math.max(1, w >> 1);
+      h = Math.max(1, h >> 1);
+      mip.setSize(w, h);
+    }
+    this.bloomFinal.uniforms.uBloomTexel.value.set(1 / this.bloomMips[0].width, 1 / this.bloomMips[0].height);
+    this.resetHistory();
+  }
+
+  /** Call when the scene changes (edit, load) so stale reflections aren't kept. */
+  resetHistory() {
+    this.historyValid = false;
+    this.staticFrames = 0;
+  }
+
+  private draw(renderer: WebGLRenderer, material: ShaderMaterial, target: WebGLRenderTarget | null) {
+    this.quad.material = material;
+    renderer.setRenderTarget(target);
+    renderer.render(this.quadScene, this.quadCamera);
+  }
+
+  /** Renders `scene` with reflections to the canvas. */
+  render(renderer: WebGLRenderer, scene: Scene, camera: Camera) {
+    const cam = camera as PerspectiveCamera | OrthographicCamera;
+
+    // 1. G-buffer
+    renderer.setRenderTarget(this.target);
+    renderer.render(scene, camera);
+
+    // Has the camera moved since last frame?
+    const moved = !this.lastCamera.equals(cam.matrixWorld) || !this.lastProj.equals(cam.projectionMatrix);
+    this.lastCamera.copy(cam.matrixWorld);
+    this.lastProj.copy(cam.projectionMatrix);
+    this.staticFrames = moved ? 0 : Math.min(this.staticFrames + 1, 1000);
+    this.frame = (this.frame + 1) % 1024;
+
+    // 2. Trace
+    const t = this.traceMaterial.uniforms;
+    t.uProj.value.copy(cam.projectionMatrix);
+    t.uInvProj.value.copy(cam.projectionMatrixInverse);
+    t.uNear.value = cam.near;
+    t.uFar.value = cam.far;
+    t.uOrtho.value = (cam as OrthographicCamera).isOrthographicCamera ? 1 : 0;
+    t.uMaxDistance.value = this.maxDistance;
+    t.uFrame.value = this.frame;
+    t.uReflect.value = this.reflections ? 1 : 0;
+    t.uAO.value = 1;
+    t.uAORadius.value = this.aoRadius;
+    // The ground is level: its normal is world up, in view space.
+    t.uGroundNormal.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
+    this.compositeMaterial.uniforms.uAOStrength.value = this.aoStrength;
+    const sky = this.skyStrength > 0 && skyUniforms.tSkyDepth.value !== null;
+    t.uSky.value = sky ? 1 : 0;
+    t.uViewToWorld.value.copy(cam.matrixWorld);
+    this.compositeMaterial.uniforms.uSkyStrength.value = sky ? this.skyStrength : 0;
+    this.compositeMaterial.uniforms.uViewToWorld.value.copy(cam.matrixWorld);
+    this.draw(renderer, this.traceMaterial, this.traceTarget);
+
+    // 3. Accumulate into the other history buffer
+    const [read, write] = this.history;
+    const a = this.temporalMaterial.uniforms;
+    a.tHistory.value = read.textures[0];
+    a.tHistoryZ.value = read.textures[1];
+    a.tHistoryHit.value = read.textures[2];
+    a.uCamWorld.value.copy(cam.matrixWorld);
+    a.uPrevViewProj.value.copy(this.prevViewProj);
+    a.uPrevView.value.copy(this.prevView);
+    a.uHistoryValid.value = this.historyValid ? 1 : 0;
+    // Moving: fast blend, little lag. Still: running average, capped at 1/32.
+    a.uAlpha.value = moved ? 0.25 : Math.max(1 / (this.staticFrames + 4), 1 / 32);
+    this.draw(renderer, this.temporalMaterial, write);
+    this.history = [write, read];
+    this.historyValid = true;
+    this.prevView.copy(cam.matrixWorldInverse);
+    this.prevViewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+
+    // 4. Composite to the canvas (or, with depth of field, to an HDR target)
+    this.compositeMaterial.uniforms.tReflect.value = write.textures[0];
+    this.compositeMaterial.uniforms.tHit.value = write.textures[2];
+    const bloom = this.bloom.enabled && this.bloom.strength > 0;
+    this.draw(renderer, this.compositeMaterial, this.dof.enabled || bloom ? this.dofSource : null);
+
+    // 5. Depth of field to the canvas (or, with bloom, to an HDR target; three.js
+    //    only tone-maps when drawing to the canvas)
+    if (this.dof.enabled) {
+      const d = this.dofMaterial.uniforms;
+      d.uFocus.value.copy(this.dof.focus).applyMatrix4(cam.matrixWorldInverse);
+      d.uFocusNormal.value.set(0, Math.sin(this.dof.tilt), Math.cos(this.dof.tilt));
+      // In pixels: blur = aperture * (distance from the focus plane / depth).
+      const h = this.dofSource.height;
+      d.uAperture.value = this.dof.strength * 0.06 * h;
+      d.uMaxBlur.value = Math.max(this.dof.strength * 0.018 * h, 1);
+      d.uFrame.value = this.frame;
+      this.draw(renderer, this.dofMaterial, bloom ? this.dofOutput : null);
+    }
+
+    // 6. Bloom to the canvas
+    if (bloom) this.renderBloom(renderer, this.dof.enabled ? this.dofOutput : this.dofSource);
+  }
+
+  private renderBloom(renderer: WebGLRenderer, source: WebGLRenderTarget) {
+    const down = this.bloomDown.uniforms;
+    down.uThreshold.value = this.bloom.threshold;
+    let from = source;
+    for (let i = 0; i < this.bloomMips.length; i++) {
+      down.tSource.value = from.texture;
+      down.uTexel.value.set(1 / from.width, 1 / from.height);
+      down.uPrefilter.value = i === 0 ? 1 : 0;
+      this.draw(renderer, this.bloomDown, this.bloomMips[i]);
+      from = this.bloomMips[i];
+    }
+    // Upsample, blending each blurrier level into the next sharper one.
+    const autoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    const up = this.bloomUp.uniforms;
+    up.uScatter.value = this.bloom.scatter;
+    for (let i = this.bloomMips.length - 1; i > 0; i--) {
+      const lower = this.bloomMips[i];
+      up.tSource.value = lower.texture;
+      up.uTexel.value.set(1 / lower.width, 1 / lower.height);
+      this.draw(renderer, this.bloomUp, this.bloomMips[i - 1]);
+    }
+    renderer.autoClear = autoClear;
+    const f = this.bloomFinal.uniforms;
+    f.tColor.value = source.texture;
+    f.uStrength.value = this.bloom.strength * 0.5;
+    this.draw(renderer, this.bloomFinal, null);
+  }
+
+  dispose() {
+    this.target.dispose();
+    this.traceTarget.dispose();
+    this.history.forEach((h) => h.dispose());
+    this.traceMaterial.dispose();
+    this.temporalMaterial.dispose();
+    this.compositeMaterial.dispose();
+    this.dofSource.dispose();
+    this.dofMaterial.dispose();
+    this.dofOutput.dispose();
+    this.bloomMips.forEach((m) => m.dispose());
+    this.bloomDown.dispose();
+    this.bloomUp.dispose();
+    this.bloomFinal.dispose();
+  }
+}
+
+function pass(fragmentShader: string, uniforms: Record<string, IUniform>) {
+  return new ShaderMaterial({
+    uniforms,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }`,
+    fragmentShader,
+    depthTest: false,
+    depthWrite: false,
+  });
+}
+
+const COMMON = /* glsl */ `
+#include <packing>
+varying vec2 vUv;
+// 1 for an orthographic camera: every pixel looks straight down -Z, and
+// sizes on screen don't shrink with depth.
+uniform float uOrtho;
+
+// From a point in view space towards it, as the camera sees it.
+vec3 viewDir(vec3 P) {
+  return uOrtho > 0.5 ? vec3(0.0, 0.0, -1.0) : normalize(P);
+}
+
+// What screen sizes are divided by at view depth z (1 when orthographic).
+float depthScale(float z) {
+  return uOrtho > 0.5 ? 1.0 : max(abs(z), 1e-3);
+}
+
+float depthToViewZ(float depth, float near, float far) {
+  return uOrtho > 0.5 ? orthographicDepthToViewZ(depth, near, far) : perspectiveDepthToViewZ(depth, near, far);
+}
+
+vec3 octDecode(vec2 e) {
+  vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+  if (n.z < 0.0) {
+    vec2 s = vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    n.xy = (1.0 - abs(n.yx)) * s;
+  }
+  return normalize(n);
+}
+
+vec3 viewPosition(mat4 invProj, vec2 uv, float depth) {
+  vec4 p = invProj * vec4(vec3(uv, depth) * 2.0 - 1.0, 1.0);
+  return p.xyz / p.w;
+}
+`;
+
+const TRACE = /* glsl */ `
+${COMMON}
+uniform sampler2D tColor;
+uniform sampler2D tEnvSpec;
+uniform sampler2D tInfo;
+uniform sampler2D tAlbedo;
+uniform sampler2D tDepth;
+uniform mat4 uProj;
+uniform mat4 uInvProj;
+uniform float uNear;
+uniform float uFar;
+uniform float uMaxDistance;
+uniform float uThickness;
+uniform float uPlastic;
+uniform float uMaxHit;
+uniform float uFrame;
+uniform float uReflect;
+uniform float uAO;
+uniform float uAORadius;
+uniform vec3 uGroundNormal;
+uniform vec2 uResolution;
+uniform float uSky;
+uniform mat4 uViewToWorld;
+${SKY_GLSL}
+
+#define STEPS 48
+#define AO_SAMPLES 12
+#define AO_MIN_PIXELS 2.0
+#define REFINE 6
+layout(location = 1) out highp vec4 outHit;
+
+float sceneViewZ(vec2 uv) {
+  return depthToViewZ(texture2D(tDepth, uv).x, uNear, uFar);
+}
+
+vec2 project(vec3 p) {
+  vec4 c = uProj * vec4(p, 1.0);
+  return c.xy / c.w * 0.5 + 0.5;
+}
+
+// Interleaved gradient noise, offset every frame so the jitter averages out.
+float ign(vec2 p) {
+  p += 5.588238 * mod(uFrame, 64.0);
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+// Ambient occlusion: how much of the hemisphere above P (normal N) is
+// blocked by nearby visible surfaces, sampled on a jittered golden spiral
+// in screen space within uAORadius (LDU). 1 = open.
+float ambientOcclusion(vec3 P, vec3 N) {
+  float pixelRadius = uAORadius * 0.5 * uResolution.y * uProj[1][1] / depthScale(P.z);
+  // Within a few pixels, depth (resolved from one MSAA sample, not the pixel
+  // centre) is too coarse: on distant ground seen edge-on it reads as bumps.
+  // AO that small is invisible anyway, so it fades out.
+  float fade = smoothstep(AO_MIN_PIXELS, 2.0 * AO_MIN_PIXELS, pixelRadius);
+  if (fade <= 0.0) return 1.0;
+  pixelRadius = min(pixelRadius, 0.25 * uResolution.y);
+  float rotation = ign(gl_FragCoord.xy) * 6.2831853;
+  float r2 = uAORadius * uAORadius;
+  float occlusion = 0.0;
+  for (int i = 0; i < AO_SAMPLES; i++) {
+    float fi = (float(i) + 0.5) / float(AO_SAMPLES);
+    float angle = rotation + float(i) * 2.39996323;
+    vec2 suv = vUv + vec2(cos(angle), sin(angle)) * sqrt(fi) * pixelRadius / uResolution;
+    if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) continue;
+    float sd = texture2D(tDepth, suv).x;
+    if (sd >= 1.0) continue;
+    vec3 D = viewPosition(uInvProj, suv, sd) - P;
+    float d2 = dot(D, D);
+    float cosA = dot(N, D) * inversesqrt(max(d2, 1e-6));
+    occlusion += max(cosA - 0.15, 0.0) * (1.0 - smoothstep(0.4 * r2, r2, d2));
+  }
+  return mix(1.0, clamp(1.0 - 2.2 * occlusion / float(AO_SAMPLES), 0.0, 1.0), fade);
+}
+
+void main() {
+  vec4 result = vec4(0.0);
+  outHit = vec4(0.0, 0.0, 1.0, 0.0);
+  float depth = texture2D(tDepth, vUv).x;
+  vec4 info = texture2D(tInfo, vUv);
+
+  if (uAO > 0.5 && depth < 1.0) {
+    vec3 P = viewPosition(uInvProj, vUv, depth);
+    // The ground has no normal in the G-buffer, but it is level. (A normal
+    // rebuilt from depth is noisy far away, where the ground then occludes itself.)
+    vec3 N = info.a > 0.99 ? uGroundNormal : octDecode(info.rg);
+    if (dot(N, viewDir(P)) > 0.0) N = -N;
+    outHit.z = ambientOcclusion(P, N);
+  }
+
+  // Skip background / shadow catcher (roughness 1, see materials.ts).
+  if (uReflect > 0.5 && depth < 1.0 && info.a <= 0.99) {
+    float metal = clamp(info.b, 0.0, 1.0);
+    float rough = clamp(info.a, 0.0, 1.0);
+    vec3 N = octDecode(info.rg);
+    vec3 P = viewPosition(uInvProj, vUv, depth);
+    vec3 V = viewDir(P);
+
+    vec3 albedo = texture2D(tAlbedo, vUv).rgb;
+    vec3 F0 = mix(vec3(0.04), albedo, metal);
+    float cosT = clamp(dot(N, -V), 0.0, 1.0);
+    vec3 F = F0 + (1.0 - F0) * pow(1.0 - cosT, 5.0);
+    // Rough surfaces still reflect, just blurred (composite pass); only matte ones fade out.
+    float gloss = 1.0 - smoothstep(0.3, 0.75, rough);
+    float strength = gloss * max(metal, (1.0 - metal) * uPlastic * max(F.r, max(F.g, F.b)));
+
+    if (strength > 0.01) {
+      vec3 R = normalize(reflect(V, N));
+      // Steps grow quadratically: fine close to the surface, where bricks'
+      // insides (tubes, walls a few LDU apart) need them, coarse far away.
+      vec3 start = P + N * (0.002 * depthScale(P.z));
+      float jitter = ign(gl_FragCoord.xy);
+      vec3 pos = start;
+      vec3 prev = pos;
+      bool hit = false;
+      int hitStep = 0;
+      for (int i = 0; i < STEPS; i++) {
+        prev = pos;
+        float f = (float(i) + jitter) / float(STEPS);
+        float f2 = (float(i) + 1.0 + jitter) / float(STEPS);
+        pos = start + R * (uMaxDistance * f2 * f2);
+        float thickness = max(uThickness, uMaxDistance * (f2 * f2 - f * f) * 1.5);
+        if (pos.z > -uNear) break;
+        vec2 uv = project(pos);
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
+        float dz = sceneViewZ(uv) - pos.z; // > 0: ray is behind the visible surface
+        if (dz > 0.0 && dz < thickness) {
+          hit = true;
+          hitStep = i;
+          break;
+        }
+      }
+
+      if (hit) {
+        vec3 a = prev, b = pos;
+        for (int j = 0; j < REFINE; j++) {
+          vec3 m = (a + b) * 0.5;
+          if (sceneViewZ(project(m)) - m.z > 0.0) b = m; else a = m;
+        }
+        vec2 huv = project(b);
+        vec3 hn = octDecode(texture2D(tInfo, huv).rg);
+        float facing = smoothstep(0.0, 0.2, -dot(hn, R)); // reject back-facing hits
+        vec2 edge = smoothstep(vec2(0.0), vec2(0.08), huv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - huv);
+        // How sure the hit is: the environment is blocked there, however far away.
+        float blocked = edge.x * edge.y * facing;
+        // The reflection itself fades out towards the end of the ray (no hard cut-off).
+        float w = blocked * (1.0 - float(hitStep) / float(STEPS)) * gloss;
+        // What the hit surface reflects of the environment is aimed at the
+        // camera, not at this point: leave it out (its diffuse light is the same
+        // from any side).
+        vec3 hc = max(texture2D(tColor, huv).rgb - texture2D(tEnvSpec, huv).rgb, 0.0);
+        // Only the hit's diffuse light is the same from every side: a lit
+        // surface can't be brighter than its own base colour times the light
+        // falling on it. Anything above that is a highlight aimed at the
+        // camera, or a transparent brick's glint drawn over the surface behind
+        // it (which has no depth of its own): rays scattered over it smeared
+        // it into streaks.
+        hc = min(hc, texture2D(tAlbedo, huv).rgb * uMaxHit + 0.02);
+        if (uSky > 0.5) {
+          // The hit's diffuse environment light is shaded from the sky too
+          // (gEnvSpec.a is its share of the colour): a hollow's walls,
+          // reflected in its floor, would otherwise be lit as in the open.
+          vec2 sv = skyVisibility((uViewToWorld * vec4(b, 1.0)).xyz, normalize(mat3(uViewToWorld) * hn));
+          float visible = sv.y > 1e-4 ? sv.x / sv.y : 1.0;
+          hc *= 1.0 - texture2D(tEnvSpec, huv).a * (1.0 - visible);
+        }
+        // The hit replaces the environment reflection (a), on metal and plastic alike.
+        result = vec4(hc * F * w * (metal + (1.0 - metal) * uPlastic), blocked);
+        outHit.xy = vec2(length(b - P), 1.0);
+      }
+    }
+  }
+  gl_FragColor = result;
+}`;
+
+const TEMPORAL = /* glsl */ `
+${COMMON}
+layout(location = 1) out highp vec4 outViewZ;
+layout(location = 2) out highp vec4 outHit;
+uniform sampler2D tCurrentHit;
+uniform sampler2D tHistoryHit;
+uniform sampler2D tDepth;
+uniform sampler2D tCurrent;
+uniform sampler2D tHistory;
+uniform sampler2D tHistoryZ;
+uniform mat4 uInvProj;
+uniform mat4 uCamWorld;
+uniform mat4 uPrevViewProj;
+uniform mat4 uPrevView;
+uniform float uFar;
+uniform float uAlpha;
+uniform float uHistoryValid;
+
+void main() {
+  float depth = texture2D(tDepth, vUv).x;
+  vec4 current = texture2D(tCurrent, vUv);
+  vec4 result = current;
+  // Hit distance is kept weighted by "did it hit" so misses don't drag the mean to 0.
+  vec4 cHit = texture2D(tCurrentHit, vUv);
+  vec3 hit = vec3(cHit.x * cHit.y, cHit.y, cHit.z); // z: ambient occlusion
+  float viewZ = -2.0 * uFar; // "nothing here"
+
+  if (depth < 1.0) {
+    vec3 vp = viewPosition(uInvProj, vUv, depth);
+    viewZ = vp.z;
+    vec4 wp = uCamWorld * vec4(vp, 1.0);
+    vec4 pc = uPrevViewProj * wp;
+    vec2 puv = pc.xy / pc.w * 0.5 + 0.5;
+    if (uHistoryValid > 0.5 && pc.w > 0.0 && puv.x >= 0.0 && puv.x <= 1.0 && puv.y >= 0.0 && puv.y <= 1.0) {
+      // Same surface last frame? (disocclusion test)
+      float expectedZ = (uPrevView * wp).z;
+      float prevZ = texture2D(tHistoryZ, puv).x;
+      if (abs(prevZ - expectedZ) < 0.02 * abs(expectedZ) + 0.5) {
+        result = mix(texture2D(tHistory, puv), current, uAlpha);
+        hit = mix(texture2D(tHistoryHit, puv).xyz, hit, uAlpha);
+      }
+    }
+  }
+  gl_FragColor = result;
+  outViewZ = vec4(viewZ);
+  outHit = vec4(hit, 0.0);
+}`;
+
+const COMPOSITE = /* glsl */ `
+${COMMON}
+uniform sampler2D tColor;
+uniform sampler2D tInfo;
+uniform sampler2D tDepth;
+uniform sampler2D tReflect;
+uniform float uNear;
+uniform float uFar;
+uniform sampler2D tHit;
+uniform mat4 uProj;
+uniform mat4 uInvProj;
+uniform vec2 uResolution;
+uniform float uConeScale;
+uniform float uAOStrength;
+uniform sampler2D tAlbedo;
+uniform sampler2D tEnvSpec;
+uniform float uSkyStrength;
+uniform mat4 uViewToWorld;
+${SKY_GLSL}
+
+// Light that gets into a hollow bounces around inside before it leaves, more
+// so the lighter the surface: the open share of the sky, raised for that
+// (Jimenez et al., "Practical realtime strategies for accurate indirect
+// occlusion", 2016: a fit to ray-traced interreflections).
+vec3 multiBounce(float visible, vec3 albedo) {
+  vec3 a = 2.0404 * albedo - 0.3324;
+  vec3 b = -4.7951 * albedo + 0.6417;
+  vec3 c = 2.7552 * albedo + 0.6903;
+  return max(vec3(visible), ((visible * a + b) * visible + c) * visible);
+}
+
+#define TAPS 16
+
+// How much reflected environment light gets past nearby geometry, from the
+// ambient occlusion (Lagarde & de Rousiers, "Moving Frostbite to PBR"):
+// close to ao for glossy surfaces seen head-on, less where the view grazes
+// (the reflected ray skims the surface towards whatever surrounds it).
+float specularOcclusion(float NoV, float ao, float rough) {
+  return clamp(pow(NoV + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao, 0.0, 1.0);
+}
+
+
+
+float viewZAt(vec2 uv) {
+  return depthToViewZ(texture2D(tDepth, uv).x, uNear, uFar);
+}
+
+// Accumulated AO with a small depth-aware blur to clean up residual noise
+// while the camera moves.
+float occlusion(float viewZ) {
+  vec2 px = 1.0 / uResolution;
+  float tolerance = 0.01 * abs(viewZ) + 0.5;
+  float sum = 0.0, wsum = 0.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 suv = vUv + vec2(float(x), float(y)) * 1.5 * px;
+      float w = exp(-abs(viewZAt(suv) - viewZ) / tolerance);
+      sum += texture2D(tHit, suv).z * w;
+      wsum += w;
+    }
+  }
+  return sum / max(wsum, 1e-4);
+}
+
+// How much of the environment reflection is blocked (the trace's alpha),
+// averaged over the 3x3 neighbours on the same surface (by depth only).
+// Blockage varies slowly over a surface, but single pixels on a thin
+// rounded edge or a silhouette get noisy rays: their resolved normal is an
+// average over MSAA samples of different surfaces.
+float blockedNearby(float viewZ) {
+  vec2 px = 1.0 / uResolution;
+  float tolerance = 0.01 * abs(viewZ) + 0.5;
+  float sum = 0.0, wsum = 0.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 suv = vUv + vec2(float(x), float(y)) * px;
+      float w = exp(-abs(viewZAt(suv) - viewZ) / tolerance) * step(texture2D(tInfo, suv).a, 0.99);
+      sum = max(sum, texture2D(tReflect, suv).a * w);
+    }
+  }
+  return sum;
+}
+
+// Roughness-aware, edge-aware blur of the accumulated reflection term.
+// The blur is the footprint of the reflection cone where it lands: its
+// world-space radius is hitDistance * roughness^2 * uConeScale, projected to
+// pixels at this surface's depth. So things touching a brushed surface
+// reflect crisply and distant things go soft, as on real metal.
+// Samples on other surfaces are rejected by depth and normal similarity.
+vec4 blurredReflection(float viewZ, vec3 N, float rough) {
+  vec4 centre = texture2D(tReflect, vUv);
+  vec2 h = texture2D(tHit, vUv).xy;
+  float hitDistance = h.y > 0.001 ? h.x / h.y : 0.0;
+  float worldRadius = hitDistance * rough * rough * uConeScale;
+  float pixelsPerUnit = 0.5 * uResolution.y * uProj[1][1] / depthScale(viewZ);
+  float radius = min(worldRadius * pixelsPerUnit, 32.0);
+  if (radius < 0.75) return centre;
+
+  vec2 px = 1.0 / uResolution;
+  float tolerance = 0.02 * abs(viewZ) + 1.0;
+  vec4 sum = centre;
+  float wsum = 1.0;
+  for (int i = 0; i < TAPS; i++) {
+    float fi = float(i) + 0.5;
+    float angle = fi * 2.39996323; // golden angle spiral
+    vec2 suv = vUv + vec2(cos(angle), sin(angle)) * sqrt(fi / float(TAPS)) * radius * px;
+    vec4 si = texture2D(tInfo, suv);
+    float w = exp(-abs(viewZAt(suv) - viewZ) / tolerance)
+            * pow(max(dot(octDecode(si.rg), N), 0.0), 8.0)
+            * step(si.a, 0.99); // not background / ground
+    sum += texture2D(tReflect, suv) * w;
+    wsum += w;
+  }
+  return sum / wsum;
+}
+
+void main() {
+  float depth = texture2D(tDepth, vUv).x;
+  gl_FragDepth = depth;
+  vec3 color = texture2D(tColor, vUv).rgb;
+  vec4 info = texture2D(tInfo, vUv);
+  // Background and the shadow-catcher ground (roughness 1 in gInfo) are passed
+  // through without tone mapping, exactly as when rendering to the canvas.
+  bool passThrough = depth >= 1.0 || info.a > 0.99;
+  // Reflected environment light: handled separately below.
+  vec3 env = passThrough ? vec3(0.0) : min(texture2D(tEnvSpec, vUv).rgb, color);
+  color -= env;
+  float ao = depth < 1.0 ? occlusion(viewZAt(vUv)) : 1.0;
+  float skyOcclusion = 1.0;
+  if (uSkyStrength > 0.0 && !passThrough) {
+    vec3 N = octDecode(info.rg);
+    vec3 P = viewPosition(uInvProj, vUv, depth);
+    if (dot(N, viewDir(P)) > 0.0) N = -N;
+    vec2 sv = skyVisibility((uViewToWorld * vec4(P, 1.0)).xyz, normalize(mat3(uViewToWorld) * N));
+    float sky = mix(1.0, sv.y > 1e-4 ? clamp(sv.x / sv.y, 0.0, 1.0) : 1.0, uSkyStrength);
+    // Only the diffuse environment light (its share of the colour is gEnvSpec.a) comes from the sky.
+    color *= 1.0 - texture2D(tEnvSpec, vUv).a * (1.0 - multiBounce(sky, texture2D(tAlbedo, vUv).rgb));
+    // Reflected sky is blocked by the same overhangs.
+    skyOcclusion = sky;
+  }
+  if (uAOStrength > 0.0 && depth < 1.0) {
+    // Light plastic scatters light into its own crevices: less occlusion (gAlbedo.a).
+    float aoWeight = info.a > 0.99 ? 1.0 : texture2D(tAlbedo, vUv).a;
+    color *= mix(1.0, ao, uAOStrength * aoWeight);
+  }
+  if (!passThrough) {
+    vec3 N = octDecode(info.rg);
+    float rough = clamp(info.a, 0.0, 1.0);
+    vec4 r = blurredReflection(viewZAt(vUv), N, rough);
+    float NoV = clamp(-dot(N, viewDir(viewPosition(uInvProj, vUv, depth))), 0.0, 1.0);
+    float blocked = blockedNearby(viewZAt(vUv));
+    color += env * specularOcclusion(NoV, ao * skyOcclusion, rough) * (1.0 - blocked) + r.rgb;
+  }
+  gl_FragColor = vec4(color, 1.0);
+  #include <tonemapping_fragment>
+  if (passThrough) gl_FragColor.rgb = color;
+  #include <colorspace_fragment>
+}`;
+
+/**
+ * Depth of field: a single-pass gather blur (after Dennis Gustafsson's
+ * "Bokeh depth of field in a single pass"). Each pixel's circle of confusion
+ * (CoC, in pixels) grows with its distance behind the focus plane relative
+ * to its depth, as for a thin lens; nearer than the plane stays sharp. The plane passes through the focus point;
+ * tilting its normal gives a tilt-shift lens, where sharpness runs at an
+ * angle through the scene.
+ *
+ * Samples on a golden-angle spiral are accepted if their own CoC reaches
+ * this pixel, so blurred foreground spreads over sharp background but not
+ * the reverse (a sample behind the centre is limited to twice the centre's
+ * CoC). Tone mapping happens here, after blurring, so highlights bloom into
+ * bokeh. Background and ground pass through un-tone-mapped (see COMPOSITE).
+ */
+const DOF = /* glsl */ `
+${COMMON}
+uniform sampler2D tColor;
+uniform sampler2D tInfo;
+uniform sampler2D tDepth;
+uniform mat4 uInvProj;
+uniform vec2 uResolution;
+uniform vec3 uFocus;
+uniform vec3 uFocusNormal;
+uniform float uAperture;
+uniform float uMaxBlur;
+uniform float uFrame;
+
+#define TAPS 48
+
+// Only what lies BEYOND the focus plane blurs: the focus point and everything
+// in front of it stays sharp, so nearby bricks never go soft. (The normal
+// points towards the camera, so "beyond" is a negative distance.)
+float coc(vec3 P) {
+  float behind = max(-dot(P - uFocus, uFocusNormal), 0.0);
+  return min(uAperture * behind / depthScale(P.z), uMaxBlur);
+}
+
+void main() {
+  float depth = texture2D(tDepth, vUv).x;
+  gl_FragDepth = depth;
+  vec3 P = viewPosition(uInvProj, vUv, depth);
+  float centreSize = coc(P);
+  vec3 color = texture2D(tColor, vUv).rgb;
+  float total = 1.0;
+  // Rotate the spiral per pixel and frame; reads as fine grain, not rings.
+  float rotation = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(uFrame, 64.0), vec2(0.06711056, 0.00583715)))) * 6.2831853;
+  float spacing = uMaxBlur / sqrt(float(TAPS));
+  for (int i = 0; i < TAPS; i++) {
+    float r = uMaxBlur * sqrt((float(i) + 0.5) / float(TAPS));
+    float angle = rotation + float(i) * 2.39996323;
+    vec2 suv = vUv + vec2(cos(angle), sin(angle)) * r / uResolution;
+    float sd = texture2D(tDepth, suv).x;
+    vec3 S = viewPosition(uInvProj, suv, sd);
+    float size = coc(S);
+    if (S.z < P.z) size = min(size, centreSize * 2.0); // behind: can't spread over us
+    float m = smoothstep(r - spacing, r + spacing, size);
+    color += mix(color / total, texture2D(tColor, suv).rgb, m);
+    total += 1.0;
+  }
+  color /= total;
+
+  vec4 info = texture2D(tInfo, vUv);
+  bool passThrough = depth >= 1.0 || info.a > 0.99;
+  gl_FragColor = vec4(color, 1.0);
+  #include <tonemapping_fragment>
+  if (passThrough) gl_FragColor.rgb = color;
+  #include <colorspace_fragment>
+}`;
+
+const BLOOM_LEVELS = 6;
+
+/**
+ * Bloom, downsample: a 13-tap filter (Jimenez, "Next generation post
+ * processing in Call of Duty: Advanced Warfare", 2014), which halves the
+ * size without aliasing or flicker. The first level also applies the
+ * threshold, with a soft knee so glow fades in rather than switching on,
+ * and leaves out the background and the ground. It averages the taps
+ * weighted by 1 / (1 + brightness) (Karis), so a single very bright pixel,
+ * such as a sun glint on a stud edge, can't make a big blob that flickers
+ * as the camera moves.
+ */
+const BLOOM_DOWN = /* glsl */ `
+varying vec2 vUv;
+uniform sampler2D tSource;
+uniform sampler2D tInfo;
+uniform sampler2D tDepth;
+uniform vec2 uTexel;
+uniform float uPrefilter;
+uniform float uThreshold;
+
+vec3 tap(vec2 offset) {
+  vec2 uv = vUv + offset * uTexel;
+  vec3 c = texture2D(tSource, uv).rgb;
+  if (uPrefilter > 0.5) {
+    if (texture2D(tDepth, uv).x >= 1.0 || texture2D(tInfo, uv).a > 0.99) return vec3(0.0);
+    float bright = max(c.r, max(c.g, c.b));
+    float knee = 0.25 * uThreshold;
+    float soft = clamp(bright - uThreshold + knee, 0.0, 2.0 * knee);
+    soft = soft * soft / (4.0 * knee + 1e-4);
+    c *= max(soft, bright - uThreshold) / max(bright, 1e-4);
+  }
+  return c;
+}
+
+float karis(vec3 c) {
+  return uPrefilter > 0.5 ? 1.0 / (1.0 + 0.1 * max(c.r, max(c.g, c.b))) : 1.0;
+}
+
+void main() {
+  vec3 a = tap(vec2(-2.0, 2.0)), b = tap(vec2(0.0, 2.0)), c = tap(vec2(2.0, 2.0));
+  vec3 d = tap(vec2(-2.0, 0.0)), e = tap(vec2(0.0, 0.0)), f = tap(vec2(2.0, 0.0));
+  vec3 g = tap(vec2(-2.0, -2.0)), h = tap(vec2(0.0, -2.0)), i = tap(vec2(2.0, -2.0));
+  vec3 j = tap(vec2(-1.0, 1.0)), k = tap(vec2(1.0, 1.0));
+  vec3 l = tap(vec2(-1.0, -1.0)), m = tap(vec2(1.0, -1.0));
+  // Five overlapping 2x2 boxes: the centre one counts half, the corners 1/8 each.
+  vec3 g0 = (j + k + l + m) * 0.25;
+  vec3 g1 = (a + b + d + e) * 0.25;
+  vec3 g2 = (b + c + e + f) * 0.25;
+  vec3 g3 = (d + e + g + h) * 0.25;
+  vec3 g4 = (e + f + h + i) * 0.25;
+  float w0 = 0.5 * karis(g0), w1 = 0.125 * karis(g1), w2 = 0.125 * karis(g2);
+  float w3 = 0.125 * karis(g3), w4 = 0.125 * karis(g4);
+  vec3 sum = g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4;
+  gl_FragColor = vec4(sum / (w0 + w1 + w2 + w3 + w4), 1.0);
+}`;
+
+/**
+ * Bloom, upsample: a 3x3 tent filter on the blurrier level, blended into the
+ * sharper one by `scatter`. The result stays an average of the levels (not a sum),
+ * weighted towards the sharp ones when scatter is low.
+ */
+const BLOOM_UP = /* glsl */ `
+varying vec2 vUv;
+uniform sampler2D tSource;
+uniform vec2 uTexel;
+uniform float uScatter;
+
+void main() {
+  vec3 sum = texture2D(tSource, vUv).rgb * 4.0;
+  sum += (texture2D(tSource, vUv + vec2(-1.0, 0.0) * uTexel).rgb + texture2D(tSource, vUv + vec2(1.0, 0.0) * uTexel).rgb
+        + texture2D(tSource, vUv + vec2(0.0, -1.0) * uTexel).rgb + texture2D(tSource, vUv + vec2(0.0, 1.0) * uTexel).rgb) * 2.0;
+  sum += texture2D(tSource, vUv + vec2(-1.0, -1.0) * uTexel).rgb + texture2D(tSource, vUv + vec2(1.0, -1.0) * uTexel).rgb
+       + texture2D(tSource, vUv + vec2(-1.0, 1.0) * uTexel).rgb + texture2D(tSource, vUv + vec2(1.0, 1.0) * uTexel).rgb;
+  gl_FragColor = vec4(sum / 16.0 * uScatter, uScatter);
+}`;
+
+/**
+ * Bloom, final: adds the glow to the HDR image and tone-maps it to the canvas.
+ * The background and ground skip tone mapping as elsewhere (see COMPOSITE), but
+ * glow spilling onto them is tone-mapped on its own, so it can't clip.
+ */
+const BLOOM_FINAL = /* glsl */ `
+varying vec2 vUv;
+uniform sampler2D tColor;
+uniform sampler2D tBloom;
+uniform sampler2D tInfo;
+uniform sampler2D tDepth;
+uniform vec2 uBloomTexel;
+uniform float uStrength;
+
+void main() {
+  float depth = texture2D(tDepth, vUv).x;
+  gl_FragDepth = depth;
+  vec3 color = texture2D(tColor, vUv).rgb;
+  // Tent upsample of the half-resolution sum, so its texels don't show.
+  vec2 o = uBloomTexel * 0.5;
+  vec3 glow = (texture2D(tBloom, vUv + vec2(-o.x, -o.y)).rgb + texture2D(tBloom, vUv + vec2(o.x, -o.y)).rgb
+             + texture2D(tBloom, vUv + vec2(-o.x, o.y)).rgb + texture2D(tBloom, vUv + vec2(o.x, o.y)).rgb) * 0.25;
+  glow *= uStrength;
+  bool passThrough = depth >= 1.0 || texture2D(tInfo, vUv).a > 0.99;
+  if (passThrough) {
+    gl_FragColor = vec4(glow, 1.0);
+    #include <tonemapping_fragment>
+    gl_FragColor.rgb += color;
+  } else {
+    gl_FragColor = vec4(color + glow, 1.0);
+    #include <tonemapping_fragment>
+  }
+  #include <colorspace_fragment>
+}`;

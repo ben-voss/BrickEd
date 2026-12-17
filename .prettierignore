@@ -1,0 +1,9 @@
+# Copyright (c) 2021-2026 Ben Voß
+# Licensed under the MIT License. See LICENCE in the project root.
+# SPDX-License-Identifier: MIT
+
+out
+library
+models
+node_modules
+release

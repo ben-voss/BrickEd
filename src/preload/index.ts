@@ -1,0 +1,47 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+import { contextBridge, ipcRenderer } from "electron";
+import {
+  IPC,
+  type BrickedApi,
+  type ExportCompanion,
+  type ExportFilter,
+  type LibraryStatus,
+  type MenuCommand,
+  type MenuState,
+  type OpenedFile,
+  type WindowState,
+} from "@shared/ipc";
+import type { RebrickableStatus } from "@shared/rebrickable";
+
+const api: BrickedApi = {
+  openDialog: () => ipcRenderer.invoke(IPC.openDialog),
+  readFile: (path: string) => ipcRenderer.invoke(IPC.readFile, path),
+  save: (path: string | null, suggestedName: string, text: string) => ipcRenderer.invoke(IPC.save, path, suggestedName, text),
+  exportFile: (suggestedName: string, data: string | Uint8Array, filter: ExportFilter, companions?: ExportCompanion[]) =>
+    ipcRenderer.invoke(IPC.exportFile, suggestedName, data, filter, companions ?? []),
+  setWindowState: (state: WindowState) => ipcRenderer.send(IPC.windowState, state),
+  setMenuState: (state: MenuState) => ipcRenderer.send(IPC.menuState, state),
+  askSave: (name: string) => ipcRenderer.invoke(IPC.askSave, name),
+  onCloseRequest: (handler: () => Promise<boolean>) => {
+    ipcRenderer.on(IPC.closeRequest, async () => ipcRenderer.send(IPC.closeReply, await handler()));
+  },
+  onMenu: (handler: (command: MenuCommand) => void) => {
+    ipcRenderer.on(IPC.menu, (_e, command: MenuCommand) => handler(command));
+  },
+  onOpenFile: (handler: (file: OpenedFile) => void) => {
+    ipcRenderer.on(IPC.openFile, (_e, file: OpenedFile) => handler(file));
+  },
+  chooseFolder: (title: string, start: string | null) => ipcRenderer.invoke(IPC.chooseFolder, title, start),
+  chooseFile: (title: string, start: string | null, filter: ExportFilter) => ipcRenderer.invoke(IPC.chooseFile, title, start, filter),
+  onRebrickableChanged: (handler: (status: RebrickableStatus) => void) => {
+    ipcRenderer.on(IPC.rebrickableChanged, (_e, status: RebrickableStatus) => handler(status));
+  },
+  onLibraryChanged: (handler: (status: LibraryStatus) => void) => {
+    ipcRenderer.on(IPC.libraryChanged, (_e, status: LibraryStatus) => handler(status));
+  },
+};
+
+contextBridge.exposeInMainWorld("bricked", api);

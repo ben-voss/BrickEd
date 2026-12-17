@@ -1,0 +1,1915 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+import { Box3, Euler, Matrix4, Vector3, Vector4 } from "three";
+import {
+  emptyDocument,
+  indexRefs,
+  newRefId,
+  refsOf,
+  type DocLine,
+  type LdrDocument,
+  type Mat,
+  type PartRef,
+} from "@core/document/Document";
+import {
+  childInContext,
+  contextKey,
+  contextName,
+  directionInContext,
+  pointInContext,
+  resolveContext,
+  submodelOf,
+  type ResolvedContext,
+} from "@core/document/context";
+import { Compound, History, InsertFiles, InsertRefs, RemoveRefs, ReorderLines, UpdateRefs, type Operation } from "@core/document/history";
+import {
+  freeSubmodelName,
+  inlinedRefs,
+  MoveFile,
+  nameProblem,
+  newSubmodelFile,
+  pathToCopy,
+  RemoveFile,
+  RenameFile,
+  submodelFiles,
+  usesOf,
+  withExtension,
+} from "@core/document/submodels";
+import {
+  stepEnd,
+  stepsOf,
+  withoutStep,
+  withRefsAtStepEdge,
+  withRefsInSteps,
+  withRefsMovedTo,
+  withStepAfter,
+  withStepBefore,
+  type RefTarget,
+  type Steps,
+} from "@core/document/steps";
+import { addedIn, buildOrder, globalStep, shownAt, type BuildOrder } from "@core/document/buildOrder";
+import { parseDocument, writeDocument } from "@core/document/io";
+import { partNumber, partsList, type PartsListEntry } from "@core/document/partsList";
+import type { ExportSource } from "@render/modelExport";
+import { compose, IDENTITY, inverse, toColumnMajor, transformPoint, translated } from "@core/ldraw/matrix";
+import { snapToStuds, socketsOf, type Placing } from "@core/ldraw/studSnap";
+import { Obstacles, type Solid } from "@core/ldraw/collision";
+import { clipboardText, filesUsedBy, planPaste, readClipboard, wouldContainItself } from "@core/document/clipboard";
+import { flatten } from "@core/document/flatten";
+import { normaliseName } from "@core/ldraw/parse";
+import { GeometryClient } from "@render/GeometryClient";
+import { SceneSync, type SyncReport } from "@render/SceneSync";
+import { INDICATOR_PART, Viewer, type LdrawRay, type PickHit } from "@render/Viewer";
+import type { GizmoHandle } from "@render/TransformGizmo";
+
+/**
+ * The grid: how far a move goes across (LDU) and up or down, how far a turn
+ * goes (degrees), and whether the gizmo, new parts and pastes snap to it.
+ * Keys always step by it. `studs`: new, pasted and dragged parts go onto the
+ * studs of the part under the pointer (see core/ldraw/studSnap.ts).
+ * `collide`: collision detection (see Editor's "Collision detection").
+ */
+export interface GridSettings {
+  across: number;
+  vertical: number;
+  angle: number;
+  snap: boolean;
+  studs: boolean;
+  collide: boolean;
+}
+
+/**
+ * The presets (keys 1, 2, 3):
+ *
+ *          across   up/down   rotate
+ *  large   20 LDU   24 LDU    90°     (a stud; a brick)
+ *  medium  10       8         45°     (half a stud; a plate)
+ *  small   1        1         15°
+ */
+export type GridSize = "large" | "medium" | "small";
+export const GRID_PRESETS: Record<GridSize, Omit<GridSettings, "snap" | "studs" | "collide">> = {
+  large: { across: 20, vertical: 24, angle: 90 },
+  medium: { across: 10, vertical: 8, angle: 45 },
+  small: { across: 1, vertical: 1, angle: 15 },
+};
+
+/** The preset a grid matches, if any. */
+export function gridPreset(g: GridSettings): GridSize | null {
+  for (const [name, p] of Object.entries(GRID_PRESETS) as [GridSize, (typeof GRID_PRESETS)["large"]][])
+    if (p.across === g.across && p.vertical === g.vertical && p.angle === g.angle) return name;
+  return null;
+}
+
+/**
+ * Where positions snap to, for a grid: half a stud across for steps of whole
+ * half-studs, and a plate up and down for steps of whole plates, since parts'
+ * origins sit on that finer lattice (a 1x1 brick's is half a stud off a
+ * 2x2's); otherwise the step itself.
+ */
+export function snapSteps(g: GridSettings): { across: number; vertical: number } {
+  return { across: g.across % 10 === 0 ? 10 : g.across, vertical: g.vertical % 8 === 0 ? 8 : g.vertical };
+}
+
+/** How near a stud (LDU) the pointer must be on a part for stud snapping: about a stud and a half. */
+const STUD_REACH = 30;
+
+/** Whether moving parts by a transform (of the context's space) would put them into others: see Editor.blocker. */
+type Blocker = (moved: Mat) => boolean;
+
+/** How far a new or pasted part goes up at a time to get clear of others: the grid's step, or a plate with snapping off. */
+const liftStep = (vertical: number) => (vertical >= 1 ? vertical : 8);
+
+/** How finely things move and turn with snapping off. */
+const FREE = { move: 0.1, angle: 0.1 };
+
+export type SelectMode = "replace" | "toggle" | "add" | "remove";
+
+/**
+ * What the selection turns about (R, T, the gizmo's rings, Turn by):
+ *   auto    one part's own origin, or the centre of several
+ *   centre  the centre of the selection's bounds, even for one part
+ *   origin  the origin of the part selected first
+ * A picked point (P) takes the place of any of them until it is cleared.
+ */
+export type PivotMode = "auto" | "centre" | "origin";
+
+/**
+ * One open document's editing session: the document and its undo history, the
+ * viewer, the editing context, and the selection. All edits go through
+ * undoable operations; the view follows through SceneSync.
+ *
+ * The context is the submodel being edited (double-click one to enter it,
+ * double-click outside it to leave): a path of reference ids from the main
+ * model down to one copy of it. The selection is references of the context's
+ * file, and every command acts on that file, in its own space.
+ *
+ * Framework-free: the Pinia store (stores/editor.ts) wraps it and re-reads
+ * its state when `onChange` fires.
+ */
+export class Editor {
+  doc: LdrDocument = emptyDocument();
+  history = new History(() => this.doc);
+  name = "untitled.ldr";
+  path: string | null = null;
+  /** Reference ids from the main model down to the submodel being edited; [] for the main model. */
+  context: number[] = [];
+  /** Reference ids in the context's file. */
+  readonly selection = new Set<number>();
+  /**
+   * Hidden copies, by key path ("12/40": reference ids from the main model
+   * down). Hiding one hides everything in it. A view state, like the
+   * selection: not saved, not undone.
+   */
+  private readonly hidden = new Set<string>();
+  /**
+   * The building step shown, as a step of a file (so it stays put when
+   * steps are added or removed elsewhere), or null for all of them. See
+   * Steps below.
+   */
+  private shownStep: { file: string; step: number } | null = null;
+  /** The context file's steps, as of a history version. */
+  private stepCache: { version: number; context: string; steps: Steps } | null = null;
+  /** The document's build order, as of a history version. */
+  private orderCache: { version: number; order: BuildOrder } | null = null;
+  /** Fade the steps before the one shown (a setting for every document). */
+  fadeEarlierSteps = true;
+  grid: GridSettings = { ...GRID_PRESETS.large, snap: true, studs: true, collide: false };
+  pivotMode: PivotMode = "auto";
+  /** A picked pivot (P), in the context's space; cleared on leaving the context. */
+  pivotPoint: Vector3 | null = null;
+  lastSync: SyncReport | null = null;
+
+  readonly viewer: Viewer;
+  private geometry: GeometryClient;
+  private readonly sync: SceneSync;
+  private groundColor: number | null = 2;
+  private loading = false;
+  /** Names this open document on the clipboard, so pasting back into it reuses its own submodels. */
+  private docId = crypto.randomUUID();
+  /** A gizmo drag in progress: the selection as it was, and the edit previewed so far (not yet in the history). */
+  private gizmoEdit: {
+    handle: GizmoHandle;
+    refs: { id: number; m: Mat }[];
+    pivot: Vector3;
+    shownPivot: Vector3;
+    value: number;
+    /** The first part's origin (the context's space): a move with snapping puts it on the snap lattice (as G does). */
+    anchor: [number, number, number] | null;
+    /** Whether a move would run into something (collision detection on), else null. */
+    blocked: Blocker | null;
+    op: UpdateRefs | null;
+  } | null = null;
+  /**
+   * A part drag in progress: the selection as it was, the point grabbed and
+   * the plane it slides on (both in the context's space), and the edit
+   * previewed so far (not yet in the history).
+   */
+  private partDrag: {
+    refs: { id: number; m: Mat }[];
+    grab: Vector3;
+    /** The plane's normal: the context's axis 0, 1 or 2. */
+    normal: number;
+    /** The part grabbed, for stud snapping (null if its geometry isn't loaded). */
+    placing: Placing | null;
+    pivot: Vector3;
+    shownPivot: Vector3;
+    /** The move previewed: a transform of the context's space (the identity for none). */
+    moved: Mat;
+    /** Whether a move would run into something (collision detection on), else null. */
+    blocked: Blocker | null;
+    op: UpdateRefs | null;
+  } | null = null;
+
+  /** Something the UI shows changed (document, selection, sync stats, file name). */
+  onChange: () => void = () => {};
+  /** A move didn't happen: it would have put parts into others (collision detection). */
+  onBlocked: (message: string) => void = () => {};
+  /** Loading progress, or null when done. */
+  onProgress: (message: string | null) => void = () => {};
+  /** A right-click in a view, after it has selected what it was on (if that wasn't selected): to show a menu. */
+  onContextMenu: (event: MouseEvent) => void = () => {};
+
+  constructor() {
+    this.viewer = new Viewer();
+    this.geometry = new GeometryClient();
+    // Worker progress is shown while a model loads; parts fetched later (the ground, a new part) load quietly.
+    this.geometry.onProgress = (m) => this.loading && this.onProgress(m);
+    this.sync = new SceneSync(this.viewer, this.geometry, () => this.doc);
+    this.sync.hidden = (key) => this.isHidden(key) || this.pastStep(key);
+    this.sync.onSynced = (r) => {
+      this.lastSync = r;
+      this.updateSelectionBox();
+    };
+    this.viewer.onPick = (hit, e) => this.handlePick(hit, e);
+    this.viewer.onContextPick = (hit, e) => {
+      // On a part of the context that isn't selected: it alone is selected. Elsewhere the selection stays.
+      const child = hit ? childInContext(hit.key, this.context) : null;
+      if (child !== null && !this.selection.has(child)) this.select([child]);
+      this.onContextMenu(e);
+    };
+    // ⇧-drag a box: add what it takes to the selection (⌥, ⌃ or ⌘: take it away). A submodel counts as one thing.
+    this.viewer.onBoxSelect = (box) =>
+      this.select(
+        this.viewer.groupsInBox(box, (key) => childInContext(key, this.context)),
+        box.remove ? "remove" : "add",
+      );
+    this.viewer.gizmoListener = {
+      start: (h) => this.startGizmo(h),
+      drag: (_handle, value) => this.dragGizmo(value),
+      end: (commit) => this.endGizmo(commit),
+    };
+    this.viewer.partDragListener = {
+      grabs: (key) => this.inSelection(key),
+      start: (point, ray, key) => this.startPartDrag(point, ray, key),
+      drag: (ray, free) => this.dragPart(ray, free),
+      end: (commit) => this.endPartDrag(commit),
+    };
+  }
+
+  dispose() {
+    this.viewer.dispose();
+    this.geometry.dispose();
+  }
+
+  get dirty() {
+    return this.history.dirty;
+  }
+
+  get text() {
+    return writeDocument(this.doc);
+  }
+
+  // ---- Documents ----------------------------------------------------------------
+
+  async newDocument(name = "untitled.ldr") {
+    await this.load(emptyDocument(name), name, null);
+  }
+
+  /** A new document nobody has touched: opening a file can take its place. */
+  get pristine(): boolean {
+    return (
+      this.path === null && !this.dirty && !this.history.canUndo && refsOf(this.doc.files[0]).length === 0 && this.doc.files.length <= 1
+    );
+  }
+
+  async open(text: string, name: string, path: string | null) {
+    await this.load(parseDocument(text, name), name, path);
+  }
+
+  private async load(doc: LdrDocument, name: string, path: string | null) {
+    this.doc = doc;
+    this.docId = crypto.randomUUID();
+    this.name = name;
+    this.path = path;
+    this.history = new History(() => this.doc);
+    this.selection.clear();
+    this.hidden.clear();
+    this.shownStep = null;
+    this.stepCache = null;
+    this.orderCache = null;
+    this.viewer.setFaded(null);
+    this.pivotPoint = null;
+    this.context = [];
+    this.viewer.setContext(null);
+    this.sync.reset();
+    this.loading = true;
+    this.onProgress(`Loading ${name}…`);
+    this.changed();
+    try {
+      await this.sync.sync();
+      this.viewer.frameModel();
+      void this.sync.prepare([INDICATOR_PART]).catch(() => undefined);
+    } finally {
+      this.loading = false;
+      this.onProgress(null);
+      this.changed();
+    }
+    await this.reloadGround();
+  }
+
+  /**
+   * The library changed: a new geometry worker, and the document drawn again
+   * from it. The document, selection and undo history stay as they are.
+   */
+  async reloadLibrary() {
+    // Let a sync in progress finish with the worker it started with.
+    await this.sync.idle();
+    const old = this.geometry;
+    this.geometry = new GeometryClient();
+    this.geometry.onProgress = (m) => this.loading && this.onProgress(m);
+    this.sync.useGeometry(this.geometry);
+    old.dispose();
+    this.loading = true;
+    this.onProgress("Loading parts from the new library…");
+    try {
+      await this.sync.sync();
+      void this.sync.prepare([INDICATOR_PART]).catch(() => undefined);
+    } finally {
+      this.loading = false;
+      this.onProgress(null);
+      this.changed();
+    }
+    await this.reloadGround();
+  }
+
+  /** After a successful save. */
+  saved(path: string) {
+    this.path = path;
+    this.name = path.split(/[\\/]/).pop() ?? path;
+    this.history.markSaved();
+    this.changed();
+  }
+
+  // ---- Edits ----------------------------------------------------------------------
+
+  private changed() {
+    this.onChange();
+  }
+
+  private async afterEdit() {
+    // Leave submodels that no longer exist (undone away, or deleted), then drop selected references that are gone.
+    const valid = resolveContext(this.doc, this.context).refs.length;
+    if (valid < this.context.length) {
+      this.context = this.context.slice(0, valid);
+      this.selection.clear();
+    }
+    const live = indexRefs(this.doc);
+    for (const id of [...this.selection]) if (!live.has(id)) this.selection.delete(id);
+    // The step shown was of a submodel that is gone (or no longer used): show every step.
+    if (this.shownStep && !this.buildOrder().ofFile.has(this.shownStep.file)) this.shownStep = null;
+    this.changed();
+    await this.sync.sync();
+    this.updateFaded();
+    this.updateSelectionBox();
+    this.changed();
+  }
+
+  apply(op: Operation) {
+    this.history.apply(op);
+    void this.afterEdit();
+  }
+
+  undo() {
+    if (this.history.undo()) void this.afterEdit();
+  }
+
+  redo() {
+    if (this.history.redo()) void this.afterEdit();
+  }
+
+  // ---- Context ----------------------------------------------------------------------
+
+  private resolved(): ResolvedContext {
+    return resolveContext(this.doc, this.context);
+  }
+
+  /** The submodels entered, outermost first, for the breadcrumb. */
+  contextTrail(): { id: number; name: string }[] {
+    return this.resolved().refs.map((r) => ({ id: r.id, name: contextName(r) }));
+  }
+
+  /** Edits a submodel of the current context (a reference to it in the context's file). */
+  enterSubmodel(id: number) {
+    const ref = refsOf(this.resolved().file).find((r) => r.id === id);
+    if (!ref || !submodelOf(this.doc, ref)) return false;
+    this.setContext([...this.context, id], []);
+    return true;
+  }
+
+  /** Back out to `depth` submodels deep (0: the main model), selecting the submodel just left. */
+  leaveTo(depth: number) {
+    if (depth >= this.context.length) return;
+    this.setContext(this.context.slice(0, depth), [this.context[depth]]);
+  }
+
+  /** Back out one level. */
+  leaveSubmodel() {
+    this.leaveTo(this.context.length - 1);
+  }
+
+  /** Enters a context by path (e.g. from the model tree), selecting `select` in it. */
+  setContext(path: number[], select: number[]) {
+    const next = path.slice(0, resolveContext(this.doc, path).refs.length);
+    const moved = next.join("/") !== this.context.join("/");
+    if (moved) this.pivotPoint = null; // it was in the old context's space
+    this.context = next;
+    if (moved && this.shownStep !== null) {
+      // With a step shown, show one of the new context's own: the first
+      // from the step shown on (leaving a submodel: the step that places it),
+      // else its last (entering one built earlier: all of it).
+      this.shownStep = this.stepOfContextFrom(this.currentStep ?? 1);
+      void this.afterEdit();
+    }
+    this.selection.clear();
+    for (const id of select) this.selection.add(id);
+    this.updateSelectionBox();
+    this.changed();
+  }
+
+  // ---- Selection ------------------------------------------------------------------
+
+  /** Placement keys drawn for the selected references (in the context's copy). */
+  private selectedKeys(): string[] {
+    if (this.selection.size === 0) return [];
+    return this.sync.placements.filter((p) => this.selection.has(childInContext(p.key, this.context) ?? NaN)).map((p) => p.key);
+  }
+
+  private updateSelectionBox() {
+    this.viewer.setContext(contextKey(this.context));
+    this.viewer.setSelection(this.selectedKeys());
+    this.updateGizmo();
+  }
+
+  /** The transform gizmo on the selection, with the context's axes; hidden with nothing selected. */
+  private updateGizmo() {
+    const refs = this.selectedRefs();
+    if (refs.length === 0) return this.viewer.setGizmo(null);
+    const m = this.resolved().m;
+    const p = this.gizmoEdit?.shownPivot ?? this.partDrag?.shownPivot ?? this.pivotOf(refs);
+    const origin = new Vector3(
+      m[0] * p.x + m[1] * p.y + m[2] * p.z + m[9],
+      m[3] * p.x + m[4] * p.y + m[5] * p.z + m[10],
+      m[6] * p.x + m[7] * p.y + m[8] * p.z + m[11],
+    );
+    this.viewer.setGizmo({ origin, basis: m.slice(0, 9) });
+  }
+
+  /** What the selection turns about, in the context's space (see PivotMode). */
+  private pivotOf(refs: PartRef[]): Vector3 {
+    if (this.pivotPoint) return this.pivotPoint.clone();
+    const origin = (r: PartRef) => new Vector3(r.m[9], r.m[10], r.m[11]);
+    if (this.pivotMode === "origin") {
+      // The part selected first (the selection keeps the order things were selected in).
+      const first = this.selection.values().next().value;
+      return origin(refs.find((r) => r.id === first) ?? refs[0]);
+    }
+    if (this.pivotMode === "auto" && refs.length === 1) return origin(refs[0]);
+    return this.centreOf(refs);
+  }
+
+  /** Where the selection is, for the Properties panel: one part's origin, or the centre of several. */
+  private positionOf(refs: PartRef[]): Vector3 {
+    return refs.length === 1 ? new Vector3(refs[0].m[9], refs[0].m[10], refs[0].m[11]) : this.centreOf(refs);
+  }
+
+  /** The centre of the selection's bounds, in the context's space. */
+  private centreOf(refs: PartRef[]): Vector3 {
+    const box = this.viewer.boundsOf(this.selectedKeys());
+    if (box.isEmpty()) return new Vector3(refs[0].m[9], refs[0].m[10], refs[0].m[11]);
+    const c = box.getCenter(new Vector3());
+    return new Vector3(...pointInContext(this.resolved().m, [c.x, c.y, c.z]));
+  }
+
+  /**
+   * Picks the pivot: the next click on the model (snapped to the grid's
+   * lattice while snapping is on). Resolves to whether one was picked.
+   */
+  async pickPivot(): Promise<boolean> {
+    const p = await this.viewer.pickPoint();
+    if (!p) return false;
+    const local = new Vector3(...pointInContext(this.resolved().m, [p.x, p.y, p.z]));
+    const g = this.placeSteps();
+    const snap = (v: number, step: number) => clean(Math.round(v / step) * step);
+    this.pivotPoint = new Vector3(snap(local.x, g.across), snap(local.y, g.vertical), snap(local.z, g.across));
+    this.updateGizmo();
+    this.changed();
+    return true;
+  }
+
+  /** Puts the gizmo where the pivot now is (after the pivot setting changes). */
+  refreshGizmo() {
+    this.updateGizmo();
+  }
+
+  /** Back to the pivot setting (⇧P). */
+  clearPivot() {
+    if (!this.pivotPoint) return;
+    this.pivotPoint = null;
+    this.updateGizmo();
+    this.changed();
+  }
+
+  /** Frames the selection in the active view (⇧F); with nothing selected, the model. */
+  frameSelection() {
+    const keys = this.selectedKeys();
+    if (keys.length === 0) return this.frame();
+    this.viewer.frameKeys(keys);
+  }
+
+  select(ids: Iterable<number>, mode: SelectMode = "replace") {
+    if (mode === "replace") this.selection.clear();
+    for (const id of ids) {
+      if (mode === "remove" || (mode === "toggle" && this.selection.has(id))) this.selection.delete(id);
+      else this.selection.add(id);
+    }
+    this.updateSelectionBox();
+    this.changed();
+  }
+
+  /** Selects everything in the context that isn't hidden. */
+  selectAll() {
+    this.select(
+      refsOf(this.resolved().file)
+        .filter((r) => this.isShown(this.pathOf(r.id)))
+        .map((r) => r.id),
+    );
+  }
+
+  selectNone() {
+    this.select([]);
+  }
+
+  /** Selects what isn't selected in the context, and deselects what is. Hidden parts stay out of it. */
+  /** How many references Select All would select: those of the file being edited that are shown. */
+  get selectableCount(): number {
+    return refsOf(this.resolved().file).filter((r) => this.isShown(this.pathOf(r.id))).length;
+  }
+
+  invertSelection() {
+    this.select(
+      refsOf(this.resolved().file)
+        .filter((r) => !this.selection.has(r.id) && this.isShown(this.pathOf(r.id)))
+        .map((r) => r.id),
+    );
+  }
+
+  /**
+   * Selects every reference in the context whose colour, part, or both match
+   * one of the selected ones. With several colours or parts selected, any of
+   * them matches. Nothing selected: nothing to match. Resolves to how many
+   * are selected.
+   */
+  selectSame(by: "colour" | "part" | "both"): number {
+    const chosen = this.selectedRefs();
+    if (chosen.length === 0) return 0;
+    const keyOf = (r: PartRef) => {
+      const file = normaliseName(r.file);
+      return by === "colour" ? `${r.color}` : by === "part" ? file : `${r.color} ${file}`;
+    };
+    const wanted = new Set(chosen.map(keyOf));
+    this.select(
+      refsOf(this.resolved().file)
+        .filter((r) => wanted.has(keyOf(r)) && this.isShown(this.pathOf(r.id)))
+        .map((r) => r.id),
+    );
+    return this.selection.size;
+  }
+
+  // ---- Steps ------------------------------------------------------------------------
+  // Building steps run across the whole document in build order (see
+  // core/document/buildOrder.ts): a submodel's own steps come just before the
+  // step that first places it. Each is a step of one file, and showing it
+  // edits that file (in the copy being built), so new and pasted parts go
+  // into it. With a step shown, later steps' parts aren't drawn (as hidden
+  // ones aren't) and earlier ones can be faded.
+
+  /** The context file's own steps. */
+  steps(): Steps {
+    const context = this.context.join("/");
+    const c = this.stepCache;
+    if (c && c.version === this.history.version && c.context === context) return c.steps;
+    const steps = stepsOf(this.resolved().file.lines);
+    this.stepCache = { version: this.history.version, context, steps };
+    return steps;
+  }
+
+  /** The document's build order. */
+  buildOrder(): BuildOrder {
+    const c = this.orderCache;
+    if (c && c.version === this.history.version) return c.order;
+    const order = buildOrder(this.doc);
+    this.orderCache = { version: this.history.version, order };
+    return order;
+  }
+
+  /** How many steps the whole model has, every submodel's included. */
+  get stepCount(): number {
+    return Math.max(1, this.buildOrder().steps.length);
+  }
+
+  /** The step shown (of the whole model, from 1), or null for all. */
+  get currentStep(): number | null {
+    return this.shownStep === null ? null : globalStep(this.buildOrder(), this.shownStep.file, this.shownStep.step);
+  }
+
+  /** The step shown as a step of the context's file, or null when all are shown (or it's another file's). */
+  private get localStep(): number | null {
+    const s = this.shownStep;
+    if (s === null || s.file !== this.resolved().file.key) return null;
+    return Math.min(s.step, this.steps().count);
+  }
+
+  /** Number steps in dot notation (1, 1.1, 1.2, 2) rather than 1 to n through the whole model. */
+  nestedStepNumbers = false;
+
+  /** How step `k` (of the whole model) is numbered: "11", or "9.3.2" in dot notation. */
+  stepLabel(k: number): string {
+    return this.nestedStepNumbers ? (this.buildOrder().nested[k - 1] ?? String(k)) : String(k);
+  }
+
+  /** The file and local step of a global step, and the file's name. */
+  stepInfo(k: number): { file: string; name: string; step: number; count: number; main: boolean } | null {
+    const order = this.buildOrder();
+    const s = order.steps[k - 1];
+    if (!s) return null;
+    const f = this.doc.files.find((x) => x.key === s.file);
+    return {
+      file: s.file,
+      name: f?.name ?? s.file,
+      step: s.step,
+      count: order.ofFile.get(s.file)?.length ?? 1,
+      main: f === this.doc.files[0],
+    };
+  }
+
+  /** The global number of a reference's step in the context's file. */
+  globalStepOf(id: number): number {
+    return this.buildOrder().addedAt.get(id) ?? 1;
+  }
+
+  /** The context file's step to show, at global step `k` or after (else its last). */
+  private stepOfContextFrom(k: number): { file: string; step: number } | null {
+    const file = this.resolved().file.key;
+    const numbers = this.buildOrder().ofFile.get(file);
+    if (!numbers) return null;
+    const i = numbers.findIndex((n) => n >= k);
+    return { file, step: i === -1 ? numbers.length : i + 1 };
+  }
+
+  /** Whether a copy is in a step after the one shown. */
+  pastStep(key: string): boolean {
+    const shown = this.currentStep;
+    return shown !== null && !shownAt(this.buildOrder(), key, shown);
+  }
+
+  /** Whether a copy was added before the step shown (it, or the submodel copy it is in). */
+  private earlierStep(key: string): boolean {
+    const shown = this.currentStep;
+    return shown !== null && !addedIn(this.buildOrder(), key, shown);
+  }
+
+  private readonly fadeEarlier = (key: string) => this.earlierStep(key);
+
+  private updateFaded() {
+    this.viewer.setFaded(this.currentStep !== null && this.fadeEarlierSteps ? this.fadeEarlier : null);
+  }
+
+  /**
+   * Shows the model up to step `n` of the whole model (clamped to the steps
+   * there are), or all of it (null). A step of a submodel edits that
+   * submodel, in the copy being built.
+   */
+  setStep(n: number | null) {
+    if (n === null) {
+      if (this.shownStep === null) return;
+      this.shownStep = null;
+      return this.hiddenChanged();
+    }
+    const order = this.buildOrder();
+    const k = Math.max(1, Math.min(Math.round(n), order.steps.length));
+    const s = order.steps[k - 1];
+    if (!s) return;
+    if (this.shownStep && this.currentStep === k) return;
+    this.shownStep = { file: s.file, step: s.step };
+    if (s.file !== this.resolved().file.key) {
+      this.setContext(order.buildPath.get(s.file) ?? [], []);
+      void this.afterEdit();
+      return;
+    }
+    this.hiddenChanged();
+  }
+
+  /** Moves the step shown by `d` (from all steps: to the last, then back from there). */
+  stepBy(d: number) {
+    const from = this.currentStep ?? this.stepCount + (d < 0 ? 0 : -1);
+    this.setStep(from + d);
+  }
+
+  setFadeEarlierSteps(on: boolean) {
+    this.fadeEarlierSteps = on;
+    this.updateFaded();
+    this.changed();
+  }
+
+  /** Where a new part goes: the end of the step shown, or of the last step. */
+  private insertIndex(): number {
+    return stepEnd(this.resolved().file.lines, this.localStep ?? this.steps().count);
+  }
+
+  private reorder(label: string, after: DocLine[]) {
+    const f = this.resolved().file;
+    this.apply(new ReorderLines(label, f.key, f.lines.slice(), after));
+  }
+
+  /** Adds an empty step after the one shown (or after the last), and shows it. */
+  insertStepAfter() {
+    const n = this.localStep ?? this.steps().count;
+    this.shownStep = { file: this.resolved().file.key, step: n + 1 };
+    this.reorder("Insert Step", withStepAfter(this.resolved().file.lines, n));
+  }
+
+  /** Adds an empty step before the one shown (or before the last), and shows it. */
+  insertStepBefore() {
+    const n = this.localStep ?? this.steps().count;
+    this.shownStep = { file: this.resolved().file.key, step: n };
+    this.reorder("Insert Step", withStepBefore(this.resolved().file.lines, n));
+  }
+
+  /** Removes the step shown (or the last): its parts join the step before it (step 1's join step 2). */
+  removeStep() {
+    if (this.steps().count < 2) return;
+    const n = this.localStep ?? this.steps().count;
+    if (this.shownStep !== null) this.shownStep = { file: this.resolved().file.key, step: Math.max(1, n - 1) };
+    this.reorder("Remove Step", withoutStep(this.resolved().file.lines, n));
+  }
+
+  /**
+   * Deletes step `k` (of the whole model) with its parts and submodel copies,
+   * in whichever file it is a step of: one undo step. A file's only step
+   * loses its parts but stays. The step shown keeps showing the same parts.
+   */
+  deleteStep(k: number) {
+    const info = this.stepInfo(k);
+    const file = info && this.doc.files.find((f) => f.key === info.file);
+    if (!info || !file) return;
+    const n = info.step;
+    const { stepOf, count } = stepsOf(file.lines);
+    const ids = refsOf(file)
+      .filter((r) => stepOf.get(r.id) === n)
+      .map((r) => r.id);
+    const kept = file.lines.filter((l) => l.kind !== "ref" || !ids.includes(l.id));
+    const after = withoutStep(kept, n);
+    if (ids.length === 0 && after.length === kept.length) return;
+    // Later steps of the file move up one; showing this one shows the one before.
+    const s = this.shownStep;
+    if (s && s.file === file.key && count > 1 && s.step >= n) this.shownStep = { file: file.key, step: Math.max(1, s.step - 1) };
+    const label = "Delete Step";
+    const ops: Operation[] = [];
+    if (ids.length) ops.push(new RemoveRefs(label, ids));
+    if (after.length !== kept.length) ops.push(new ReorderLines(label, file.key, kept, after));
+    this.apply(new Compound(label, ops));
+  }
+
+  /**
+   * Moves the selection to the step shown, or each part to the step before
+   * or after its own. Moving past the step shown shows that step, so the
+   * parts stay in view.
+   */
+  moveSelectionToStep(where: "shown" | "previous" | "next") {
+    const refs = this.selectedRefs();
+    const shown = this.localStep;
+    if (refs.length === 0 || (where === "shown" && shown === null)) return;
+    const { stepOf, count } = this.steps();
+    const moves = new Map<number, number>();
+    for (const r of refs) {
+      const from = stepOf.get(r.id) ?? 1;
+      const to = where === "shown" ? shown! : Math.max(1, Math.min(from + (where === "next" ? 1 : -1), count));
+      if (to !== from) moves.set(r.id, to);
+    }
+    if (moves.size === 0) return;
+    if (shown !== null) this.shownStep = { file: this.resolved().file.key, step: Math.max(shown, ...moves.values()) };
+    const label = where === "shown" ? "Move to Step" : where === "next" ? "Move to Next Step" : "Move to Previous Step";
+    this.reorder(label, withRefsInSteps(this.resolved().file.lines, moves));
+  }
+
+  /** The step the selection is in, when it is all in one step of the file being edited; else null. */
+  selectionStep(): number | null {
+    const refs = this.selectedRefs();
+    if (refs.length === 0) return null;
+    const { stepOf } = this.steps();
+    const steps = new Set(refs.map((r) => stepOf.get(r.id) ?? 1));
+    return steps.size === 1 ? [...steps][0] : null;
+  }
+
+  /** Moves the selection, all in one step, to the top or the bottom of that step, in its order: one undo step. */
+  moveSelectionInStep(edge: "top" | "bottom") {
+    if (this.selectionStep() === null) return;
+    const lines = this.resolved().file.lines;
+    const after = withRefsAtStepEdge(lines, this.selection, edge);
+    if (after.every((l, i) => l === lines[i])) return;
+    this.reorder(edge === "top" ? "Move to Top of Step" : "Move to Bottom of Step", after);
+  }
+
+  /**
+   * Moves references of the file being edited (by id) to another place in
+   * it (the Model Tree's drag and drop), keeping their order: one undo step.
+   */
+  moveRefs(ids: readonly number[], target: RefTarget) {
+    const lines = this.resolved().file.lines;
+    const after = withRefsMovedTo(lines, new Set(ids), target);
+    if (after.length === lines.length && after.every((l, i) => l === lines[i])) return;
+    this.reorder(ids.length === 1 ? "Move Part in List" : "Move Parts in List", after);
+  }
+
+  /**
+   * Moves references of the file being edited (by id) into another file: the
+   * submodel copy (or the main model) at `path`, or, with no path, a submodel
+   * the model doesn't use (`fileKey`). They go at the end of step `step` of
+   * that file, else at the end of its last step. Each keeps its place in the
+   * model (seen through that copy) and the colour it showed. One undo step.
+   * Resolves to null, or why it can't.
+   */
+  moveRefsInto(ids: readonly number[], target: { path: readonly number[] | null; fileKey?: string; step?: number | null }): string | null {
+    const ctx = this.resolved();
+    const refs = refsOf(ctx.file).filter((r) => ids.includes(r.id));
+    if (refs.length === 0) return null;
+    const into = target.path ? resolveContext(this.doc, target.path) : null;
+    const file = into?.file ?? this.doc.files.find((f) => f.key === target.fileKey);
+    if (!file) return null;
+    if (file === ctx.file) return "They are in that file already: drag them within it to reorder them.";
+    const loop = refs.find((r) => wouldContainItself(this.doc, file.key, r.file));
+    if (loop) return `${loop.file.replace(/\.ldr$/i, "")} can't go into ${file.name.replace(/\.ldr$/i, "")}: it would contain itself.`;
+    // The colour 16 takes: the last copy on the way that gives one (16: the main model's).
+    const inherited = (path: readonly PartRef[]) => [...path].reverse().find((r) => r.color !== 16)?.color ?? 16;
+    const from = inherited(ctx.refs);
+    const keep = into ? from === inherited(into.refs) : from === 16;
+    // Seen through the target copy: the context's space, then out of the copy's. An unused submodel has no copy: as they are.
+    const toTarget = into ? compose(inverse(into.m), ctx.m) : IDENTITY;
+    const moved = refs.map((r) => ({
+      color: r.color === 16 && !keep && from !== 16 ? from : r.color,
+      m: compose(toTarget, r.m).map(clean),
+      file: r.file,
+    }));
+    const { count } = stepsOf(file.lines);
+    const at = stepEnd(file.lines, Math.min(target.step ?? count, count));
+    const label = refs.length === 1 ? "Move Part to Submodel" : "Move Parts to Submodel";
+    this.history.apply(
+      new Compound(label, [
+        new RemoveRefs(
+          label,
+          refs.map((r) => r.id),
+        ),
+        new InsertRefs(label, file.key, moved, at),
+      ]),
+    );
+    for (const r of refs) this.selection.delete(r.id);
+    void this.afterEdit();
+    return null;
+  }
+
+  // ---- Hide and show ---------------------------------------------------------------
+
+  /** Whether a copy (by key path) is drawn: not hidden, and not in a step after the one shown. */
+  isShown(key: string): boolean {
+    return !this.isHidden(key) && !this.pastStep(key);
+  }
+
+  /** Whether a copy (by key path) is hidden: it, or something it is in. */
+  isHidden(key: string): boolean {
+    if (this.hidden.size === 0) return false;
+    for (let i = key.indexOf("/"); i !== -1; i = key.indexOf("/", i + 1)) if (this.hidden.has(key.slice(0, i))) return true;
+    return this.hidden.has(key);
+  }
+
+  /** Whether a copy is hidden itself (not only because something it is in is). */
+  isHiddenItself(key: string): boolean {
+    return this.hidden.has(key);
+  }
+
+  /** How many things are hidden (each hidden submodel counts once). */
+  get hiddenCount(): number {
+    return this.hidden.size;
+  }
+
+  /** A reference of the context's file as a key path. */
+  private pathOf(id: number): string {
+    return [...this.context, id].join("/");
+  }
+
+  private hiddenChanged() {
+    // Hidden things can't stay selected.
+    for (const id of [...this.selection]) if (!this.isShown(this.pathOf(id))) this.selection.delete(id);
+    void this.afterEdit();
+  }
+
+  /** Hides the selection (H). */
+  hideSelected() {
+    if (this.selection.size === 0) return;
+    for (const id of this.selection) this.hidden.add(this.pathOf(id));
+    this.hiddenChanged();
+  }
+
+  /** Hides everything in the context but the selection (⇧H). */
+  hideOthers() {
+    if (this.selection.size === 0) return;
+    for (const r of refsOf(this.resolved().file)) if (!this.selection.has(r.id)) this.hidden.add(this.pathOf(r.id));
+    this.hiddenChanged();
+  }
+
+  /** Shows everything hidden (⌥H). */
+  showAll() {
+    if (this.hidden.size === 0) return;
+    this.hidden.clear();
+    this.hiddenChanged();
+  }
+
+  /** Hides or shows one copy by key path (the model tree's eye). */
+  setHidden(key: string, hide: boolean) {
+    if (hide === this.hidden.has(key)) return;
+    if (hide) this.hidden.add(key);
+    else this.hidden.delete(key);
+    this.hiddenChanged();
+  }
+
+  /** Esc: select nothing; with nothing selected, leave the submodel being edited. */
+  escape() {
+    if (this.selection.size === 0 && this.context.length) this.leaveSubmodel();
+    else this.selectNone();
+  }
+
+  /**
+   * Click: select (in the context). Double-click a submodel: edit it.
+   * Double-click outside the context (or on nothing): leave it, one level.
+   * Double-click a part: orbit around that point.
+   */
+  private handlePick(hit: PickHit | null, e: MouseEvent) {
+    const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+    const double = e.detail === 2;
+    const child = hit ? childInContext(hit.key, this.context) : null;
+    if (child === null) {
+      if (double && this.context.length) this.leaveSubmodel();
+      else if (!additive) this.selectNone();
+      return;
+    }
+    if (double && !additive && this.enterSubmodel(child)) return;
+    if (double) this.viewer.centreOn(hit!.point);
+    this.select([child], additive ? "toggle" : "replace");
+  }
+
+  /** The selected references, in document order. */
+  selectedRefs() {
+    return refsOf(this.resolved().file).filter((r) => this.selection.has(r.id));
+  }
+
+  // ---- Transforms --------------------------------------------------------------------
+
+  /**
+   * Changes the selected references' transforms. With `moved` (the change as
+   * one transform of the context's space), collision detection may refuse it:
+   * false, and nothing changes.
+   */
+  private transformSelection(label: string, transform: (m: Mat) => Mat, moved?: Mat): boolean {
+    const refs = this.selectedRefs();
+    if (refs.length === 0) return false;
+    if (moved && this.selectionBlocker()?.(moved)) {
+      const what = label === "Rotate" ? "Not turned" : "Not moved";
+      this.onBlocked(`${what}: it would go into another part. (Collision detection is on, in the grid settings.)`);
+      return false;
+    }
+    this.apply(new UpdateRefs(label, this.doc, new Map(refs.map((r) => [r.id, { m: transform(r.m) }]))));
+    return true;
+  }
+
+  /**
+   * Moves the selection one grid step along the model axis closest to a
+   * screen direction (sx right, sy down). Steps are larger across than up
+   * and down, judged in the first selected part's own frame, because a plate
+   * is thinner than a stud is wide.
+   */
+  nudge(sx: number, sy: number) {
+    const refs = this.selectedRefs();
+    if (refs.length === 0) return;
+    // Screen direction -> world (three.js) -> LDraw (flip Y and Z) -> the context's own space.
+    const w = new Vector4(sx, -sy, 0, 0).applyMatrix4(this.viewer.camera.matrixWorld);
+    const v = isolateLargestComponent(new Vector3(...directionInContext(this.resolved().m, [w.x, -w.y, -w.z]))).normalize();
+    this.step(v, refs[0].m);
+  }
+
+  /** Moves the selection straight up (+1) or down (-1) one grid step. */
+  nudgeVertical(dir: 1 | -1) {
+    const refs = this.selectedRefs();
+    if (refs.length === 0) return;
+    // LDraw -Y is up, in the model: along the context's axis nearest to it.
+    const up = isolateLargestComponent(new Vector3(...directionInContext(this.resolved().m, [0, -dir, 0])));
+    this.step(up, refs[0].m);
+  }
+
+  private step(v: Vector3, firstMatrix: Mat) {
+    const g = this.grid;
+    // In the part's own frame: is this its up/down?
+    const r = firstMatrix;
+    const local = new Vector3(
+      r[0] * v.x + r[3] * v.y + r[6] * v.z,
+      r[1] * v.x + r[4] * v.y + r[7] * v.z,
+      r[2] * v.x + r[5] * v.y + r[8] * v.z,
+    );
+    const vertical = Math.abs(local.y) > Math.abs(local.x) && Math.abs(local.y) > Math.abs(local.z);
+    const d = v.multiplyScalar(vertical ? g.vertical : g.across);
+    const moved = this.transformSelection(
+      "Move",
+      (m) => {
+        const out = m.slice();
+        out[9] += d.x;
+        out[10] += d.y;
+        out[11] += d.z;
+        return out;
+      },
+      translated(IDENTITY, d.x, d.y, d.z),
+    );
+    if (moved) this.pivotPoint?.add(d); // a picked pivot moves with the selection
+  }
+
+  /**
+   * Turns the selection one grid angle about a model axis (in a submodel: its
+   * own axis nearest to that), around its own position (one part) or centre.
+   */
+  rotate(x: number, y: number, z: number) {
+    const refs = this.selectedRefs();
+    if (refs.length === 0) return;
+    const axis = isolateLargestComponent(new Vector3(...directionInContext(this.resolved().m, [x, y, z])));
+    const about = rotationAbout(axis, this.grid.angle, this.pivotOf(refs));
+    this.transformSelection("Rotate", (m) => compose(about, m).map(clean), about);
+  }
+
+  // ---- Properties (exact values, in the context's own space) --------------------
+
+  /**
+   * The selection's values for the Properties panel: where it is (one part's
+   * position, or the centre of several), one part's rotation as angles, and
+   * the colour and part they share (null where they differ). Null with
+   * nothing selected.
+   */
+  selectionProperties(): SelectionProperties | null {
+    const refs = this.selectedRefs();
+    if (refs.length === 0) return null;
+    const p = this.positionOf(refs);
+    const same = <T>(f: (r: PartRef) => T) => (refs.every((r) => f(r) === f(refs[0])) ? f(refs[0]) : null);
+    return {
+      count: refs.length,
+      position: [clean(p.x), clean(p.y), clean(p.z)],
+      angles: refs.length === 1 ? anglesOf(refs[0].m) : null,
+      color: same((r) => r.color),
+      file: same((r) => r.file),
+      step: same((r) => this.globalStepOf(r.id)),
+    };
+  }
+
+  /** Moves the selection `d` LDU along an axis of the context. */
+  moveSelectionBy(axis: 0 | 1 | 2, d: number) {
+    if (this.selection.size === 0 || !Number.isFinite(d) || d === 0) return;
+    const v = [0, 0, 0];
+    v[axis] = d;
+    this.pivotPoint?.add(new Vector3(v[0], v[1], v[2]));
+    this.transformSelection("Move", (m) => translated(m, v[0], v[1], v[2]).map(clean));
+  }
+
+  /** Sets one selected part's rotation from angles (degrees about X, then Y, then Z), keeping its position. */
+  setSelectionAngles(angles: [number, number, number]) {
+    const refs = this.selectedRefs();
+    if (refs.length !== 1 || !angles.every(Number.isFinite)) return;
+    const r = rotationFromAngles(angles);
+    if (r.every((n, i) => n === refs[0].m[i])) return;
+    this.transformSelection("Rotate", (m) => [...r, m[9], m[10], m[11]]);
+  }
+
+  /** Turns the selection by `degrees` about an axis of the context, through its pivot (as R and T, by any angle). */
+  turnSelection(axis: 0 | 1 | 2, degrees: number) {
+    const refs = this.selectedRefs();
+    if (refs.length === 0 || !Number.isFinite(degrees) || degrees % 360 === 0) return;
+    const about = rotationAbout(new Vector3().setComponent(axis, 1), degrees, this.pivotOf(refs));
+    this.transformSelection("Rotate", (m) => compose(about, m).map(clean));
+  }
+
+  /** The grid's steps, for the Properties panel's fields: across, up/down, and turns. */
+  get gridSteps() {
+    const g = this.grid;
+    return { across: g.across, vertical: g.vertical, angle: g.angle };
+  }
+
+  // ---- The transform gizmo ---------------------------------------------------------
+  // A drag previews its edit on the document as it goes (in whole grid steps),
+  // and goes into the history as one step when released; Esc puts it back.
+
+  private startGizmo(handle: GizmoHandle) {
+    const refs = this.selectedRefs();
+    if (refs.length === 0) return;
+    const pivot = this.pivotOf(refs);
+    this.gizmoEdit = {
+      handle,
+      refs: refs.map((r) => ({ id: r.id, m: r.m.slice() })),
+      pivot,
+      shownPivot: pivot.clone(),
+      value: 0,
+      anchor: handle.kind === "move" ? [refs[0].m[9], refs[0].m[10], refs[0].m[11]] : null,
+      blocked: this.selectionBlocker(),
+      op: null,
+    };
+  }
+
+  private dragGizmo(value: number) {
+    const edit = this.gizmoEdit;
+    if (!edit) return;
+    const g = this.grid;
+    const axis = new Vector3().setComponent(edit.handle.axis, 1);
+    let step: number;
+    if (edit.handle.kind === "move") {
+      // Up and down move by the vertical step (in the first part's own frame), across by the across step.
+      const r = edit.refs[0].m;
+      const localY = Math.abs([r[1], r[4], r[7]][edit.handle.axis]);
+      const vertical = localY > Math.abs([r[0], r[3], r[6]][edit.handle.axis]) && localY > Math.abs([r[2], r[5], r[8]][edit.handle.axis]);
+      step = g.snap ? (vertical ? g.vertical : g.across) : FREE.move;
+    } else step = g.snap ? g.angle : FREE.angle;
+    let snapped = clean(Math.round(value / step) * step);
+    if (edit.handle.kind === "move" && g.snap && edit.anchor) {
+      // On the grid: the first part's origin lands on the snap lattice (half a stud across, a plate up and
+      // down, as G snaps: the context's axes), then goes in whole steps. From off the lattice, the first step is onto it.
+      const lattice = snapSteps(g)[edit.handle.axis === 1 ? "vertical" : "across"];
+      const at = edit.anchor[edit.handle.axis];
+      const onto = clean(Math.round(at / lattice) * lattice - at);
+      snapped = clean(onto + Math.round((value - onto) / step) * step);
+    }
+    if (snapped === edit.value) return;
+    // Collision detection: it stays at the last place it fitted.
+    if (snapped !== 0 && edit.blocked) {
+      const moved =
+        edit.handle.kind === "move"
+          ? translated(IDENTITY, ...(axis.clone().multiplyScalar(snapped).toArray() as [number, number, number]))
+          : rotationAbout(axis, snapped, edit.pivot);
+      if (edit.blocked(moved)) return;
+    }
+    edit.value = snapped;
+
+    edit.op?.revert(this.doc);
+    edit.op = null;
+    edit.shownPivot = edit.pivot.clone();
+    if (snapped !== 0) {
+      const changes = new Map<number, { m: Mat }>();
+      if (edit.handle.kind === "move") {
+        const d = axis.clone().multiplyScalar(snapped);
+        for (const r of edit.refs) changes.set(r.id, { m: translated(r.m, d.x, d.y, d.z) });
+        edit.shownPivot.add(d);
+      } else {
+        const about = rotationAbout(axis, snapped, edit.pivot);
+        for (const r of edit.refs) changes.set(r.id, { m: compose(about, r.m).map(clean) });
+      }
+      edit.op = new UpdateRefs(edit.handle.kind === "move" ? "Move" : "Rotate", this.doc, changes);
+      edit.op.apply(this.doc);
+    }
+    void this.afterEdit();
+  }
+
+  private endGizmo(commit: boolean) {
+    const edit = this.gizmoEdit;
+    this.gizmoEdit = null;
+    if (!edit?.op) return this.updateGizmo();
+    if (commit) {
+      this.history.record(edit.op);
+      if (edit.handle.kind === "move") this.pivotPoint?.add(edit.shownPivot.clone().sub(edit.pivot));
+    } else edit.op.revert(this.doc);
+    void this.afterEdit();
+  }
+
+  // ---- Dragging parts ------------------------------------------------------------
+  // A press on a selected part and a drag move the selection. Over another
+  // part, the part grabbed goes onto its studs (with stud snapping on, and ⌥
+  // not held): the stud nearest the pointer, turned to stand on it, the rest
+  // of the selection with it. Elsewhere the selection slides on a plane
+  // through the point grabbed: level with the ground, or, when the view looks
+  // nearly level (Front, Side), upright and facing the view, in whole grid
+  // steps. Previewed like a gizmo drag; one undo step when released.
+
+  /** Whether placement `key` is (in) a selected reference of the file being edited. */
+  private inSelection(key: string): boolean {
+    const child = childInContext(key, this.context);
+    return child !== null && this.selection.has(child);
+  }
+
+  private startPartDrag(point: Vector3, ray: LdrawRay, key: string) {
+    const refs = this.selectedRefs();
+    if (refs.length === 0) return;
+    const m = this.resolved().m;
+    const grab = new Vector3(...pointInContext(m, [point.x, point.y, point.z]));
+    const view = new Vector3(...directionInContext(m, [ray.direction.x, ray.direction.y, ray.direction.z])).normalize();
+    // Within about 20° of level, a level plane is seen nearly edge on: use the upright one facing the view.
+    const normal = Math.abs(view.y) >= 0.35 ? 1 : Math.abs(view.x) > Math.abs(view.z) ? 0 : 2;
+    const pivot = this.pivotOf(refs);
+    const grabbed = this.sync.placements.find((p) => p.key === key);
+    this.partDrag = {
+      refs: refs.map((r) => ({ id: r.id, m: r.m.slice() })),
+      grab,
+      normal,
+      placing: grabbed ? this.placing(grabbed.part, compose(inverse(m), grabbed.m), grab.toArray()) : null,
+      pivot,
+      shownPivot: pivot.clone(),
+      moved: IDENTITY.slice(),
+      blocked: this.selectionBlocker(),
+      op: null,
+    };
+  }
+
+  private dragPart(ray: LdrawRay, free: boolean) {
+    const edit = this.partDrag;
+    if (!edit) return;
+    if (!free && edit.placing) {
+      const from = inverse(edit.placing.m);
+      const blocked = edit.blocked;
+      const accept = blocked ? (m: Mat) => !blocked(compose(m, from)) : undefined;
+      const onto = this.studSnap(
+        this.viewer.pickAlong(ray, (key) => this.inSelection(key)),
+        edit.placing,
+        accept,
+      );
+      if (onto) return this.previewDrag(edit, compose(onto, from).map(clean));
+    }
+    const m = this.resolved().m;
+    const o = pointInContext(m, [ray.origin.x, ray.origin.y, ray.origin.z]);
+    const d = directionInContext(m, [ray.direction.x, ray.direction.y, ray.direction.z]);
+    const n = edit.normal;
+    if (Math.abs(d[n]) < 1e-6) return; // along the plane: no point on it
+    const t = (edit.grab.getComponent(n) - o[n]) / d[n];
+    if (t < 0) return; // behind the camera
+    const hit = new Vector3(o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t);
+    const g = this.grid;
+    const across = g.snap ? g.across : FREE.move;
+    const vertical = g.snap ? g.vertical : FREE.move;
+    const snap = (v: number, step: number) => clean(Math.round(v / step) * step);
+    const raw = hit.sub(edit.grab);
+    const delta = new Vector3(snap(raw.x, across), snap(raw.y, vertical), snap(raw.z, across)).setComponent(n, 0);
+    const moved = translated(IDENTITY, delta.x, delta.y, delta.z);
+    if (edit.blocked?.(moved)) return; // collision detection: it stays at the last place it fitted
+    this.previewDrag(edit, moved);
+  }
+
+  /** Shows the selection moved by `moved` (a transform of the context's space), unless it already is. */
+  private previewDrag(edit: NonNullable<Editor["partDrag"]>, moved: Mat) {
+    if (moved.every((v, i) => v === edit.moved[i])) return;
+    edit.moved = moved;
+    edit.op?.revert(this.doc);
+    edit.op = null;
+    edit.shownPivot = new Vector3(...transformPoint(moved, edit.pivot.toArray()));
+    if (!moved.every((v, i) => v === IDENTITY[i])) {
+      const changes = new Map<number, { m: Mat }>();
+      for (const r of edit.refs) changes.set(r.id, { m: compose(moved, r.m).map(clean) });
+      edit.op = new UpdateRefs("Move", this.doc, changes);
+      edit.op.apply(this.doc);
+    }
+    void this.afterEdit();
+  }
+
+  private endPartDrag(commit: boolean) {
+    const edit = this.partDrag;
+    this.partDrag = null;
+    if (!edit?.op) return this.updateGizmo();
+    if (commit) {
+      this.history.record(edit.op);
+      if (this.pivotPoint) this.pivotPoint = new Vector3(...transformPoint(edit.moved, this.pivotPoint.toArray()));
+    } else edit.op.revert(this.doc);
+    void this.afterEdit();
+  }
+
+  // ---- Stud snapping ----------------------------------------------------------------
+
+  /**
+   * A part to snap onto studs (see core/ldraw/studSnap.ts): placed by `m`
+   * (the context's space), to end up with `handle` (the context's space)
+   * nearest the pointer. Null if its geometry isn't loaded.
+   */
+  private placing(part: string, m: Mat, handle: readonly number[]): Placing | null {
+    const box = this.viewer.partBounds(part);
+    if (box.isEmpty()) return null;
+    return {
+      sockets: socketsOf(box.min.toArray(), box.max.toArray(), this.viewer.partStuds(part)),
+      handle: transformPoint(inverse(m), handle),
+      m,
+    };
+  }
+
+  /**
+   * Where `placing` goes onto the studs of the part `hit` (in the context's
+   * space), or null: stud snapping off, nothing hit, or no stud of it within
+   * reach of the point hit (the side of a tall part, say).
+   */
+  private studSnap(hit: PickHit | null, placing: Placing, accept?: (m: Mat) => boolean): Mat | null {
+    if (!hit || !this.grid.studs) return null;
+    const on = this.sync.placements.find((p) => p.key === hit.key);
+    if (!on) return null;
+    const toContext = inverse(this.resolved().m);
+    const studs = this.viewer.partStuds(on.part).map((s) => compose(toContext, compose(on.m, s)));
+    const point = transformPoint(toContext, hit.point.toArray());
+    if (!studs.some((s) => Math.hypot(s[9] - point[0], s[10] - point[1], s[11] - point[2]) <= STUD_REACH)) return null;
+    const snap = snapToStuds(placing, studs, point, accept);
+    return snap ? snap.m.map(clean) : null;
+  }
+
+  // ---- Collision detection --------------------------------------------------------
+  // With it on (the grid settings), a move or turn that would put parts into
+  // others doesn't happen (core/ldraw/collision.ts): keys and the toolbar
+  // refuse it (onBlocked), drags of the gizmo or a part stay where they last
+  // fitted, stud snapping takes the nearest free studs, and a new or pasted
+  // part that would land in something goes up until it is clear. Parts hidden
+  // with H don't count; parts the moving ones are already in (a model's own
+  // overlaps) don't stop them moving. The Properties panel's exact values and
+  // Snap to Grid aren't checked.
+
+  /** A part's body as placed (LDraw model space), or null (no geometry, or nothing but studs and joints). */
+  private solidOf(part: string, m: Mat): Solid | null {
+    const boxes = this.viewer.partShape(part);
+    if (!boxes || boxes.length === 0) return null;
+    const min: [number, number, number] = [Infinity, Infinity, Infinity];
+    const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i + 6 <= boxes.length; i += 6)
+      for (let k = 0; k < 3; k++) {
+        min[k] = Math.min(min[k], boxes[i + k]);
+        max[k] = Math.max(max[k], boxes[i + 3 + k]);
+      }
+    return { body: { min, max, boxes }, m };
+  }
+
+  /** Every part as the document has it now (it may be ahead of the drawing), but hidden ones. */
+  private placedSolids(): { key: string; solid: Solid }[] {
+    const out: { key: string; solid: Solid }[] = [];
+    for (const p of flatten(this.doc).placements) {
+      if (this.isHidden(p.key)) continue;
+      const solid = this.solidOf(p.part, p.m);
+      if (solid) out.push({ key: p.key, solid });
+    }
+    return out;
+  }
+
+  /**
+   * A test for moving `moving` (model space) by a transform of the context's
+   * space: whether it would go into another part (all but those `isMoving`
+   * says yes to). With `already`, parts they're in now don't count. Null with
+   * collision detection off.
+   */
+  private blocker(moving: Solid[], isMoving: (key: string) => boolean, already: boolean, all = this.placedSolids()): Blocker | null {
+    if (!this.grid.collide || moving.length === 0) return null;
+    const own = already ? new Obstacles(moving) : null;
+    const obstacles = new Obstacles(all.filter((p) => !isMoving(p.key) && !own?.hit([p.solid])).map((p) => p.solid));
+    const c = this.resolved().m;
+    const toContext = inverse(c);
+    return (moved) => {
+      const m = compose(c, compose(moved, toContext));
+      return obstacles.hit(moving.map((s) => ({ body: s.body, m: compose(m, s.m) })));
+    };
+  }
+
+  /** A blocker (see blocker) for the selection. */
+  private selectionBlocker(): Blocker | null {
+    if (!this.grid.collide) return null;
+    const all = this.placedSolids();
+    const moving = all.filter((p) => this.inSelection(p.key)).map((p) => p.solid);
+    return this.blocker(moving, (key) => this.inSelection(key), true, all);
+  }
+
+  /**
+   * `moved`, raised (the context's -Y) a step at a time until `blocked` lets
+   * it be, for a new or pasted part that would land in something. As it was
+   * if nothing within 50 steps is clear.
+   */
+  private lifted(moved: Mat, blocked: Blocker | null, step: number): Mat {
+    if (!blocked?.(moved)) return moved;
+    for (let i = 1; i <= 50; i++) {
+      const up = translated(moved, 0, -i * step, 0).map(clean);
+      if (!blocked(up)) return up;
+    }
+    return moved;
+  }
+
+  /** Rounds the selection's positions to the grid. */
+  snapToGrid() {
+    const g = snapSteps(this.grid);
+    const snap = (v: number, step: number) => clean(Math.round(v / step) * step);
+    this.transformSelection("Snap to Grid", (m) => {
+      const out = m.slice();
+      out[9] = snap(out[9], g.across);
+      out[10] = snap(out[10], g.vertical);
+      out[11] = snap(out[11], g.across);
+      return out;
+    });
+  }
+
+  deleteSelection() {
+    const ids = this.selectedRefs().map((r) => r.id);
+    if (ids.length === 0) return;
+    this.apply(new RemoveRefs(ids.length === 1 ? "Delete Part" : "Delete Parts", ids));
+  }
+
+  /** The file a reference (by id) refers to, as written ("Engine.ldr"). */
+  fileOfRef(id: number): string | null {
+    return indexRefs(this.doc).get(id)?.ref.file ?? null;
+  }
+
+  /**
+   * Deletes references by id, wherever they are (the Model Tree's delete
+   * button). One inside a submodel goes from its file, so from every copy.
+   */
+  deleteRefs(ids: readonly number[]) {
+    const live = indexRefs(this.doc);
+    const found = ids.filter((id) => live.has(id));
+    if (found.length === 0) return;
+    this.apply(new RemoveRefs(found.length === 1 ? "Delete Part" : "Delete Parts", found));
+  }
+
+  recolourSelection(color: number) {
+    const refs = this.selectedRefs();
+    if (refs.length === 0) return;
+    this.apply(new UpdateRefs("Change Colour", this.doc, new Map(refs.map((r) => [r.id, { color }]))));
+  }
+
+  /**
+   * Adds a part where a screen point is: on the studs of the part under it
+   * (stud snapping on), else standing on that part or on the ground plane
+   * under the model, on the grid. The new part is selected.
+   */
+  async addPartAt(file: string, color: number, clientX: number, clientY: number) {
+    const part = normaliseName(file);
+    await this.sync.prepare([part]);
+    const box = this.viewer.partBounds(part);
+    const ctx = this.resolved();
+    // On studs: the middle of its underside nearest the pointer.
+    const middle = box.isEmpty() ? null : box.getCenter(new Vector3()).setY(box.max.y).toArray();
+    const placing = middle && this.placing(part, IDENTITY.slice(), middle);
+    // Collision detection: the part at the identity in the context, so it is placed by m itself.
+    const here = this.grid.collide ? this.solidOf(part, ctx.m.slice()) : null;
+    const blocked = here && this.blocker([here], () => false, false);
+    const accept = blocked ? (moved: Mat) => !blocked(moved) : undefined;
+    let m = placing && this.studSnap(this.viewer.pick(clientX, clientY), placing, accept);
+    if (!m) {
+      const at = this.dropPoint(clientX, clientY);
+      if (!at) return;
+      at.y -= box.isEmpty() ? 0 : box.max.y; // the part's underside (its max Y, LDraw -Y up) on the surface
+      // Into the context's file, in its own space.
+      const [lx, ly, lz] = pointInContext(ctx.m, [at.x, at.y, at.z]);
+      const g = this.placeSteps();
+      const snap = (v: number, step: number) => clean(Math.round(v / step) * step);
+      m = this.lifted(
+        [1, 0, 0, 0, 1, 0, 0, 0, 1, snap(lx, g.across), snap(ly, g.vertical), snap(lz, g.across)],
+        blocked,
+        liftStep(g.vertical),
+      );
+    }
+    const op = new InsertRefs("Add Part", ctx.file.key, [{ color, m, file }], this.insertIndex());
+    this.history.apply(op);
+    this.selection.clear();
+    this.selection.add(op.refs[0].id);
+    await this.afterEdit();
+  }
+
+  /** Where new and pasted parts snap to: the grid's lattice, or (snapping off) nearly anywhere. */
+  private placeSteps() {
+    return this.grid.snap ? snapSteps(this.grid) : { across: FREE.move, vertical: FREE.move };
+  }
+
+  /**
+   * Where something dropped at a screen point lands (LDraw, model space): on
+   * top of the part under the point, or on the ground plane under the model.
+   */
+  private dropPoint(clientX: number, clientY: number): Vector3 | null {
+    const hit = this.viewer.pick(clientX, clientY);
+    if (hit) return new Vector3(hit.point.x, this.viewer.boundsOf([hit.key]).min.y, hit.point.z);
+    const model = this.modelBounds();
+    const floor = model.isEmpty() ? 0 : model.max.y;
+    const p = this.viewer.pointOnPlane(clientX, clientY, floor);
+    return p && p.setY(floor);
+  }
+
+  // ---- Clipboard ------------------------------------------------------------------
+
+  /** The selection as LDraw text, or null with nothing selected. */
+  copySelection(): string | null {
+    const refs = this.selectedRefs();
+    return refs.length ? clipboardText(this.doc, refs, this.docId) : null;
+  }
+
+  // ---- Parts list ------------------------------------------------------------------
+
+  /**
+   * How many of each part in each colour: in the whole model, in the copy of
+   * the submodel being edited, in the selection, or in the step shown (of the
+   * file being edited; empty with all steps shown). Hidden parts count.
+   */
+  partsList(scope: PartsListScope): PartsListEntry[] {
+    let ps = this.sync.placements;
+    if (scope === "submodel") ps = ps.filter((p) => childInContext(p.key, this.context) !== null);
+    else if (scope === "selection") ps = ps.filter((p) => this.selection.has(childInContext(p.key, this.context) ?? NaN));
+    else if (scope === "step") {
+      const shown = this.currentStep;
+      const order = this.buildOrder();
+      ps = shown === null ? [] : ps.filter((p) => addedIn(order, p.key, shown) && shownAt(order, p.key, shown));
+    }
+    return partsList(ps);
+  }
+
+  /**
+   * The model as drawn, for 3D export: every copy shown (hidden parts and
+   * later steps left out), with its part's model and colour.
+   */
+  exportSource(): ExportSource {
+    const viewer = this.viewer;
+    const models = new Map<string, ReturnType<Viewer["partModel"]>>();
+    return {
+      placements: this.sync.placements.filter((p) => viewer.hasGeometry(p.part) && !this.sync.hidden(p.key)),
+      model: (part) => {
+        if (!models.has(part)) models.set(part, viewer.partModel(part));
+        return models.get(part);
+      },
+      label: (part) => {
+        const d = viewer.partDescription(part)?.replace(/\s+/g, " ").trim();
+        return d ? `${partNumber(part)} ${d}` : partNumber(part);
+      },
+      colour: (code) => viewer.colorOf(code),
+    };
+  }
+
+  /** How many parts the model has, every copy counted (hidden ones and later steps too). */
+  get partCount(): number {
+    return this.sync.placements.length;
+  }
+
+  /** Selects the references of the file being edited that are this part in this colour. How many. */
+  /** Selects the parts of the file being edited in a colour (those shown). Resolves to how many. */
+  selectColour(color: number): number {
+    this.select(
+      refsOf(this.resolved().file)
+        .filter((r) => r.color === color && this.isShown(this.pathOf(r.id)))
+        .map((r) => r.id),
+    );
+    return this.selection.size;
+  }
+
+  selectPartAndColour(part: string, color: number): number {
+    this.select(
+      refsOf(this.resolved().file)
+        .filter((r) => normaliseName(r.file) === part && r.color === color && this.isShown(this.pathOf(r.id)))
+        .map((r) => r.id),
+    );
+    return this.selection.size;
+  }
+
+  // ---- Submodels ------------------------------------------------------------------
+  // Each command is one undo step (see core/document/submodels.ts). New
+  // submodels get a free name ("Submodel.ldr", "Submodel 2.ldr"...), to be
+  // renamed in the Model Tree's Submodels list.
+
+  /** The key of the submodel being edited, or null for the main model. */
+  get contextFileKey(): string | null {
+    return this.context.length ? this.resolved().file.key : null;
+  }
+
+  /** The selected references that are submodels (what Inline acts on). */
+  selectedSubmodels(): PartRef[] {
+    return this.selectedRefs().filter((r) => submodelOf(this.doc, r) !== null);
+  }
+
+  /**
+   * A new, empty submodel, placed at the origin of the file being edited (in
+   * the step shown), and entered, so parts added next go into it.
+   */
+  newSubmodel(): string {
+    const ctx = this.resolved();
+    const file = newSubmodelFile(freeSubmodelName(this.doc), []);
+    const ref = new InsertRefs(
+      "New Submodel",
+      ctx.file.key,
+      [{ color: 16, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], file: file.name }],
+      this.insertIndex(),
+    );
+    this.history.apply(new Compound("New Submodel", [new InsertFiles("New Submodel", [file]), ref]));
+    this.setContext([...this.context, ref.refs[0].id], []);
+    void this.afterEdit();
+    return file.name;
+  }
+
+  /**
+   * Moves the selection into a new submodel, replaced by one reference to it
+   * where the first of them was. The submodel's origin is the selection's
+   * centre, on the grid's lattice, so it turns about its middle; it is not
+   * turned. The new reference is selected. Resolves to the new file's name.
+   */
+  moveSelectionToNewSubmodel(): string | null {
+    const refs = this.selectedRefs();
+    if (refs.length === 0) return null;
+    const ctx = this.resolved();
+    const c = this.centreOf(refs);
+    const g = snapSteps(this.grid);
+    const snap = (v: number, step: number) => clean(Math.round(v / step) * step);
+    const o = [snap(c.x, g.across), snap(c.y, g.vertical), snap(c.z, g.across)];
+    const file = newSubmodelFile(
+      freeSubmodelName(this.doc),
+      refs.map((r) => ({ color: r.color, m: translated(r.m, -o[0], -o[1], -o[2]).map(clean), file: r.file })),
+    );
+    // Where the first selected part was: removing the selection leaves the lines before it as they were.
+    const at = ctx.file.lines.findIndex((l) => l.kind === "ref" && l.id === refs[0].id);
+    const label = "Move to New Submodel";
+    const ref = new InsertRefs(label, ctx.file.key, [{ color: 16, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, o[0], o[1], o[2]], file: file.name }], at);
+    this.history.apply(
+      new Compound(label, [
+        new InsertFiles(label, [file]),
+        new RemoveRefs(
+          label,
+          refs.map((r) => r.id),
+        ),
+        ref,
+      ]),
+    );
+    this.selection.clear();
+    this.selection.add(ref.refs[0].id);
+    void this.afterEdit();
+    return file.name;
+  }
+
+  /**
+   * Replaces each selected submodel copy with its parts, placed and coloured
+   * as the copy was, where the copy was. The submodel's file stays (other
+   * copies may use it). The inlined parts are selected.
+   */
+  inlineSelection(): number {
+    const subs = this.selectedSubmodels();
+    if (subs.length === 0) return 0;
+    const ctx = this.resolved();
+    const label = subs.length === 1 ? "Inline Submodel" : "Inline Submodels";
+    const index = (id: number) => ctx.file.lines.findIndex((l) => l.kind === "ref" && l.id === id);
+    const ops: Operation[] = [];
+    const inserted: InsertRefs[] = [];
+    // Last first, so each one's place is still right when it is used.
+    for (const ref of [...subs].sort((a, b) => index(b.id) - index(a.id))) {
+      const insert = new InsertRefs(label, ctx.file.key, inlinedRefs(submodelOf(this.doc, ref)!, ref), index(ref.id));
+      ops.push(new RemoveRefs(label, [ref.id]), insert);
+      inserted.push(insert);
+    }
+    this.history.apply(new Compound(label, ops));
+    this.selection.clear();
+    for (const op of inserted) for (const r of op.refs) this.selection.add(r.id);
+    void this.afterEdit();
+    return this.selection.size;
+  }
+
+  /** The document's submodels, for the Submodels list: name, key, and how many references use each. */
+  submodels(): { name: string; key: string; uses: number }[] {
+    return submodelFiles(this.doc).map((f) => ({ name: f.name, key: f.key, uses: usesOf(this.doc, f.key).length }));
+  }
+
+  /** Why `name` can't be submodel `key`'s new name, or null if it can. */
+  submodelNameProblem(key: string, name: string): string | null {
+    return nameProblem(this.doc, key, name);
+  }
+
+  /** Renames a submodel (and every reference to it). Resolves to a problem with the name, or null when renamed. */
+  renameSubmodel(key: string, name: string): string | null {
+    const problem = nameProblem(this.doc, key, name);
+    if (problem) return problem;
+    const to = withExtension(name);
+    const f = this.doc.files.find((x) => x.key === key);
+    if (!f || f.name === to) return null;
+    this.apply(new RenameFile("Rename Submodel", key, to));
+    return null;
+  }
+
+  /** Moves a submodel up (-1) or down (1) in the file's order. */
+  moveSubmodel(key: string, d: -1 | 1) {
+    const at = this.doc.files.findIndex((f) => f.key === key);
+    const order = submodelFiles(this.doc).map((f) => this.doc.files.indexOf(f));
+    const i = order.indexOf(at);
+    const j = i + d;
+    if (i < 0 || j < 0 || j >= order.length) return;
+    this.apply(new MoveFile("Reorder Submodels", key, order[j]));
+  }
+
+  /** Deletes a submodel, and every reference to it (one undo step). */
+  deleteSubmodel(key: string) {
+    if (!submodelFiles(this.doc).some((f) => f.key === key)) return;
+    const ids = usesOf(this.doc, key).map((u) => u.ref.id);
+    this.apply(new Compound("Delete Submodel", [new RemoveRefs("Delete Submodel", ids), new RemoveFile("Delete Submodel", key)]));
+  }
+
+  /** Edits a submodel in place, in its first copy. False if no copy of it is used. */
+  editSubmodel(key: string): boolean {
+    const path = pathToCopy(this.doc, key);
+    if (!path) return false;
+    this.setContext(path, []);
+    return true;
+  }
+
+  /** Adds a copy of a submodel to the file being edited (as pasting one does). Resolves to whether it was added. */
+  async addSubmodelCopy(key: string): Promise<boolean> {
+    const f = this.doc.files.find((x) => x.key === key);
+    if (!f) return false;
+    return (await this.paste(`1 16 0 0 0 1 0 0 0 1 0 0 0 1 ${f.name}\n`, null)) > 0;
+  }
+
+  /** Copies the selection, then deletes it (one undo step). */
+  cutSelection(): string | null {
+    const text = this.copySelection();
+    if (text)
+      this.apply(
+        new RemoveRefs(
+          "Cut",
+          this.selectedRefs().map((r) => r.id),
+        ),
+      );
+    return text;
+  }
+
+  /**
+   * Pastes LDraw reference lines into the submodel being edited, keeping
+   * their layout: where the pointer is over a view (standing on what's
+   * under it), else stacked on top of where they were copied from. Moves
+   * are whole grid steps, so pasted parts stay on the grid they were on.
+   * Submodels that would end up inside themselves are left out. The pasted
+   * parts are selected. Resolves to how many were pasted.
+   */
+  async paste(text: string, at: { clientX: number; clientY: number } | null = this.viewer.pointer): Promise<number> {
+    const ctx = this.resolved();
+    // The clipboard's submodel files: added, reused, or added renamed (see planPaste).
+    const plan = planPaste(this.doc, readClipboard(text), this.docId);
+    const merged: LdrDocument = { ...this.doc, files: [...this.doc.files, ...plan.files] };
+    const refs = plan.refs.filter((r) => !wouldContainItself(merged, ctx.file.key, r.file));
+    if (refs.length === 0) return 0;
+    const used = new Set(filesUsedBy(merged, refs));
+    const files = plan.files.filter((f) => used.has(f));
+
+    // The group's bounds, in the space it was copied in: every part copy in it, submodels expanded.
+    const group = flatten(merged, {
+      name: "paste",
+      key: "paste",
+      header: null,
+      noFile: null,
+      lines: refs.map((r) => ({ kind: "ref", id: newRefId(), color: r.color, m: r.m, file: r.file, raw: null })),
+    }).placements;
+    // Library parts only: the new files' embedded parts load once they are in the document.
+    const incoming = new Set(files.map((f) => f.key));
+    await this.sync.prepare([...new Set(group.map((p) => p.part))].filter((n) => !incoming.has(n)));
+    const box = new Box3();
+    const tmp = new Box3();
+    const mat = new Matrix4();
+    const bottoms = new Map<(typeof group)[number], number>();
+    for (const p of group) {
+      const b = this.viewer.hasGeometry(p.part) ? this.viewer.partBounds(p.part) : new Box3();
+      if (b.isEmpty()) box.expandByPoint(new Vector3(p.m[9], p.m[10], p.m[11]));
+      else {
+        box.union(tmp.copy(b).applyMatrix4(mat.fromArray(toColumnMajor(p.m))));
+        bottoms.set(p, tmp.max.y);
+      }
+    }
+    const g = this.placeSteps();
+    const snap = (v: number, step: number) => clean(Math.round(v / step) * step);
+    const c = box.getCenter(new Vector3());
+    // Collision detection: the group as copied (in the context's space), placed by a move of it.
+    const blocked = this.grid.collide
+      ? this.blocker(
+          group.map((p) => this.solidOf(p.part, compose(ctx.m, p.m))).filter((s): s is Solid => s !== null),
+          () => false,
+          false,
+        )
+      : null;
+    // On studs: by one of the parts at the bottom of the group (the one nearest its middle), its underside's middle nearest the pointer.
+    let onto: Mat | null = null;
+    if (at && bottoms.size) {
+      const lowest = Math.max(...bottoms.values());
+      const anchor = [...bottoms]
+        .filter(([, y]) => y >= lowest - 1)
+        .map(([p]) => p)
+        .sort((a, b) => Math.hypot(a.m[9] - c.x, a.m[11] - c.z) - Math.hypot(b.m[9] - c.x, b.m[11] - c.z))[0];
+      const placing = this.placing(anchor.part, anchor.m, [c.x, box.max.y, c.z]);
+      const from = inverse(anchor.m);
+      const accept = blocked ? (m: Mat) => !blocked(compose(m, from)) : undefined;
+      const on = placing && this.studSnap(this.viewer.pick(at.clientX, at.clientY), placing, accept);
+      if (on) onto = compose(on, from);
+    }
+    let moved: PartRef[] | { color: number; m: Mat; file: string }[];
+    if (onto) moved = refs.map((r) => ({ ...r, m: compose(onto, r.m).map(clean) }));
+    else {
+      const point = at ? this.dropPoint(at.clientX, at.clientY) : null;
+      let d: [number, number, number];
+      if (point) {
+        // Its underside centre on the point.
+        const [x, y, z] = pointInContext(ctx.m, [point.x, point.y, point.z]);
+        d = [snap(x - c.x, g.across), snap(y - box.max.y, g.vertical), snap(z - c.z, g.across)];
+      } else {
+        d = [0, -Math.max(snap(box.max.y - box.min.y, g.vertical), g.vertical), 0]; // on top (LDraw -Y up)
+      }
+      const shift = this.lifted(translated(IDENTITY, d[0], d[1], d[2]), blocked, liftStep(g.vertical));
+      moved = refs.map((r) => ({ ...r, m: translated(r.m, shift[9], shift[10], shift[11]) }));
+    }
+    const label = refs.length === 1 ? "Paste Part" : "Paste Parts";
+    const insert = new InsertRefs(label, ctx.file.key, moved, this.insertIndex());
+    this.history.apply(files.length ? new Compound(label, [new InsertFiles(label, files), insert]) : insert);
+    this.selection.clear();
+    for (const r of insert.refs) this.selection.add(r.id);
+    await this.afterEdit();
+    return refs.length;
+  }
+
+  // ---- View -----------------------------------------------------------------------
+
+  /** Frames the model in the active view (keeping its direction). */
+  frame() {
+    this.viewer.frameActive();
+  }
+
+  /** Baseplate colour under the model (realistic renderer), or null for none. */
+  async setGround(color: number | null) {
+    this.groundColor = color;
+    this.viewer.setBaseplate(color !== null);
+    await this.reloadGround();
+  }
+
+  private async reloadGround() {
+    if (this.groundColor !== null && this.sync.placements.length > 0) await this.sync.loadGround(this.groundColor);
+  }
+
+  /** Bounds of the whole model in LDraw space. */
+  modelBounds(): Box3 {
+    return this.viewer.boundsOf(this.sync.placements.map((p) => p.key));
+  }
+}
+
+const clean = (n: number) => Math.round(n * 1e9) / 1e9 || 0; // (no -0)
+
+/** What a parts list counts (see Editor.partsList). */
+export type PartsListScope = "model" | "submodel" | "selection" | "step";
+
+export interface SelectionProperties {
+  count: number;
+  /** One part's position, or the centre of several (LDU, in the context's space). */
+  position: [number, number, number];
+  /** One part's rotation as angles in degrees (about X, then Y, then Z); null for several. */
+  angles: [number, number, number] | null;
+  /** The colour or part they all have, or null if they differ. */
+  color: number | null;
+  file: string | null;
+  /** The building step they are all in, or null if they differ. */
+  step: number | null;
+}
+
+/** An LDraw matrix's rotation as angles in degrees: about X, then Y, then Z (three.js "XYZ" order). */
+function anglesOf(m: Mat): [number, number, number] {
+  const e = new Euler().setFromRotationMatrix(
+    new Matrix4().set(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, 0, 0, 0, 1),
+    "XYZ",
+  );
+  const deg = (r: number) => Math.round(((r * 180) / Math.PI) * 1e6) / 1e6 || 0;
+  return [deg(e.x), deg(e.y), deg(e.z)];
+}
+
+/** The LDraw rotation (nine numbers, row major) for angles in degrees, as anglesOf reads them. */
+function rotationFromAngles([x, y, z]: [number, number, number]): number[] {
+  const rad = Math.PI / 180;
+  const e = new Matrix4().makeRotationFromEuler(new Euler(x * rad, y * rad, z * rad, "XYZ")).elements;
+  return [e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]].map(clean);
+}
+
+/** An LDraw transform turning `degrees` about `axis` through `centre`. */
+function rotationAbout(axis: Vector3, degrees: number, centre: Vector3): Mat {
+  const e = new Matrix4().makeRotationAxis(axis, (degrees * Math.PI) / 180).elements;
+  const rot = [e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]].map(clean);
+  const rc = [
+    rot[0] * centre.x + rot[1] * centre.y + rot[2] * centre.z,
+    rot[3] * centre.x + rot[4] * centre.y + rot[5] * centre.z,
+    rot[6] * centre.x + rot[7] * centre.y + rot[8] * centre.z,
+  ];
+  return [...rot, centre.x - rc[0], centre.y - rc[1], centre.z - rc[2]];
+}
+
+function isolateLargestComponent(v: Vector3): Vector3 {
+  const ax = Math.abs(v.x),
+    ay = Math.abs(v.y),
+    az = Math.abs(v.z);
+  if (ax >= ay && ax >= az) v.set(Math.sign(v.x), 0, 0);
+  else if (ay >= az) v.set(0, Math.sign(v.y), 0);
+  else v.set(0, 0, Math.sign(v.z));
+  return v;
+}

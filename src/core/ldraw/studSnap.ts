@@ -1,0 +1,178 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+/**
+ * Stud snapping: where a part goes so that its underside sits on the studs of
+ * another part, as the real bricks would join.
+ *
+ * Studs are LDraw transforms (see matrix.ts) in the space the editing
+ * happens in: origin at the stud's base (on the surface it stands on), -Y
+ * along the stud. Every stud primitive (stud.dat and its kin, see
+ * isSnapStud) is drawn that way; the geometry worker records them
+ * (PartGeometryData.connectors).
+ *
+ * A part's underside is taken as a lattice of sockets, one stud apart, over
+ * its footprint at its bottom (largest Y, LDraw's -Y being up), in line with
+ * its own studs. For bricks, plates, tiles and slopes these are exactly where
+ * the studs below go in. It is a guess from the part's shape, since parts
+ * don't record their sockets: a part narrower than a stud gets one socket in
+ * the middle.
+ */
+import { compose, inverse, transformPoint } from "./matrix";
+
+export type Vec3 = [number, number, number];
+
+/**
+ * The stud primitives a brick goes on (p/): ordinary, open, side (stud2a,
+ * studa), round-part, octagonal and patterned studs. Not the tubes and pins
+ * underneath (stud3, stud4, ...), and not Duplo, Quatro or Scala studs, which
+ * are another size.
+ */
+const SNAP_STUDS: ReadonlySet<string> = new Set(
+  ["", "2", "2a", "6", "6a", "9", "10", "13", "15", "17", "17a", "26", "a", "el", "p01", "x"].map((s) => `stud${s}.dat`),
+);
+
+/** Whether a stud primitive (as a type-1 line names it) takes a brick. The old "stu2…" names are moved to "stud…". */
+export function isSnapStud(name: string): boolean {
+  return SNAP_STUDS.has(name.toLowerCase().replace(/^stu2/, "stud"));
+}
+
+/** One stud apart, LDU. */
+export const STUD = 20;
+
+/** A part's sockets, in its own space: every (x, z) pair of the two lists, at height y. */
+export interface Sockets {
+  xs: number[];
+  zs: number[];
+  y: number;
+}
+
+/**
+ * A part's sockets from its bounds (part space, studs included) and its
+ * studs (part space). The lattice lines up with its upright studs (those
+ * pointing up the part's -Y); without any, with its bounds' edges.
+ */
+export function socketsOf(min: Vec3, max: Vec3, studs: readonly (readonly number[])[]): Sockets {
+  const upright = studs.find((s) => {
+    const len = Math.hypot(s[1], s[4], s[7]);
+    return len > 0 && s[4] / len > 0.99;
+  });
+  const mod = (v: number) => ((v % STUD) + STUD) % STUD;
+  const phaseX = upright ? mod(upright[9]) : mod(min[0] + STUD / 2);
+  const phaseZ = upright ? mod(upright[11]) : mod(min[2] + STUD / 2);
+  const axis = (lo: number, hi: number, phase: number) => {
+    const out: number[] = [];
+    // Socket centres half a stud in from the edges (1 LDU of slack for parts a little under size).
+    for (let v = phase + STUD * Math.ceil((lo + STUD / 2 - 1 - phase) / STUD); v <= hi - STUD / 2 + 1; v += STUD) out.push(v);
+    // Narrower than a stud: in the middle (in line with its studs, if it has any).
+    if (out.length === 0) out.push(upright ? phase + STUD * Math.round(((lo + hi) / 2 - phase) / STUD) : (lo + hi) / 2);
+    return out;
+  };
+  return { xs: axis(min[0], max[0], phaseX), zs: axis(min[2], max[2], phaseZ), y: max[1] };
+}
+
+/** The part being placed. */
+export interface Placing {
+  sockets: Sockets;
+  /**
+   * The point (part space) that should end up nearest the pointer: the point
+   * grabbed, or the middle of the underside for a new part.
+   */
+  handle: Vec3;
+  /** Its transform now: the result keeps the turn about the stud closest to it. */
+  m: readonly number[];
+}
+
+export interface Snap {
+  /** The part's new transform. */
+  m: number[];
+  /** Which stud its socket went on (index into the studs given). */
+  stud: number;
+}
+
+/** The four quarter turns about Y. */
+const TURNS = [
+  [1, 0, 0, 0, 1, 0, 0, 0, 1],
+  [0, 0, 1, 0, 1, 0, -1, 0, 0],
+  [-1, 0, 0, 0, 1, 0, 0, 0, -1],
+  [0, 0, -1, 0, 1, 0, 1, 0, 0],
+];
+
+/** How far (LDU, across the stud's surface) a free place may be from the pointer, when some are taken (see snapToStuds). */
+export const FREE_REACH = 60;
+
+/**
+ * Where `part` goes on one of `studs` so that its handle is nearest `point`
+ * (measured across the stud's surface), with one of its sockets on the stud.
+ * Its up (-Y) goes along the stud; of the four quarter turns about it, the
+ * one closest to how the part is turned now. Null without studs.
+ *
+ * With `accept` (collision detection), places it says no to are passed over
+ * for the next nearest, up to FREE_REACH from the pointer; null if none will do.
+ */
+export function snapToStuds(
+  part: Placing,
+  studs: readonly (readonly number[])[],
+  point: Vec3,
+  accept?: (m: number[]) => boolean,
+): Snap | null {
+  const { xs, zs, y } = part.sockets;
+  /** The k values in a list nearest v. */
+  const nearest = (list: number[], v: number, k: number) => [...list].sort((a, b) => Math.abs(a - v) - Math.abs(b - v)).slice(0, k);
+  const candidates: { cost: number; snap: Snap }[] = [];
+  studs.forEach((s, index) => {
+    const r = orthonormal(s);
+    if (!r) return;
+    // The quarter turn closest to the part's own turn (largest trace of R^T R0).
+    let rot = r;
+    let score = -Infinity;
+    for (const t of TURNS) {
+      const c = compose([...r, 0, 0, 0], [...t, 0, 0, 0]);
+      let d = 0;
+      for (let i = 0; i < 9; i++) d += c[i] * part.m[i];
+      if (d > score + 1e-9) {
+        score = d;
+        rot = c.slice(0, 9);
+      }
+    }
+    // The point, in the part's space as it would sit with its origin on the stud.
+    const q = transformPoint(inverse([...rot, s[9], s[10], s[11]]), point);
+    // The socket that brings the handle nearest it, P = handle - q on the lattice (and, to pass over taken places, the next nearest).
+    const k = accept ? 3 : 1;
+    for (const sx of nearest(xs, part.handle[0] - q[0], k))
+      for (const sz of nearest(zs, part.handle[2] - q[2], k)) {
+        const dx = part.handle[0] - sx - q[0];
+        const dz = part.handle[2] - sz - q[2];
+        // Socket (sx, y, sz) onto the stud's origin: t = S - R P.
+        const t = transformPoint([...rot, 0, 0, 0], [sx, y, sz]);
+        candidates.push({ cost: dx * dx + dz * dz, snap: { m: [...rot, s[9] - t[0], s[10] - t[1], s[11] - t[2]], stud: index } });
+      }
+  });
+  // Nearest first; the first of equals (the first stud) wins.
+  candidates.sort((a, b) => a.cost - b.cost);
+  if (!accept) return candidates[0]?.snap ?? null;
+  for (const c of candidates) {
+    if (c.cost > FREE_REACH * FREE_REACH) break;
+    if (accept(c.snap.m)) return c.snap;
+  }
+  return null;
+}
+
+/** A stud's rotation with unit, square axes (Gram-Schmidt from Y, then X); null if degenerate. */
+function orthonormal(s: readonly number[]): number[] | null {
+  const col = (j: number): Vec3 => [s[j], s[3 + j], s[6 + j]];
+  const norm = (v: Vec3): Vec3 | null => {
+    const l = Math.hypot(...v);
+    return l > 1e-9 ? [v[0] / l, v[1] / l, v[2] / l] : null;
+  };
+  const yy = norm(col(1));
+  if (!yy) return null;
+  const x0 = col(0);
+  const d = x0[0] * yy[0] + x0[1] * yy[1] + x0[2] * yy[2];
+  const xx = norm([x0[0] - d * yy[0], x0[1] - d * yy[1], x0[2] - d * yy[2]]);
+  if (!xx) return null;
+  // z = x × y, so (x, y, z) keeps LDraw's handedness.
+  const zz: Vec3 = [xx[1] * yy[2] - xx[2] * yy[1], xx[2] * yy[0] - xx[0] * yy[2], xx[0] * yy[1] - xx[1] * yy[0]];
+  return [xx[0], yy[0], zz[0], xx[1], yy[1], zz[1], xx[2], yy[2], zz[2]];
+}

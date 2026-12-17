@@ -1,0 +1,886 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+import { defineStore } from "pinia";
+import { computed, markRaw, reactive, ref, shallowRef, watch } from "vue";
+import type { GridviewApi, SerializedGridviewComponent } from "dockview-vue";
+import type { MenuCommand, MenuState, OpenedFile } from "@shared/ipc";
+import { mainFile, refsOf } from "@core/document/Document";
+import { Editor, GRID_PRESETS, gridPreset, type GridSettings, type GridSize, type PartsListScope, type PivotMode } from "../editor/Editor";
+import { brickLinkNumbers, brickLinkXml, partsListCsv } from "@core/document/partsList";
+import { NAME_TOKEN } from "@shared/exportName";
+import { TOOL_PANELS, panelCommand, panelOf, type ToolPanelId } from "@shared/panels";
+import { useLibraryStore } from "./library";
+import { colorName } from "../colors";
+import { host, libraryHas } from "../host";
+import { loadSetting, saveSetting } from "../settings";
+import type { ViewStart } from "@render/ModelView";
+import {
+  addView,
+  buildViews,
+  forgetViews,
+  lastPreset,
+  loadViews,
+  moveView,
+  rememberPreset,
+  savedViews,
+  saveViews,
+  type LayoutPreset,
+  type ViewDrop,
+} from "../layouts";
+
+/** One open document: its tab in the Documents panel, its Editor, and how its views are arranged. */
+export interface DocTab {
+  readonly id: string;
+  readonly editor: Editor;
+  /** The layout preset its views follow. */
+  preset: LayoutPreset;
+  /** Its arrangement of each preset used (kept when it switches to another preset). */
+  layouts: Partial<Record<LayoutPreset, SerializedGridviewComponent>>;
+  /** Loading progress, or null. */
+  progress: string | null;
+}
+
+let nextDoc = 1;
+
+/**
+ * The window's open documents, for the UI. Each has its own Editor (document,
+ * undo history, selection, views); they share the window's renderer. The
+ * active document's Editor is `editor`: the toolbar, menus and panels act on
+ * it. The store mirrors what panels show, refreshed whenever an Editor
+ * reports a change (`rev`).
+ */
+export const useEditorStore = defineStore("editor", () => {
+  /** Replaced (not mutated) when a tab opens or closes; each tab's own fields are reactive. */
+  const docs = shallowRef<DocTab[]>([]);
+  const activeDocId = ref<string | null>(null);
+  const activeDoc = computed(() => docs.value.find((d) => d.id === activeDocId.value) ?? null);
+  const editor = computed(() => activeDoc.value?.editor ?? null);
+  /** The grid of 3D views of each document (registered by DocumentViews when it's ready). */
+  const grids = new Map<string, GridviewApi>();
+  /** Bumped on every Editor change; computed values below depend on it. */
+  const rev = ref(0);
+  const progress = computed(() => activeDoc.value?.progress ?? null);
+  const error = ref<string | null>(null);
+  /** Something to know that isn't an error (shown in the viewport until clicked). */
+  const notice = ref<string | null>(null);
+  /** A notice that goes away by itself after a few seconds (unless another has taken its place). */
+  function showNotice(message: string, ms = 4000) {
+    notice.value = message;
+    setTimeout(() => {
+      if (notice.value === message) notice.value = null;
+    }, ms);
+  }
+  /** Colour for new parts (and the colour panel's highlight). */
+  const currentColor = ref(4);
+
+  const read = <T>(f: (e: Editor) => T, fallback: T) =>
+    computed(() => {
+      void rev.value;
+      return editor.value ? f(editor.value) : fallback;
+    });
+
+  const title = read((e) => e.name, "untitled.ldr");
+  const path = read((e) => e.path, null as string | null);
+  const dirty = read((e) => e.dirty, false);
+  const selection = read((e) => [...e.selection], [] as number[]);
+  /** The colours of the selected parts, each once, in order of code. */
+  const selectionColors = read((e) => [...new Set(e.selectedRefs().map((r) => r.color))].sort((a, b) => a - b), [] as number[]);
+  // Selecting parts of one colour makes it the current colour, so the Colours panel shows it
+  // (not the main and edge colours, 16 and 24, which new parts shouldn't get).
+  watch(
+    () => selectionColors.value.join(","),
+    () => {
+      const [only, ...more] = selectionColors.value;
+      if (only !== undefined && more.length === 0 && only !== 16 && only !== 24) currentColor.value = only;
+    },
+  );
+  const hiddenCount = read((e) => e.hiddenCount, 0);
+  const canUndo = read((e) => e.history.canUndo, false);
+  const canRedo = read((e) => e.history.canRedo, false);
+  const undoLabel = read((e) => e.history.undoLabel, null as string | null);
+  const redoLabel = read((e) => e.history.redoLabel, null as string | null);
+  const lastSync = read((e) => e.lastSync, null);
+  /** How many parts the model has (every copy), and how many references Select All would select. */
+  const partCount = read((e) => e.partCount, 0);
+  const selectableCount = read((e) => e.selectableCount, 0);
+  /** The grid, for every document; kept for next time. */
+  const grid = ref<GridSettings>(loadSetting("grid"));
+  const gridName = computed(() => gridPreset(grid.value));
+  /** What selections turn about, for every document; kept for next time. */
+  const pivotMode = ref<PivotMode>(loadSetting("pivot"));
+  /** Fade the steps before the one shown, for every document; kept for next time. */
+  const fadeSteps = ref(loadSetting("fadeSteps"));
+  /** Number steps in dot notation (1, 1.1, 1.2, 2: see Editor.stepLabel). */
+  const nestedSteps = ref(loadSetting("nestedSteps"));
+  /** How many of the selected references are submodels (Inline acts on them). */
+  const selectedSubmodels = read((e) => e.selectedSubmodels().length, 0);
+  /** The submodel being edited (its file's key), or null for the main model. */
+  const contextFile = read((e) => e.contextFileKey, null as string | null);
+  /** The steps of the context file of the document in front, and the one shown (null: all). */
+  const stepCount = read((e) => e.stepCount, 1);
+  const currentStep = read((e) => e.currentStep, null as number | null);
+  /** The document in front has a picked pivot (P). */
+  const pivotPicked = read((e) => e.pivotPoint !== null, false);
+  const document = read((e) => e.doc, null);
+  /** The submodels being edited into, outermost first ([] for the main model). */
+  const contextTrail = read((e) => e.contextTrail(), [] as { id: number; name: string }[]);
+  const context = read((e) => [...e.context], [] as number[]);
+  /** The main model's references (for the model tree). */
+  const mainRefs = read((e) => refsOf(mainFile(e.doc)).map((r) => ({ id: r.id, file: r.file, color: r.color })), []);
+  /** The view keys and the parts list act on (the last one clicked) in the active document. */
+  const activeView = read((e) => e.viewer.activeView?.id ?? null, null as string | null);
+  /** The active view of the document in front is orthographic. */
+  const activeOrthographic = read((e) => e.viewer.activeView?.orthographic ?? false, false);
+  /** How many 3D views the active document has (the active one is outlined when there are several). */
+  const viewCount = read((e) => e.viewer.viewCount, 0);
+  const preset = computed(() => activeDoc.value?.preset ?? lastPreset());
+  /** The tabs: name and unsaved changes of each document. */
+  const tabs = computed(() => {
+    void rev.value;
+    return docs.value.map((d) => ({ id: d.id, name: d.editor.name, path: d.editor.path, dirty: d.editor.dirty }));
+  });
+
+  // ---- Menu state ----
+
+  /** Text has the focus or is selected: the Edit menu's commands then act on it (see command()). */
+  const textFocus = ref({ editing: false, selected: false });
+  const updateTextFocus = () => {
+    const a = window.document.activeElement;
+    const editing = a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement || (a instanceof HTMLElement && a.isContentEditable);
+    const sel = window.getSelection();
+    const selected = editing || (!!sel && !sel.isCollapsed && sel.toString().trim() !== "");
+    if (editing !== textFocus.value.editing || selected !== textFocus.value.selected) textFocus.value = { editing, selected };
+  };
+  for (const ev of ["focusin", "focusout", "selectionchange"]) window.document.addEventListener(ev, updateTextFocus);
+
+  /**
+   * Which commands have something to act on now, and the settings that are on:
+   * the browser's menu bar and Electron's native menu both follow it. A
+   * command left out is always enabled.
+   */
+  /** The tool panels open in the window (App.vue keeps it up to date), for View > Panels. */
+  const openPanels = ref<ToolPanelId[]>([]);
+
+  const menuState = computed<MenuState>(() => {
+    const on = (enabled: boolean, checked?: boolean) => (checked === undefined ? { enabled } : { enabled, checked });
+    const none = selection.value.length === 0;
+    const empty = partCount.value === 0;
+    const { editing, selected } = textFocus.value;
+    const step = currentStep.value;
+    return {
+      // In a text field these act on its text.
+      undo: on(editing || canUndo.value),
+      redo: on(editing || canRedo.value),
+      cut: on(editing || !none),
+      copy: on(selected || !none),
+      "select-all": on(editing || selectableCount.value > selection.value.length),
+      delete: on(!none),
+      "select-none": on(!none),
+      "select-invert": on(selectableCount.value > 0),
+      "select-same-colour": on(!none),
+      "select-same-part": on(!none),
+      "select-same-both": on(!none),
+      "clear-pivot": on(pivotPicked.value),
+      "submodel-from-selection": on(!none),
+      "submodel-inline": on(selectedSubmodels.value > 0),
+      frame: on(!empty),
+      "frame-selection": on(!none),
+      "toggle-orthographic": on(true, activeOrthographic.value),
+      "hide-selected": on(!none),
+      "hide-others": on(!none),
+      "show-all": on(hiddenCount.value > 0),
+      "layout-single": on(true, preset.value === "single"),
+      "layout-top-side": on(true, preset.value === "top-side"),
+      "export-image": on(!empty),
+      "export-gltf": on(!empty),
+      "export-obj": on(!empty),
+      "export-studio": on(!empty),
+      "export-parts-csv": on(!empty),
+      "export-bricklink": on(!empty),
+      "steps-all": on(true, step === null),
+      "step-first": on(step !== 1),
+      "step-previous": on(step !== 1),
+      "step-next": on(step !== stepCount.value),
+      "step-last": on(step !== stepCount.value),
+      "step-remove": on(stepCount.value > 1),
+      "step-move-here": on(!none && step !== null),
+      "step-move-previous": on(!none),
+      "step-move-next": on(!none),
+      "step-fade": on(true, fadeSteps.value),
+      "step-numbering": on(true, nestedSteps.value),
+      ...Object.fromEntries(TOOL_PANELS.map((p) => [panelCommand(p.id), on(true, openPanels.value.includes(p.id))])),
+    };
+  });
+  // Sent only when it changes (it is recomputed on every edit).
+  watch(
+    () => JSON.stringify(menuState.value),
+    () => host.setMenuState(menuState.value),
+    { immediate: true },
+  );
+
+  function publishWindowState() {
+    host.setWindowState({
+      title: title.value,
+      dirty: dirty.value,
+      path: path.value,
+      unsaved: docs.value.filter((d) => d.editor.dirty).map((d) => d.editor.name),
+    });
+  }
+
+  const docById = (id: string) => docs.value.find((d) => d.id === id) ?? null;
+
+  /** A new tab with an empty Editor (the caller loads something into it). */
+  function addDoc(): DocTab {
+    const id = `doc-${nextDoc++}`;
+    const e = markRaw(new Editor());
+    e.grid = { ...grid.value };
+    e.pivotMode = pivotMode.value;
+    e.fadeEarlierSteps = fadeSteps.value;
+    e.nestedStepNumbers = nestedSteps.value;
+    const p = lastPreset();
+    const d = reactive({ id, editor: e, preset: p, layouts: {}, progress: null }) as DocTab;
+    e.onChange = () => {
+      rev.value++;
+      publishWindowState();
+    };
+    e.onProgress = (m) => (d.progress = m);
+    e.onBlocked = (m) => showNotice(m);
+    docs.value = [...docs.value, d];
+    activeDocId.value = id;
+    added.forEach((f) => f(e));
+    return d;
+  }
+
+  /** Called with each new Editor (the render settings apply themselves to it). */
+  const added: ((e: Editor) => void)[] = [];
+  function onEditorAdded(f: (e: Editor) => void) {
+    added.push(f);
+    docs.value.forEach((d) => f(d.editor));
+  }
+
+  /** Brings a document's tab to the front. */
+  function activateDoc(id: string) {
+    if (!docById(id) || activeDocId.value === id) return;
+    activeDocId.value = id;
+    rev.value++;
+    publishWindowState();
+  }
+
+  /** The next free "untitled" name among the open documents. */
+  function untitledName() {
+    const names = new Set(docs.value.map((d) => d.editor.name.toLowerCase()));
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? "untitled.ldr" : `untitled ${n}.ldr`;
+      if (!names.has(name)) return name;
+    }
+  }
+
+  /**
+   * The element of 3D view `viewId` of document `docId` (its canvas and axis
+   * indicator), starting from `start`. A view keeps its element (and camera)
+   * when its panel is moved, so moving it loses nothing.
+   */
+  function attachView(docId: string, viewId: string, start: ViewStart, orthographic = false): HTMLElement {
+    const viewer = docById(docId)!.editor.viewer;
+    const view = viewer.addView(viewId, start);
+    viewer.setOrthographic(viewId, orthographic);
+    rev.value++;
+    return view.host;
+  }
+
+  function activateView(docId: string, viewId: string) {
+    activateDoc(docId);
+    docById(docId)?.editor.viewer.activate(viewId);
+    rev.value++;
+  }
+
+  /** A view was closed (or left out of the arrangement now shown). */
+  function detachView(docId: string, viewId: string) {
+    docById(docId)?.editor.viewer.removeView(viewId);
+    rev.value++;
+  }
+
+  // ---- Arranging a document's views ----
+
+  function registerGrid(docId: string, g: GridviewApi | null) {
+    if (g) grids.set(docId, g);
+    else grids.delete(docId);
+  }
+
+  /** Drops views the grid no longer shows (after a preset switch or reset). */
+  function pruneViews(d: DocTab) {
+    const g = grids.get(d.id);
+    if (!g) return;
+    const shown = new Set(g.panels.map((p) => p.id));
+    for (const id of d.editor.viewer.viewIds()) if (!shown.has(id)) d.editor.viewer.removeView(id);
+    rev.value++;
+  }
+
+  /** Frames the model in every view once the views have their new sizes. */
+  function reframeSoon(d: DocTab) {
+    requestAnimationFrame(() => requestAnimationFrame(() => d.editor.viewer.frameModel()));
+  }
+
+  /** Arranges the active document's views by another preset (its own arrangement of it, else the last one left). */
+  function setPreset(p: LayoutPreset) {
+    const d = activeDoc.value;
+    const g = d && grids.get(d.id);
+    rememberPreset(p);
+    if (!d || !g || d.preset === p) return;
+    d.layouts[d.preset] = g.toJSON();
+    d.preset = p;
+    loadViews(g, p, d.layouts[p] ?? savedViews(p));
+    pruneViews(d);
+    reframeSoon(d);
+  }
+
+  /** The active document's views as its preset starts. */
+  function resetViews() {
+    const d = activeDoc.value;
+    const g = d && grids.get(d.id);
+    if (!d || !g) return;
+    forgetViews(d.preset);
+    delete d.layouts[d.preset];
+    buildViews(g, d.preset);
+    pruneViews(d);
+    reframeSoon(d);
+  }
+
+  /** Another 3D view in the active document, next to `beside` (by default the active view). */
+  function splitView(beside?: string, direction: "right" | "below" = "right", docId = activeDocId.value) {
+    const d = docId ? docById(docId) : null;
+    const g = d && grids.get(d.id);
+    if (!d || !g) return;
+    const id = addView(g, beside ?? d.editor.viewer.activeView?.id, direction);
+    activateView(d.id, id);
+  }
+
+  /** Closes a 3D view (not the last one). */
+  function closeView(docId: string, viewId: string) {
+    const g = grids.get(docId);
+    const panel = g?.getPanel(viewId);
+    if (!g || !panel || g.panels.length < 2) return;
+    g.removePanel(panel);
+    detachView(docId, viewId);
+  }
+
+  /** Switches a view between perspective and orthographic; its arrangement keeps it. */
+  function setOrthographic(docId: string, viewId: string, on: boolean) {
+    const d = docById(docId);
+    if (!d) return;
+    d.editor.viewer.setOrthographic(viewId, on);
+    const g = grids.get(docId);
+    const panel = g?.getPanel(viewId);
+    if (g && panel) {
+      panel.api.updateParameters({ ortho: on });
+      const layout = g.toJSON();
+      d.layouts[d.preset] = layout;
+      saveViews(d.preset, layout);
+    }
+    rev.value++;
+  }
+
+  /** Switches the active view of the document in front (O). */
+  function toggleOrthographic() {
+    const d = activeDoc.value;
+    const v = d?.editor.viewer.activeView;
+    if (d && v) setOrthographic(d.id, v.id, !v.orthographic);
+  }
+
+  function arrangeView(docId: string, viewId: string, target: string, where: ViewDrop) {
+    const g = grids.get(docId);
+    if (g) moveView(g, viewId, target, where);
+  }
+
+  async function run(task: () => Promise<void>) {
+    try {
+      error.value = null;
+      await task();
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  /** Where an opened file goes: the active tab if it's an untouched new document, else a new tab. */
+  function tabForOpening(): DocTab {
+    const d = activeDoc.value;
+    return d && d.editor.pristine && !d.progress ? d : addDoc();
+  }
+
+  const openFile = (file: OpenedFile) =>
+    run(async () => {
+      notice.value = null;
+      if (file.data) return importStudio(file);
+      const d = tabForOpening();
+      activateDoc(d.id);
+      await d.editor.open(file.text, file.name, file.path);
+    });
+
+  /**
+   * Opens a Studio .io file as a new, untitled LDraw document (Save asks
+   * where; File > Export Studio Model writes .io again).
+   */
+  async function importStudio(file: OpenedFile) {
+    const { readStudio } = await import("@core/studio/studio");
+    const name = file.name.replace(/\.io$/i, "") + ".ldr";
+    const studio = await readStudio(file.data!, name, libraryHas);
+    const d = tabForOpening();
+    activateDoc(d.id);
+    await d.editor.open(studio.text, name, null);
+    const notes = [];
+    if (studio.customParts.length) {
+      const n = studio.customParts.length;
+      notes.push(`${n} custom part${n === 1 ? " is" : "s are"} embedded in the document`);
+    }
+    if (studio.textured) notes.push("Studio textures (decorations) aren't drawn");
+    if (notes.length) notice.value = `Opened ${file.name} from Studio. ${notes.join("; ")}.`;
+  }
+
+  /** A new document, in a new tab. */
+  const newDocument = () =>
+    run(async () => {
+      const name = untitledName();
+      await addDoc().editor.newDocument(name);
+    });
+
+  async function open() {
+    const file = await host.open();
+    if (file) await openFile(file);
+  }
+
+  async function saveDoc(d: DocTab, as = false): Promise<boolean> {
+    const e = d.editor;
+    const written = await host.save(as ? null : e.path, e.name, e.text);
+    if (written) e.saved(written);
+    return written !== null;
+  }
+
+  /**
+   * Exports the parts list of the document in front (of `scope`) as CSV or
+   * a BrickLink Wanted List. Resolves to null if cancelled or empty, else to
+   * the names of colours BrickLink has no match for (left out of the XML).
+   */
+  async function exportPartsList(format: "csv" | "bricklink", scope: PartsListScope = "model"): Promise<string[] | null> {
+    const e = editor.value;
+    if (!e) return null;
+    const entries = e.partsList(scope);
+    if (entries.length === 0) return null;
+    const library = useLibraryStore();
+    const base = e.name.replace(/\.(ldr|mpd|dat)$/i, "");
+    if (format === "csv") {
+      const csv = partsListCsv(
+        entries,
+        (p) => library.describe(p) || p,
+        (c) => colorName(library.colorOf(c), c),
+      );
+      return (await host.exportFile(`${base} parts.csv`, csv, { name: "CSV Files", extensions: ["csv"] })) ? [] : null;
+    }
+    // BrickLink's colour and part numbers come from Rebrickable's data (it may still be being read as the window opens).
+    const data = await library.rebrickableReady();
+    if (!data) {
+      error.value =
+        "A BrickLink Wanted List needs Rebrickable's data for BrickLink's numbers, and it couldn't be read: see Settings > Library.";
+      return null;
+    }
+    const { xml, unmapped } = brickLinkXml(entries, brickLinkNumbers(data));
+    const written = await host.exportFile(`${base} wanted list.xml`, xml, { name: "BrickLink Wanted List", extensions: ["xml"] });
+    return written ? unmapped.map((c) => colorName(library.colorOf(c), c)) : null;
+  }
+
+  /**
+   * Saves a PNG of the active view of the document in front (see
+   * Viewer.renderImage). Resolves to where it went, or null if cancelled;
+   * rejects with a message the user can read.
+   */
+  async function exportImage(width: number, height: number, transparent: boolean): Promise<string | null> {
+    const e = editor.value;
+    if (!e) return null;
+    const canvas = await e.viewer.renderImage(e.viewer.activeView?.id ?? null, width, height, transparent);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("The picture couldn't be encoded.");
+    const base = e.name.replace(/\.(ldr|mpd|dat)$/i, "");
+    return host.exportFile(`${base}.png`, new Uint8Array(await blob.arrayBuffer()), { name: "PNG Images", extensions: ["png"] });
+  }
+
+  /**
+   * Exports the document in front as a 3D model (see render/modelExport.ts):
+   * glTF binary, or OBJ with its MTL beside it. Resolves to where it went,
+   * or null if cancelled or there is nothing to export.
+   */
+  async function exportModel(format: "glb" | "obj"): Promise<string | null> {
+    const e = editor.value;
+    if (!e) return null;
+    const source = e.exportSource();
+    if (!source.placements.length) return null;
+    const base = e.name.replace(/\.(ldr|mpd|dat)$/i, "");
+    const { exportGlb, exportObj } = await import("@render/modelExport");
+    if (format === "glb") {
+      const glb = await exportGlb(source, base);
+      return host.exportFile(`${base}.glb`, glb, { name: "glTF Binary", extensions: ["glb"] });
+    }
+    const { obj, mtl } = exportObj(source, `${NAME_TOKEN}.mtl`);
+    // One byte array: a large model's OBJ can be longer than a string may be.
+    const encoder = new TextEncoder();
+    const parts = obj.map((s) => encoder.encode(s));
+    const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      bytes.set(p, at);
+      at += p.length;
+    }
+    return host.exportFile(`${base}.obj`, bytes, { name: "Wavefront OBJ", extensions: ["obj"] }, [{ extension: "mtl", data: mtl }]);
+  }
+
+  /** Exports the document in front as a Studio .io file, with a thumbnail of its active view. */
+  async function exportStudio(): Promise<string | null> {
+    const e = editor.value;
+    if (!e) return null;
+    const { writeStudio } = await import("@core/studio/studio");
+    let thumbnail: Uint8Array | undefined;
+    if (e.partCount) {
+      const canvas = await e.viewer.renderImage(e.viewer.activeView?.id ?? null, 800, 600, true);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (blob) thumbnail = new Uint8Array(await blob.arrayBuffer());
+    }
+    const io = await writeStudio(e.doc, { totalParts: e.partCount, thumbnail });
+    const base = e.name.replace(/\.(ldr|mpd|dat)$/i, "");
+    return host.exportFile(`${base}.io`, io, { name: "Studio Models", extensions: ["io"] });
+  }
+
+  async function save(as = false): Promise<boolean> {
+    const d = activeDoc.value;
+    return d ? saveDoc(d, as) : false;
+  }
+
+  /** Saves every document with unsaved changes (closing the window), showing each as it goes. False if one wasn't saved. */
+  async function saveAll(): Promise<boolean> {
+    for (const d of docs.value.filter((d) => d.editor.dirty)) {
+      activateDoc(d.id);
+      if (!(await saveDoc(d))) return false;
+    }
+    return true;
+  }
+
+  /** Closes a document's tab, asking first if it has unsaved changes. False if it stayed open. */
+  async function closeDocument(id = activeDocId.value): Promise<boolean> {
+    const d = id ? docById(id) : null;
+    if (!d) return false;
+    if (d.editor.dirty) {
+      activateDoc(d.id);
+      const answer = await host.askSave(d.editor.name);
+      if (answer === "cancel") return false;
+      if (answer === "save" && !(await saveDoc(d))) return false;
+    }
+    const i = docs.value.indexOf(d);
+    docs.value = docs.value.filter((x) => x !== d);
+    grids.delete(d.id);
+    if (activeDocId.value === d.id) activeDocId.value = (docs.value[i] ?? docs.value[i - 1])?.id ?? null;
+    d.editor.dispose();
+    rev.value++;
+    publishWindowState();
+    // There's always a document to work on.
+    if (!docs.value.length) await newDocument();
+    return true;
+  }
+
+  /** The library changed: every document draws again from it. */
+  /** Redraws every document from the new library. An error from the old one (say, no library at all) goes with it. */
+  async function reloadLibrary() {
+    await run(async () => {
+      await Promise.all(docs.value.map((d) => d.editor.reloadLibrary()));
+    });
+  }
+
+  // ---- Clipboard ----
+  // Keyboard shortcuts and Electron's Edit menu (roles cut/copy/paste) raise the page's clipboard
+  // events, handled below. Toolbar buttons and the browser's menu use the async clipboard API.
+
+  /** The last parts copied: pasting falls back to them when the clipboard can't be read. */
+  let copied: string | null = null;
+
+  /** Whether a clipboard event belongs to text (a field, or text selected in a panel) rather than parts. */
+  function forText(): boolean {
+    const a = window.document.activeElement;
+    if (a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement || (a instanceof HTMLElement && a.isContentEditable)) return true;
+    if (window.document.querySelector("dialog[open]")) return true;
+    const sel = window.getSelection();
+    return !!sel && !sel.isCollapsed && sel.toString().trim() !== "";
+  }
+
+  function onCopy(ev: ClipboardEvent, cut: boolean) {
+    const e = editor.value;
+    if (!e || forText()) return;
+    const text = cut ? e.cutSelection() : e.copySelection();
+    if (!text) return;
+    ev.preventDefault();
+    ev.clipboardData?.setData("text/plain", text);
+    copied = text;
+  }
+  window.addEventListener("copy", (ev) => onCopy(ev, false));
+  window.addEventListener("cut", (ev) => onCopy(ev, true));
+  window.addEventListener("paste", (ev) => {
+    if (!editor.value || forText()) return;
+    ev.preventDefault();
+    void pasteText(ev.clipboardData?.getData("text/plain") || copied);
+  });
+
+  async function pasteText(text: string | null, at?: { clientX: number; clientY: number }) {
+    const e = editor.value;
+    if (!e || !text) return;
+    await run(async () => {
+      if ((await (at ? e.paste(text, at) : e.paste(text))) === 0) error.value = "Nothing to paste: the clipboard has no LDraw parts.";
+    });
+  }
+
+  /** Copy or cut from a button or menu item. */
+  async function copyParts(cut: boolean) {
+    const e = editor.value;
+    const text = e && (cut ? e.cutSelection() : e.copySelection());
+    if (!text) return;
+    copied = text;
+    await navigator.clipboard?.writeText(text).catch(() => undefined);
+  }
+
+  /** Paste from a button or menu item: the system clipboard if it can be read, else the last parts copied here. */
+  /** Pastes the clipboard's parts: under the pointer, or at a point (a right-click's). */
+  async function pasteParts(at?: { clientX: number; clientY: number }) {
+    const text = await (navigator.clipboard?.readText().catch(() => null) ?? Promise.resolve(null));
+    await pasteText(text && /^\s*1\s/m.test(text) ? text : copied, at);
+  }
+
+  /** Native menu and in-app menu bar commands. */
+  function command(c: MenuCommand) {
+    const panel = panelOf(c);
+    if (panel) return void window.dispatchEvent(new CustomEvent("bricked:toggle-panel", { detail: panel }));
+    const e = editor.value;
+    const typing = (() => {
+      const a = window.document.activeElement;
+      return a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement || a instanceof HTMLSelectElement;
+    })();
+    switch (c) {
+      case "new":
+        return void newDocument();
+      case "open":
+        return void open();
+      case "save":
+        return void save();
+      case "save-as":
+        return void save(true);
+      // The menu's accelerators reach us even in text fields: let those keep their text editing.
+      case "undo":
+        return typing ? void window.document.execCommand("undo") : e?.undo();
+      case "redo":
+        return typing ? void window.document.execCommand("redo") : e?.redo();
+      case "select-all":
+        return typing ? void window.document.execCommand("selectAll") : e?.selectAll();
+      case "cut":
+        return typing ? void window.document.execCommand("cut") : void copyParts(true);
+      case "copy":
+        return typing ? void window.document.execCommand("copy") : void copyParts(false);
+      case "paste":
+        return typing ? void window.document.execCommand("paste") : void pasteParts();
+      case "select-none":
+        return e?.selectNone();
+      case "select-invert":
+        return typing ? undefined : e?.invertSelection();
+      case "select-same-colour":
+        return e?.selectSame("colour");
+      case "select-same-part":
+        return e?.selectSame("part");
+      case "select-same-both":
+        return e?.selectSame("both");
+      case "hide-selected":
+        return e?.hideSelected();
+      case "hide-others":
+        return e?.hideOthers();
+      case "show-all":
+        return e?.showAll();
+      case "delete":
+        return e?.deleteSelection();
+      case "frame":
+        return e?.frame();
+      case "frame-selection":
+        return e?.frameSelection();
+      case "toggle-orthographic":
+        return toggleOrthographic();
+      case "export-gltf":
+        return void run(async () => void (await exportModel("glb")));
+      case "export-obj":
+        return void run(async () => void (await exportModel("obj")));
+      case "export-studio":
+        return void run(async () => void (await exportStudio()));
+      case "export-image":
+        return void window.dispatchEvent(new CustomEvent("bricked:export-image"));
+      case "export-parts-csv":
+        return void exportPartsList("csv");
+      case "export-bricklink":
+        return void exportPartsList("bricklink");
+      case "submodel-new":
+        return void e?.newSubmodel();
+      case "submodel-from-selection":
+        return void e?.moveSelectionToNewSubmodel();
+      case "submodel-inline":
+        return void e?.inlineSelection();
+      case "steps-all":
+        return e?.setStep(e.currentStep === null ? e.stepCount : null);
+      case "step-first":
+        return e?.setStep(1);
+      case "step-previous":
+        return e?.stepBy(-1);
+      case "step-next":
+        return e?.stepBy(1);
+      case "step-last":
+        return e?.setStep(e.stepCount);
+      case "step-insert-after":
+        return e?.insertStepAfter();
+      case "step-insert-before":
+        return e?.insertStepBefore();
+      case "step-remove":
+        return e?.removeStep();
+      case "step-move-here":
+        return e?.moveSelectionToStep("shown");
+      case "step-move-previous":
+        return e?.moveSelectionToStep("previous");
+      case "step-move-next":
+        return e?.moveSelectionToStep("next");
+      case "step-fade":
+        return setFadeSteps(!fadeSteps.value);
+      case "step-numbering":
+        return setNestedSteps(!nestedSteps.value);
+      case "pick-pivot":
+        return void e?.pickPivot();
+      case "clear-pivot":
+        return e?.clearPivot();
+      case "close":
+        return void closeDocument();
+      case "reset-layout":
+        resetViews();
+        return window.dispatchEvent(new CustomEvent("bricked:reset-layout"));
+      case "layout-single":
+        return setPreset("single");
+      case "layout-top-side":
+        return setPreset("top-side");
+      case "add-view":
+        return splitView();
+      case "settings":
+        return window.dispatchEvent(new CustomEvent("bricked:settings"));
+      case "help":
+        return window.dispatchEvent(new CustomEvent("bricked:help", { detail: "start" }));
+      case "help-keys":
+        return window.dispatchEvent(new CustomEvent("bricked:help", { detail: "keys" }));
+      case "about":
+        return window.dispatchEvent(new CustomEvent("bricked:help", { detail: "about" }));
+    }
+  }
+
+  function setFadeSteps(on: boolean) {
+    fadeSteps.value = on;
+    for (const d of docs.value) d.editor.setFadeEarlierSteps(on);
+    saveSetting("fadeSteps", on);
+    rev.value++;
+  }
+
+  function setNestedSteps(on: boolean) {
+    nestedSteps.value = on;
+    for (const d of docs.value) d.editor.nestedStepNumbers = on;
+    saveSetting("nestedSteps", on);
+    rev.value++;
+  }
+
+  function setPivotMode(m: PivotMode) {
+    pivotMode.value = m;
+    for (const d of docs.value) d.editor.pivotMode = m;
+    saveSetting("pivot", m);
+    editor.value?.refreshGizmo();
+    rev.value++;
+  }
+
+  /** A preset (keys 1, 2, 3), or some of the grid's settings. */
+  function setGrid(g: GridSize | Partial<GridSettings>) {
+    grid.value = { ...grid.value, ...(typeof g === "string" ? GRID_PRESETS[g] : g) };
+    for (const d of docs.value) d.editor.grid = { ...grid.value };
+    saveSetting("grid", grid.value);
+    rev.value++;
+  }
+
+  host.onMenu(command);
+  host.onOpenFile((f) => void openFile(f));
+  host.onCloseRequest(() => saveAll());
+
+  return {
+    docs,
+    tabs,
+    activeDocId,
+    activeDoc,
+    docById,
+    activateDoc,
+    closeDocument,
+    onEditorAdded,
+    reloadLibrary,
+    registerGrid,
+    setPreset,
+    preset,
+    resetViews,
+    splitView,
+    closeView,
+    arrangeView,
+    setOrthographic,
+    toggleOrthographic,
+    activeOrthographic,
+    editor,
+    rev,
+    progress,
+    error,
+    notice,
+    currentColor,
+    title,
+    path,
+    dirty,
+    selection,
+    selectionColors,
+    hiddenCount,
+    canUndo,
+    canRedo,
+    undoLabel,
+    redoLabel,
+    lastSync,
+    partCount,
+    menuState,
+    openPanels,
+    grid,
+    gridName,
+    pivotMode,
+    pivotPicked,
+    setPivotMode,
+    fadeSteps,
+    setFadeSteps,
+    nestedSteps,
+    setNestedSteps,
+    stepCount,
+    currentStep,
+    selectedSubmodels,
+    exportPartsList,
+    exportImage,
+    exportModel,
+    exportStudio,
+    contextFile,
+    document,
+    mainRefs,
+    context,
+    contextTrail,
+    attachView,
+    detachView,
+    activeView,
+    activateView,
+    viewCount,
+    open,
+    openFile,
+    newDocument,
+    save,
+    command,
+    pasteParts,
+    setGrid,
+  };
+});

@@ -1,0 +1,255 @@
+<!--
+  Copyright (c) 2021-2026 Ben Voß
+  Licensed under the MIT License. See LICENCE in the project root.
+  SPDX-License-Identifier: MIT
+-->
+
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from "vue";
+import { DockviewVue, themeDark, type DockviewApi, type DockviewReadyEvent } from "dockview-vue";
+import Toolbar from "./components/Toolbar.vue";
+import SettingsDialog, { type SettingsTab } from "./components/SettingsDialog.vue";
+import HelpDialog, { type HelpTab } from "./components/HelpDialog.vue";
+import ExportImageDialog from "./components/ExportImageDialog.vue";
+import ContextMenu from "./components/ContextMenu.vue";
+import DocumentsPanel from "./panels/DocumentsPanel.vue";
+import ModelTreePanel from "./panels/ModelTreePanel.vue";
+import PartLibraryPanel from "./panels/PartLibraryPanel.vue";
+import ColoursPanel from "./panels/ColoursPanel.vue";
+import PartPreviewPanel from "./panels/PartPreviewPanel.vue";
+import RenderPanel from "./panels/RenderPanel.vue";
+import InfoPanel from "./panels/InfoPanel.vue";
+import PropertiesPanel from "./panels/PropertiesPanel.vue";
+import PartsListPanel from "./panels/PartsListPanel.vue";
+import { useEditorStore } from "./stores/editor";
+import { useViewStore } from "./stores/view";
+import { useLibraryStore } from "./stores/library";
+import { host, readExample } from "./host";
+import type { MenuCommand } from "@shared/ipc";
+import { buildWindow, loadWindow, openPanels, saveWindow, togglePanel } from "./layouts";
+import type { ToolPanelId } from "@shared/panels";
+
+const store = useEditorStore();
+useViewStore(); // applies render settings once the viewport exists
+
+let api: DockviewApi | null = null;
+
+function onReady(e: DockviewReadyEvent) {
+  api = e.api;
+  loadWindow(e.api);
+  e.api.onDidLayoutChange(() => saveWindow(e.api));
+  // View > Panels ticks the open ones.
+  const track = () => (store.openPanels = openPanels(e.api));
+  e.api.onDidAddPanel(track);
+  e.api.onDidRemovePanel(track);
+  track();
+}
+
+const settingsOpen = ref(false);
+const helpOpen = ref(false);
+const helpTab = ref<HelpTab>("start");
+/** Opens Help (the Help menu, F1); detail names the tab. */
+function openHelp(e: Event) {
+  helpTab.value = (e as CustomEvent<HelpTab | undefined>).detail ?? "start";
+  helpOpen.value = true;
+}
+const exportImageOpen = ref(false);
+const openExportImage = () => {
+  if (store.editor) exportImageOpen.value = true;
+};
+const settingsTab = ref<SettingsTab>("rendering");
+/** Opens Settings (menu, toolbar, or the parts panel when there is no library); detail names the tab. */
+function openSettings(e: Event) {
+  const tab = (e as CustomEvent<SettingsTab | undefined>).detail;
+  if (tab) settingsTab.value = tab;
+  settingsOpen.value = true;
+}
+
+/**
+ * Menu shortcuts in the browser (Electron's menu has them as accelerators).
+ * ⌘N can't be had: the browser keeps it for a new window.
+ */
+const WEB_SHORTCUTS: Record<string, MenuCommand> = {
+  ",": "settings",
+  o: "open",
+  s: "save",
+  "shift+s": "save-as",
+  z: "undo",
+  "shift+z": "redo",
+  y: "redo",
+  a: "select-all",
+  "shift+a": "select-none",
+  i: "select-invert",
+  g: "submodel-from-selection",
+  "shift+g": "submodel-inline",
+  "shift+e": "export-image",
+};
+function onKey(e: KeyboardEvent) {
+  // F1: Help (Electron's menu has it as an accelerator).
+  if (e.key === "F1" && host.kind === "web" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    return store.command("help");
+  }
+  if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+  const combo = (e.shiftKey ? "shift+" : "") + e.key.toLowerCase();
+  // Electron's menu has the rest as accelerators; ⌘Y / Ctrl+Y (Redo) is a second key for one item, which a menu can't give.
+  const c = host.kind === "web" ? WEB_SHORTCUTS[combo] : combo === "y" ? "redo" : undefined;
+  // With Select All greyed out (all selected already, or nothing to select), the menu lets ⌘A
+  // through to the page, which would select the panels' text.
+  if (!c && combo === "a" && store.menuState["select-all"]?.enabled === false) return e.preventDefault();
+  if (!c) return;
+  e.preventDefault();
+  store.command(c); // undo, redo and select-all leave text fields to themselves
+}
+
+/**
+ * Alt+← and Alt+→ are the browser's Back and Forward on Windows and Linux,
+ * which would leave the page (and the open documents). Here they step through
+ * the model's steps (in a view), so the browser never gets them, wherever the
+ * focus is: they mean nothing in a text field there. On a Mac, ⌥← and ⌥→ move
+ * by words in text and aren't Back, so they are left alone.
+ */
+const mac = navigator.platform.startsWith("Mac");
+function onNavKey(e: KeyboardEvent) {
+  if (host.kind !== "web" || mac || !e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") e.preventDefault();
+}
+
+/**
+ * On Windows and Linux, releasing Alt on its own opens the window's menu bar
+ * (Electron's, and Firefox's). That is right when Alt is pressed alone, but
+ * not after Alt+H, Alt+←/→ or a Shift+Alt-drag here: Electron only sees the
+ * Alt key (the page takes the rest), so it would take the release for a lone
+ * Alt. When anything else happened while Alt was down, the release is the
+ * page's, and the menu bar stays as it was.
+ */
+let altUsed = false;
+function onAltKey(e: KeyboardEvent) {
+  if (mac) return;
+  if (e.type === "keydown") {
+    if (e.key === "Alt") {
+      if (!e.repeat) altUsed = false;
+    } else if (e.altKey) altUsed = true;
+  } else if (e.key === "Alt" && altUsed) {
+    e.preventDefault();
+    altUsed = false;
+  }
+}
+/** A press or the wheel with Alt held uses it too (a box select, a zoom). */
+function onAltPointer(e: PointerEvent | WheelEvent) {
+  if (e.altKey) altUsed = true;
+}
+
+/**
+ * A mouse's back and forward buttons (3 and 4) would leave the page too, in
+ * any browser: browsers act on the button's release unless the page stops
+ * it, and some on the press, so every event of the click is stopped, and
+ * kept from the page.
+ */
+const MOUSE_NAV_EVENTS = ["pointerdown", "pointerup", "mousedown", "mouseup", "auxclick"] as const;
+function onNavButton(e: MouseEvent) {
+  if (host.kind !== "web" || (e.button !== 3 && e.button !== 4)) return;
+  e.preventDefault();
+  e.stopPropagation(); // nothing in the page acts on them either (the views' orbit controls would start on the press)
+}
+
+/** Reset Layout: the window's panels as they start (the store resets the document's views). */
+function resetLayout() {
+  if (api) buildWindow(api);
+}
+
+/** View > Panels: a panel closed from its tab comes back (or an open one closes). */
+function onTogglePanel(e: Event) {
+  if (api) togglePanel(api, (e as CustomEvent<ToolPanelId>).detail);
+}
+
+onMounted(async () => {
+  window.addEventListener("bricked:reset-layout", resetLayout);
+  window.addEventListener("bricked:toggle-panel", onTogglePanel);
+  window.addEventListener("bricked:settings", openSettings);
+  window.addEventListener("bricked:help", openHelp);
+  window.addEventListener("bricked:export-image", openExportImage);
+  window.addEventListener("keydown", onKey);
+  window.addEventListener("keydown", onNavKey, true);
+  window.addEventListener("keydown", onAltKey, true);
+  window.addEventListener("keyup", onAltKey, true);
+  window.addEventListener("pointerdown", onAltPointer, true);
+  window.addEventListener("wheel", onAltPointer, { capture: true, passive: true });
+  for (const t of MOUSE_NAV_EVENTS) window.addEventListener(t, onNavButton, true);
+  // No usable library: say so, and ask for one.
+  const library = useLibraryStore();
+  void library.load().then(() => {
+    if (library.status && !library.status.path) window.dispatchEvent(new CustomEvent("bricked:settings", { detail: "library" }));
+  });
+  // Start with an example (?model=part-of-its-name, handy for tests) or an empty model.
+  const wanted = new URLSearchParams(location.search).get("model")?.toLowerCase();
+  if (wanted) {
+    await library.load();
+    const entry = library.examples.find((m) => m.label.toLowerCase().includes(wanted));
+    if (entry) return store.openFile(await readExample(entry));
+  }
+  await store.newDocument();
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("bricked:reset-layout", resetLayout);
+  window.removeEventListener("bricked:toggle-panel", onTogglePanel);
+  window.removeEventListener("bricked:settings", openSettings);
+  window.removeEventListener("bricked:help", openHelp);
+  window.removeEventListener("bricked:export-image", openExportImage);
+  window.removeEventListener("keydown", onKey);
+  window.removeEventListener("keydown", onNavKey, true);
+  window.removeEventListener("keydown", onAltKey, true);
+  window.removeEventListener("keyup", onAltKey, true);
+  window.removeEventListener("pointerdown", onAltPointer, true);
+  window.removeEventListener("wheel", onAltPointer, true);
+  for (const t of MOUSE_NAV_EVENTS) window.removeEventListener(t, onNavButton, true);
+});
+</script>
+
+<template>
+  <div class="app">
+    <Toolbar />
+    <SettingsDialog v-model:tab="settingsTab" :open="settingsOpen" @close="settingsOpen = false" />
+    <HelpDialog v-model:tab="helpTab" :open="helpOpen" @close="helpOpen = false" />
+    <ExportImageDialog :open="exportImageOpen" @close="exportImageOpen = false" />
+    <ContextMenu />
+    <div class="dock">
+      <DockviewVue style="height: 100%" :theme="themeDark" @ready="onReady">
+        <template #panel-documents><DocumentsPanel /></template>
+        <template #panel-library><PartLibraryPanel /></template>
+        <template #panel-colours><ColoursPanel /></template>
+        <template #panel-preview><PartPreviewPanel /></template>
+        <template #panel-tree><ModelTreePanel /></template>
+        <template #panel-properties><PropertiesPanel /></template>
+        <template #panel-info><InfoPanel /></template>
+        <template #panel-render><RenderPanel /></template>
+        <template #panel-partslist><PartsListPanel /></template>
+      </DockviewVue>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.dock {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.dock :deep(.dv-dockview) {
+  --dv-background-color: var(--bg);
+  --dv-group-view-background-color: var(--panel);
+  --dv-tabs-and-actions-container-background-color: rgb(34, 48, 60);
+  /* Panel tabs: 26px, as the document tabs (not dockview's 35px). */
+  --dv-tabs-and-actions-container-height: 26px;
+  --dv-activegroup-visiblepanel-tab-background-color: var(--panel);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--panel);
+  --dv-separator-border: var(--border);
+  --dv-paneview-header-border-color: var(--border);
+  --dv-active-sash-color: var(--accent);
+}
+</style>

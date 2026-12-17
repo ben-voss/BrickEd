@@ -1,0 +1,140 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+// Messages and data shared between the main thread and the loader worker.
+// Everything heavy is a typed array so it can be *transferred* (zero-copy)
+// rather than structured-cloned.
+
+export interface ColorDef {
+  code: number;
+  name: string;
+  /** linear-space RGB, 0..1 */
+  rgb: [number, number, number];
+  edge: [number, number, number];
+  alpha: number;
+  material: "plastic" | "chrome" | "metal" | "pearl" | "rubber" | "other";
+}
+
+/** Shaded triangles (indexed, welded, smoothed) for one detail level. */
+export interface MeshData {
+  positions: Float32Array;
+  normals: Float32Array;
+  /** rgba per vertex; alpha < 0 means "use the instance's colour" (LDraw 16) */
+  colors: Float32Array;
+  /** [metalness, roughness] per vertex; negative = use the instance's finish */
+  finishes: Float32Array;
+  /** Solid triangles first, then triangles with a fixed transparent colour. */
+  indices: Uint16Array | Uint32Array;
+  /**
+   * Rounded-edge data for the realistic renderer, 49 floats per triangle in
+   * index order: 7 edges, each (code, d0, d1, d2, a0, a1, a2). Edges 0-2 are
+   * the triangle's own (opposite corners 0-2); 3-6 are rounded edges of the
+   * same flat face that meet its corners, borrowed from other triangles of
+   * that face (see triangleBevel), or unused (code 0, d = 10000). d_i is the
+   * signed distance from corner i to the edge's line, positive towards the
+   * edge's inside; a_i is how far corner i lies past the edge's end at the
+   * shared corner, along the edge (> 0: measure to that end point instead;
+   * -10000 on own edges). Both are linear over the triangle, so the GPU
+   * interpolates them, and their gradients give the direction to the edge.
+   * |code| = |v| + 2 for an edge without a neighbouring face that is assumed
+   * convex from whichever side is seen + 4 on a triangle whose winding is
+   * known to face outwards (BFC-certified), where v is the bevel vector: the
+   * part of the normal at the rounded edge perpendicular to this face (|v| =
+   * 0: not rounded). code < 0 for a concave edge.
+   */
+  bevel: Float32Array;
+  /** indices[0, solidIndexCount) are solid; the rest are fixed-transparent ("glass"). */
+  solidIndexCount: number;
+}
+
+/**
+ * Geometry for one unique part, in the part's own LDraw coordinate space.
+ * The top-level mesh is full detail; lod1/lod2 are cheaper versions for
+ * distant copies, or null when they would be identical to the level above.
+ */
+export interface PartGeometryData extends LodData {
+  name: string;
+  description: string;
+  /** LDraw "Fast-Draw" primitives (p/8/): 8-segment studs and cylinders */
+  lod1: LodData | null;
+  /** lod1 without studs */
+  lod2: LodData | null;
+  /** full detail with LEGO-logo studs (realistic renderer, close up) */
+  logo: LodData | null;
+
+  /** triangles before welding/degenerate removal */
+  sourceTriangles: number;
+  /** Studs of this part, drawn as instances of the worker's stud kinds (PartsResult.studKinds) (not in the mesh above). */
+  studs: PartStuds;
+  /**
+   * Where other parts can go on this one: every stud it is drawn with that
+   * takes a brick (see SNAP_STUDS in core/ldraw/studSnap.ts), instanced or
+   * not, as LDraw transforms in part space, 12 numbers each. For stud snapping.
+   */
+  connectors: Float32Array;
+  /**
+   * Its shape for collision detection: boxes following its body's surface
+   * (6 numbers each: min x, y, z, max x, y, z; part space), studs and joints
+   * left out; empty for none. For collision detection (core/ldraw/collision.ts);
+   * see worker/collisionShape.ts.
+   */
+  collision: Float32Array;
+}
+
+export interface PartStuds {
+  /** per stud: stud kind (PartsResult.studKinds[].kind) */
+  kind: Uint16Array;
+  /** per stud: column-major 4x4 in part space */
+  matrix: Float32Array;
+  /** per stud: colour key (-1 = the placement's colour, >= 0 = fixed LDraw colour) */
+  color: Int32Array;
+}
+
+/** Triangles plus LDraw lines: one detail level of a part. */
+export type LodData = MeshData & LineData;
+
+export interface LineData {
+  // Edge lines (LDraw type 2), non-indexed pairs.
+  linePositions: Float32Array;
+  /** rgba per vertex; alpha -1 = instance main colour, -2 = instance edge colour (24) */
+  lineColors: Float32Array;
+
+  // Conditional lines (LDraw type 5): two vertices per line, each carrying
+  // the other endpoint and both control points.
+  condPositions: Float32Array;
+  condOther: Float32Array;
+  condControl1: Float32Array;
+  condControl2: Float32Array;
+  condColors: Float32Array;
+}
+
+/** Library files and embedded parts the worker should build geometry for. */
+export interface PartsRequest {
+  /** Normalised part names. */
+  names: string[];
+  /** Parts embedded in the document (MPD files with geometry), by normalised name. Override the library. */
+  embedded: { name: string; text: string }[];
+}
+
+export interface PartsResult {
+  /** Geometry of each requested part that could be resolved. */
+  parts: PartGeometryData[];
+  /**
+   * Stud primitives first used by these parts. `kind` is the index that
+   * PartStuds.kind refers to; it is stable for the life of the worker.
+   */
+  studKinds: { kind: number; data: PartGeometryData }[];
+  /** Files that couldn't be found (requested parts or their subfiles). */
+  missing: string[];
+  filesLoaded: number;
+  timings: { fetchParse: number; geometry: number };
+}
+
+export type WorkerRequest = { type: "colors"; id: number } | { type: "parts"; id: number; request: PartsRequest };
+
+export type WorkerResponse =
+  | { type: "progress"; id: number; message: string }
+  | { type: "colors"; id: number; colors: ColorDef[] }
+  | { type: "parts"; id: number; result: PartsResult }
+  | { type: "error"; id: number; message: string };

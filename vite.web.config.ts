@@ -1,0 +1,23 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+import { defineConfig } from "vite";
+import vue from "@vitejs/plugin-vue";
+import { aliases } from "./build/aliases.ts";
+import { ldrawLibrary } from "./build/ldrawLibraryPlugin.ts";
+import { defaultLibraryDir, modelDirs } from "./build/devPaths.ts";
+import { LibraryHost } from "./src/main/library/LibraryHost.ts";
+
+/** The editor as a plain web app (development, headless render tests). */
+const root = import.meta.dirname;
+const library = new LibraryHost(defaultLibraryDir, modelDirs, `${root}/resources/rebrickable/all_downloads.zip`);
+
+export default defineConfig({
+  root: "src/renderer",
+  resolve: { alias: aliases },
+  plugins: [vue(), ldrawLibrary(library)],
+  server: { port: 5180, strictPort: true },
+  build: { target: "es2022", outDir: "../../out/web", emptyOutDir: true },
+  worker: { format: "es" },
+});

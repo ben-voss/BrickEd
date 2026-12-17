@@ -1,0 +1,244 @@
+<!--
+  Copyright (c) 2021-2026 Ben Voß
+  Licensed under the MIT License. See LICENCE in the project root.
+  SPDX-License-Identifier: MIT
+-->
+
+<script setup lang="ts">
+import { computed, onMounted } from "vue";
+import { useEditorStore } from "../stores/editor";
+import { useLibraryStore } from "../stores/library";
+import { colorLabel, cssColor } from "../colors";
+import NumberField from "../components/NumberField.vue";
+
+/**
+ * Exact values for the selection: its part, colour, position and rotation,
+ * in the space of the model (or submodel) being edited. Positions are LDU,
+ * as in the file. One part shows its own position and rotation; several show
+ * their centre, and turn by an amount about it.
+ */
+const store = useEditorStore();
+const library = useLibraryStore();
+onMounted(() => library.load());
+
+const sel = computed(() => {
+  void store.rev;
+  return store.editor?.selectionProperties() ?? null;
+});
+const steps = computed(() => {
+  void store.rev;
+  return store.editor?.gridSteps ?? { across: 20, vertical: 24, angle: 90 };
+});
+
+const AXES = [
+  { axis: 0, name: "X", cls: "x" },
+  { axis: 1, name: "Y", cls: "y" },
+  { axis: 2, name: "Z", cls: "z" },
+] as const;
+
+/** Up and down (Y) step by a brick, across by a stud, as the arrow keys do. */
+const moveStep = (axis: number) => (axis === 1 ? steps.value.vertical : steps.value.across);
+
+const colours = computed(() => library.colors.filter((c) => c.code !== 16 && c.code !== 24));
+const colour = computed(() => (sel.value?.color == null ? undefined : library.colorOf(sel.value.color)));
+const where = computed(() => {
+  const trail = store.contextTrail;
+  return trail.length ? trail[trail.length - 1].name : null;
+});
+
+function onColour(e: Event) {
+  const code = Number((e.target as HTMLSelectElement).value);
+  if (Number.isFinite(code)) store.editor?.recolourSelection(code);
+}
+
+function setAngle(axis: 0 | 1 | 2, value: number) {
+  const a = sel.value?.angles;
+  if (!a) return;
+  const next: [number, number, number] = [...a];
+  next[axis] = value;
+  store.editor?.setSelectionAngles(next);
+}
+</script>
+
+<template>
+  <div class="panel properties">
+    <p v-if="!sel" class="muted">Select parts to see and change their position, rotation and colour.</p>
+    <template v-else>
+      <p class="what">
+        <template v-if="sel.count === 1">
+          <span class="desc">{{ library.describe(sel.file!) || sel.file }}</span>
+          <span class="muted file">{{ sel.file }}</span>
+        </template>
+        <template v-else>
+          <span class="desc">{{ sel.count }} parts</span>
+          <span v-if="sel.file" class="muted file">all {{ sel.file }}</span>
+        </template>
+      </p>
+      <p v-if="where" class="muted space">In {{ where }}'s own space.</p>
+      <p v-if="store.stepCount > 1" class="muted step-of" data-testid="selection-step">
+        {{ sel.step === null ? "In several steps" : `In step ${sel.step} of ${store.stepCount}` }}
+      </p>
+      <p class="same muted">
+        Select all of the same
+        <button
+          class="link"
+          :title="`Every part ${where ? `in ${where} ` : ''}with the selection's colour`"
+          @click="store.editor?.selectSame('colour')"
+        >
+          colour</button
+        >,
+        <button
+          class="link"
+          :title="`Every copy ${where ? `in ${where} ` : ''}of the selected part`"
+          @click="store.editor?.selectSame('part')"
+        >
+          part
+        </button>
+        or
+        <button class="link" title="Every copy of the selected part in its colour" @click="store.editor?.selectSame('both')">both</button>
+      </p>
+
+      <div class="row">
+        <span class="label">Colour</span>
+        <span class="swatch" :style="{ background: sel.color === null ? 'transparent' : cssColor(colour) }" />
+        <select class="colour" aria-label="Colour" :value="sel.color ?? ''" @change="onColour">
+          <option v-if="sel.color === null" value="" disabled>Mixed</option>
+          <option v-if="sel.color !== null && !colour" :value="sel.color">{{ colorLabel(undefined, sel.color) }}</option>
+          <option v-for="c in colours" :key="c.code" :value="c.code">{{ colorLabel(c, c.code) }}</option>
+        </select>
+      </div>
+
+      <h3 :title="sel.count > 1 ? 'The centre of the selection' : 'The part\'s origin, as in the file'">
+        {{ sel.count > 1 ? "Centre" : "Position" }} <span class="unit">LDU</span>
+      </h3>
+      <div class="xyz">
+        <label v-for="a in AXES" :key="a.axis" :class="a.cls" :title="a.axis === 1 ? 'LDraw Y points down: up is negative' : undefined">
+          <span>{{ a.name }}</span>
+          <NumberField
+            :value="sel.position[a.axis]"
+            :step="moveStep(a.axis)"
+            :label="`Position ${a.name}`"
+            @commit="(_v, change) => store.editor?.moveSelectionBy(a.axis, change)"
+          />
+        </label>
+      </div>
+
+      <template v-if="sel.angles">
+        <h3 title="Angles about X, then Y, then Z">Rotation <span class="unit">degrees</span></h3>
+        <div class="xyz">
+          <label v-for="a in AXES" :key="a.axis" :class="a.cls">
+            <span>{{ a.name }}</span>
+            <NumberField
+              :value="sel.angles[a.axis]"
+              :step="steps.angle"
+              :label="`Rotation ${a.name}`"
+              @commit="(v) => setAngle(a.axis, v)"
+            />
+          </label>
+        </div>
+      </template>
+      <template v-else>
+        <h3 title="Type an angle and press Enter to turn the selection about its centre">Turn by <span class="unit">degrees</span></h3>
+        <div class="xyz">
+          <label v-for="a in AXES" :key="a.axis" :class="a.cls">
+            <span>{{ a.name }}</span>
+            <NumberField
+              :value="null"
+              :step="steps.angle"
+              :label="`Turn about ${a.name}`"
+              placeholder="0"
+              @commit="(v) => store.editor?.turnSelection(a.axis, v)"
+            />
+          </label>
+        </div>
+      </template>
+      <p class="muted hint">
+        Enter applies a value; ↑ and ↓ step by the grid ({{ steps.across }} / {{ steps.vertical }} LDU, {{ steps.angle }}°).
+      </p>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.properties h3 {
+  margin: 12px 0 4px;
+}
+.what {
+  display: grid;
+  margin: 0 0 4px;
+}
+.desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file {
+  font-size: 12px;
+}
+.space,
+.step-of {
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+.same {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.label {
+  flex: none;
+  width: 48px;
+  color: var(--muted);
+}
+.swatch {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  border: 1px solid rgba(0, 0, 0, 0.5);
+}
+.colour {
+  flex: 1;
+  min-width: 0;
+}
+.unit {
+  font-weight: normal;
+  color: var(--muted);
+  font-size: 11px;
+}
+.xyz {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.xyz label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.xyz label > span {
+  flex: none;
+  width: 10px;
+  font-weight: 600;
+  font-size: 12px;
+}
+/* The gizmo's colours. */
+.x > span {
+  color: #e5484d;
+}
+.y > span {
+  color: #30a46c;
+}
+.z > span {
+  color: #3e7bfa;
+}
+.hint {
+  margin-top: 10px;
+  font-size: 12px;
+}
+</style>
