@@ -15,6 +15,8 @@ export interface MenuActions {
   open(): void;
   preferences(): void;
   openExample(entry: ExampleEntry): void;
+  /** Check for Updates…, and whether the app looks by itself: absent where there are no updates (not packaged). */
+  updates?: { check(): void; automatic: boolean; setAutomatic(on: boolean): void } | null;
 }
 
 /**
@@ -63,6 +65,19 @@ function render(): void {
   };
   /** Cut, Copy and Paste keep their roles (they act on text fields too), enabled as the window says. */
   const role = (r: "cut" | "copy" | "paste"): MenuItemConstructorOptions => ({ role: r, id: r, enabled: stateOf(r).enabled });
+  /** Check for Updates… and its setting: under About in the app menu on a Mac, else in Help. */
+  const updates = actions.updates;
+  const updateItems: MenuItemConstructorOptions[] = updates
+    ? [
+        { label: "Check for Updates…", click: () => updates.check() },
+        {
+          label: "Check for Updates Automatically",
+          type: "checkbox",
+          checked: updates.automatic,
+          click: (i) => updates.setAutomatic(i.checked),
+        },
+      ]
+    : [];
 
   const template: MenuItemConstructorOptions[] = [
     ...(isMac
@@ -71,6 +86,7 @@ function render(): void {
             label: app.name,
             submenu: [
               item(`About ${app.name}`, "about"),
+              ...updateItems,
               { type: "separator" },
               { label: "Settings…", accelerator: "CommandOrControl+,", click: () => actions.preferences() },
               { type: "separator" },
@@ -206,7 +222,7 @@ function render(): void {
         { type: "separator" },
         { label: "LDraw.org", click: () => void shell.openExternal("https://www.ldraw.org/") },
         // On a Mac, About is in the app menu.
-        ...(isMac ? [] : [{ type: "separator" } as const, item(`About ${app.name}`, "about")]),
+        ...(isMac ? [] : [{ type: "separator" } as const, ...updateItems, item(`About ${app.name}`, "about")]),
       ],
     },
   ];

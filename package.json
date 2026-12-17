@@ -26,6 +26,7 @@
     "test:render": "playwright test"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "fflate": "^0.8.4"
   },
   "devDependencies": {

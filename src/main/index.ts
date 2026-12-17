@@ -22,6 +22,7 @@ import {
 import { LibraryHost } from "./library/LibraryHost";
 import { handleAppProtocol, registerAppScheme } from "./appProtocol";
 import { buildMenu, focusedWindow, setMenuState } from "./menu";
+import { startUpdates, type Updates } from "./updater";
 import type { ExampleEntry } from "@shared/examples";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -65,6 +66,10 @@ library.onChange = (status) => {
   refreshMenu(); // File > Open Example lists the new library's models
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send(IPC.libraryChanged, status);
 };
+
+// ---- Updates (started once the app is ready) --------------------------------------
+
+let updates: Updates | null = null;
 
 // ---- Windows ----------------------------------------------------------------------
 
@@ -210,6 +215,11 @@ function refreshMenu() {
       },
       preferences: () => focusedWindow()?.webContents.send(IPC.menu, "settings" satisfies MenuCommand),
       openExample: (entry) => void openExample(entry),
+      updates: updates && {
+        check: () => void updates!.check(),
+        automatic: updates.automatic,
+        setAutomatic: (on) => updates!.setAutomatic(on),
+      },
     },
     library.current?.listModels() ?? [],
   );
@@ -332,6 +342,7 @@ app.whenReady().then(async () => {
   const rendererDir = path.join(here, "../renderer");
   handleAppProtocol(rendererDir, library);
 
+  updates = startUpdates({ hidden: HIDDEN, onChange: refreshMenu });
   refreshMenu();
   // A packaged app's icon comes from its bundle; in development the dock would show Electron's.
   if (process.platform === "darwin" && !app.isPackaged && fs.existsSync(ICON)) app.dock?.setIcon(ICON);

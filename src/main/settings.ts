@@ -20,6 +20,10 @@ export interface Settings {
   libraryPath?: string;
   /** Rebrickable's data, when not the copy shipped with BrickEd: a zip, or a folder of its CSV files. */
   rebrickablePath?: string;
+  /** Look for a new version on GitHub as the app starts, and each day it stays open (default on). */
+  checkForUpdates?: boolean;
+  /** A version the user chose to skip: not offered again unless they look for updates themselves. */
+  skippedVersion?: string;
 }
 
 export function settingsFile(): string {

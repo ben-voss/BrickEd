@@ -7,6 +7,8 @@
 # Each platform builds on its own runner, then the packages go on a draft GitHub release
 # for that tag, to check and publish by hand: nothing is public until then.
 # Rebrickable's data isn't in the repository, so these packages go without it.
+# Beside the packages go the latest*.yml files (and .blockmap files) that installed apps
+# read to find and download updates (src/main/updater.ts).
 
 name: Release
 
@@ -55,15 +57,20 @@ jobs:
             files: |
               release/*/*.dmg
               release/*/*.zip
+              release/*/latest*.yml
+              release/*/*.blockmap
           - os: windows-latest
             platform: win
             files: |
               release/*/*.exe
+              release/*/latest*.yml
+              release/*/*.blockmap
           - os: ubuntu-latest
             platform: linux
             files: |
               release/*/*.AppImage
               release/*/*.tar.gz
+              release/*/latest*.yml
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

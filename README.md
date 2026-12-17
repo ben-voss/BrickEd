@@ -8,7 +8,7 @@
 
 BrickEd is a free, open-source editor for building LEGO® models on your computer, brick by brick. It is built on LDraw, the library of more than 20,000 LEGO parts that fans have been modelling since the 1990s, so almost any part you could find in a set is ready to drop in, colour and click into place: studs snap onto studs, and parts that would collide are flagged. It stays quick with big builds. Models of tens of thousands of bricks still turn and edit smoothly, and one switch takes the view from a clean editing style to a realistic one, with soft shadows, reflections and depth of field, that you can save as a picture. When the model is done, BrickEd counts its parts and exports a BrickLink Wanted List so you can buy them. It can also open and save BrickLink Studio files, and export to Blender and other 3D programs.
 
-BrickEd runs as a desktop app on Mac, Linux and Windows.
+BrickEd runs as a desktop app on Mac, Linux and Windows. Download it from the [releases page](https://github.com/ben-voss/BrickEd/releases), and it tells you when a new version is out.
 
 BrickEd is MIT licensed (see [LICENCE](LICENCE)). It needs an [LDraw parts library](https://library.ldraw.org/), which is not included (see [The LDraw library](#the-ldraw-library)).
 
@@ -52,6 +52,16 @@ The **Release** workflow (`.github/workflows/release.yml`) makes release builds 
 3. The DMGs and zips, the Windows installer, and the AppImages and `.tar.gz` archives go on a **draft** release for the tag, with notes made from the commits since the last release. A tag with a suffix, such as `v0.1.0-beta`, makes a pre-release. Check it, then publish it on GitHub. Running it again for the same tag replaces the packages.
 
 The packages carry no LDraw library: on first launch BrickEd asks for the folder holding `complete.zip`. They include Rebrickable's data when `resources/rebrickable/all_downloads.zip` is there as they're built, so packages built from a clone, or by the workflow, go without it.
+
+### Updates
+
+Installed apps look for a newer release on GitHub (`src/main/updater.ts`, with `electron-updater`) a few seconds after they start and each day they stay open. **Check for Updates…** looks straight away: in the app menu on a Mac, in Help elsewhere. **Check for Updates Automatically**, beside it, turns the automatic checks off.
+
+- **Finding one:** each release carries `latest*.yml` files, one per platform, which the release workflow uploads with the packages. They name the version and its files. A draft is invisible to the apps, so nothing is offered until a release is published. A beta, such as 0.1.0-beta, is offered newer betas and releases; a release is offered only releases.
+- **Offering it:** a dialog names the new version, with **Later** and **Skip This Version**. A skipped version isn't offered again by itself, only when you check yourself.
+- **Installing it:** the Windows installer and AppImages download it in the background, showing progress on the app's icon, then install on restart, either straight away or the next time BrickEd quits. A Mac app can only replace itself when it's signed with an Apple Developer ID, and BrickEd's builds are signed ad hoc, so on a Mac the dialog opens the release page instead. So does a Linux `.tar.gz` copy, which has nothing to install it with.
+- **Settings:** both choices are kept in `settings.json`, as `checkForUpdates` and `skippedVersion`.
+- **Trying it out:** `BRICKED_UPDATE_URL` points the app at another server that holds `latest*.yml` files, in development too. Tests never check: their windows are hidden.
 
 ## The LDraw library
 

@@ -74,4 +74,10 @@ linux:
     - target: tar.gz
       arch: [x64, arm64]
 
-publish: null
+# Where installed apps look for updates (src/main/updater.ts): this repository's GitHub
+# releases. The release workflow uploads the packages itself (--publish never); this only
+# writes app-update.yml into the app and the latest*.yml files beside the packages.
+publish:
+  provider: github
+  owner: ben-voss
+  repo: BrickEd
