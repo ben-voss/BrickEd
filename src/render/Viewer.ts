@@ -54,6 +54,7 @@ import { assemblePart, type PartModel } from "./parts/PartModels";
 import { PartBatch, type BatchContext, type Placement } from "./PartBatch";
 import { Studs, studBounds } from "./Studs";
 import { GizmoDrag, TransformGizmo, type GizmoHandle, type GizmoPlacement } from "./TransformGizmo";
+import type { CameraState } from "@shared/viewState";
 
 /**
  * Whether a selection box takes away from the selection: ⌥ (Alt), or Ctrl or
@@ -168,6 +169,8 @@ export class Viewer {
 
   /** The views, in the order they were added. */
   private readonly views = new Map<string, ModelView>();
+  /** Cameras to put back (by view id) on views not made yet: used in place of framing the model. */
+  private pendingCameras = new Map<string, CameraState>();
   /** The view last clicked or used: keys, nudging and centring act on it. */
   private active: ModelView | null = null;
   /** The camera of the view being drawn (the transparent sort compares against it). */
@@ -525,8 +528,12 @@ export class Viewer {
   private sizeView(v: ModelView) {
     const pr = this.renderer.getPixelRatio();
     const cleared = v.setPixelSize(Math.round(v.width * pr), Math.round(v.height * pr));
-    // A new view (or the model loaded before it existed): frame it on the model.
-    if (!v.framed && v.width > 0 && !this.modelBounds().isEmpty()) this.fitView(v, START_DIRECTIONS[v.start]);
+    // A new view (or the model loaded before it existed): frame it on the model, or put back its camera.
+    if (!v.framed && v.width > 0 && !this.modelBounds().isEmpty()) {
+      const kept = this.pendingCameras.get(v.id);
+      if (kept) this.applyCamera(v, kept);
+      else this.fitView(v, START_DIRECTIONS[v.start]);
+    }
     // Resizing a canvas clears it (to black), and resize observers run after
     // this frame's draw but before the browser paints: draw now, or the view
     // flashes black for a frame on every step of a resize.
@@ -1256,6 +1263,7 @@ export class Viewer {
   frameModel() {
     const box = this.modelBounds();
     if (box.isEmpty()) return;
+    this.pendingCameras.clear();
     const sphere = box.getBoundingSphere(new Sphere());
     const r = Math.max(sphere.radius, 1);
     const c = sphere.center;
@@ -1269,6 +1277,59 @@ export class Viewer {
 
     this.placeSun();
     this.invalidate();
+  }
+
+  /** Each view's camera (by view id), to put back with restoreCameras. */
+  cameraStates(): Record<string, CameraState> {
+    const out: Record<string, CameraState> = {};
+    for (const v of this.views.values()) {
+      if (!v.framed) continue;
+      const o = v.orthographicCamera;
+      out[v.id] = {
+        position: v.camera.position.toArray(),
+        target: v.controls.target.toArray(),
+        orthoHalf: o.top,
+        orthoZoom: o.zoom,
+      };
+    }
+    return out;
+  }
+
+  /** Puts back cameras (see cameraStates): now for the views there are, and for the others when they're made. */
+  restoreCameras(cameras: Record<string, CameraState>) {
+    this.pendingCameras = new Map(Object.entries(cameras));
+    for (const v of this.views.values()) {
+      const c = this.pendingCameras.get(v.id);
+      if (c && v.width > 0) this.applyCamera(v, c);
+    }
+    this.invalidate();
+  }
+
+  private applyCamera(v: ModelView, c: CameraState) {
+    const valid = (a: unknown) => Array.isArray(a) && a.length === 3 && a.every((n) => Number.isFinite(n));
+    if (!valid(c.position) || !valid(c.target) || !(c.orthoHalf > 0) || !(c.orthoZoom > 0)) return;
+    const position = new Vector3(...c.position);
+    const target = new Vector3(...c.target);
+    const distance = Math.max(position.distanceTo(target), 1e-3);
+    const r = Math.max(this.modelSphere().radius, 1);
+    const p = v.perspectiveCamera;
+    p.position.copy(position);
+    p.near = Math.max(distance / 200, 0.5);
+    p.far = Math.max(distance * 20, (distance + r) * 4);
+    p.updateProjectionMatrix();
+    p.lookAt(target);
+    const o = v.orthographicCamera;
+    o.position.copy(position);
+    v.setOrthographicHeight(c.orthoHalf);
+    o.zoom = c.orthoZoom;
+    o.far = p.far;
+    o.updateProjectionMatrix();
+    o.lookAt(target);
+    v.controls.target.copy(target);
+    v.controls.update();
+    v.framed = true;
+    this.pendingCameras.delete(v.id);
+    v.wake();
   }
 
   /** Frames the model in the active view, looking from where it looks now. */

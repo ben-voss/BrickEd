@@ -58,6 +58,8 @@ import { snapToStuds, socketsOf, type Placing } from "@core/ldraw/studSnap";
 import { Obstacles, type Solid } from "@core/ldraw/collision";
 import { clipboardText, filesUsedBy, planPaste, readClipboard, wouldContainItself } from "@core/document/clipboard";
 import { flatten } from "@core/document/flatten";
+import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
+import type { ViewState } from "@shared/viewState";
 import { normaliseName } from "@core/ldraw/parse";
 import { GeometryClient } from "@render/GeometryClient";
 import { SceneSync, type SyncReport } from "@render/SceneSync";
@@ -916,6 +918,42 @@ export class Editor {
   /** A reference of the context's file as a key path. */
   private pathOf(id: number): string {
     return [...this.context, id].join("/");
+  }
+
+  /**
+   * How the document is left, for reopening it so (see ViewState in
+   * shared/viewState): what is hidden and selected, the submodel being
+   * edited and the step shown, by position. The Model Tree and the cameras
+   * are added by the caller.
+   */
+  viewState(): Pick<ViewState, "hidden" | "context" | "selection" | "shownStep"> {
+    const context = positionsOf(this.doc, this.context) ?? [];
+    const own = refsOf(this.resolved().file);
+    return {
+      hidden: [...this.hidden].map((k) => pathToPositions(this.doc, k)).filter((k): k is string => k !== null),
+      context,
+      selection: own.flatMap((r, i) => (this.selection.has(r.id) ? [i] : [])),
+      shownStep: this.shownStep && { ...this.shownStep },
+    };
+  }
+
+  /** Puts back a view state (see viewState), as far as it still fits the document. */
+  applyViewState(s: Pick<ViewState, "hidden" | "context" | "selection" | "shownStep">) {
+    this.hidden.clear();
+    for (const k of s.hidden) {
+      const key = pathFromPositions(this.doc, k);
+      if (key !== null) this.hidden.add(key);
+    }
+    this.context = idsAt(this.doc, s.context) ?? [];
+    this.viewer.setContext(contextKey(this.context));
+    this.shownStep = s.shownStep && this.buildOrder().ofFile.has(s.shownStep.file) ? { ...s.shownStep } : null;
+    const own = refsOf(this.resolved().file);
+    this.selection.clear();
+    for (const i of s.selection) {
+      const r = own[i];
+      if (r && this.isShown(this.pathOf(r.id))) this.selection.add(r.id);
+    }
+    void this.afterEdit();
   }
 
   private hiddenChanged() {

@@ -15,6 +15,7 @@ import {
 } from "@shared/ipc";
 import { baseName, fillName } from "@shared/exportName";
 import type { PartColourData, RebrickableStatus } from "@shared/rebrickable";
+import { findViewState, putViewState, type ViewState, type ViewStateEntry } from "@shared/viewState";
 
 /**
  * What the editor needs from its surroundings, for Electron and for the
@@ -54,6 +55,10 @@ export interface Host {
   readonly chooseFile: ((title: string, start: string | null, filter: ExportFilter) => Promise<string | null>) | null;
   /** Another window chose other Rebrickable data (Electron). */
   onRebrickableChanged(handler: (status: RebrickableStatus) => void): void;
+  /** How a file was left, if its text is unchanged since (see shared/viewState). */
+  getViewState(key: string, hash: string): Promise<ViewState | null>;
+  /** Keeps how a file is left: in the app's data folder (Electron), or the browser's storage. */
+  putViewState(entry: ViewStateEntry): void;
 }
 
 /** Which Rebrickable data is in use, and whether it has been read yet. */
@@ -146,7 +151,22 @@ function electronHost(api: NonNullable<Window["bricked"]>): Host {
     chooseFile: (title, start, filter) => api.chooseFile(title, start, filter),
     onRebrickableChanged: (h) => api.onRebrickableChanged(h),
     onLibraryChanged: (h) => api.onLibraryChanged(h),
+    getViewState: (key, hash) => api.getViewState(key, hash),
+    putViewState: (entry) => api.putViewState(entry),
   };
+}
+
+/** The browser keeps fewer files' states than the app: its storage is small. */
+const WEB_VIEW_STATES = "bricked.viewStates";
+const WEB_VIEW_STATES_KEPT = 20;
+
+function webViewStates(): ViewStateEntry[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(WEB_VIEW_STATES) ?? "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 /** Downloads text as a file (the browser's save). */
@@ -215,6 +235,14 @@ function webHost(): Host {
     chooseFile: null,
     onRebrickableChanged: () => {},
     onLibraryChanged: () => {},
+    getViewState: async (key, hash) => findViewState(webViewStates(), key, hash),
+    putViewState: (entry) => {
+      try {
+        localStorage.setItem(WEB_VIEW_STATES, JSON.stringify(putViewState(webViewStates(), entry, WEB_VIEW_STATES_KEPT)));
+      } catch {
+        // Storage full or off: the file opens as it would anyway.
+      }
+    },
   };
 }
 

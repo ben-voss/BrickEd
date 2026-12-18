@@ -24,6 +24,8 @@ import { handleAppProtocol, registerAppScheme } from "./appProtocol";
 import { buildMenu, focusedWindow, setMenuState } from "./menu";
 import { startUpdates, type Updates } from "./updater";
 import type { ExampleEntry } from "@shared/examples";
+import type { ViewStateEntry } from "@shared/viewState";
+import { ViewStates } from "./viewStates";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** Set by automated tests: keep windows off screen, and never ask anything on close. */
@@ -244,6 +246,12 @@ ipcMain.handle(IPC.openDialog, async (e) => {
 });
 
 ipcMain.handle(IPC.readFile, async (_e, file: string) => readOpened(file));
+
+// How documents were left (the Model Tree, hidden parts, selection, cameras), kept for when they're opened again.
+let viewStates: ViewStates | null = null;
+const states = () => (viewStates ??= ViewStates.in(app.getPath("userData")));
+ipcMain.handle(IPC.viewStateGet, (_e, key: string, hash: string) => states().get(key, hash));
+ipcMain.on(IPC.viewStatePut, (_e, entry: ViewStateEntry) => states().put(entry));
 
 ipcMain.handle(IPC.save, async (e, file: string | null, suggestedName: string, text: string) => {
   let target = file;

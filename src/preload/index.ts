@@ -15,6 +15,7 @@ import {
   type WindowState,
 } from "@shared/ipc";
 import type { RebrickableStatus } from "@shared/rebrickable";
+import type { ViewStateEntry } from "@shared/viewState";
 
 const api: BrickedApi = {
   openDialog: () => ipcRenderer.invoke(IPC.openDialog),
@@ -42,6 +43,8 @@ const api: BrickedApi = {
   onLibraryChanged: (handler: (status: LibraryStatus) => void) => {
     ipcRenderer.on(IPC.libraryChanged, (_e, status: LibraryStatus) => handler(status));
   },
+  getViewState: (key: string, hash: string) => ipcRenderer.invoke(IPC.viewStateGet, key, hash),
+  putViewState: (entry: ViewStateEntry) => ipcRenderer.send(IPC.viewStatePut, entry),
 };
 
 contextBridge.exposeInMainWorld("bricked", api);

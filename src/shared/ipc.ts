@@ -4,6 +4,7 @@
 
 import type { PanelCommand } from "./panels";
 import type { RebrickableStatus } from "./rebrickable";
+import type { ViewState, ViewStateEntry } from "./viewState";
 
 /**
  * Contract between the Electron main process and the renderer, exposed by the
@@ -143,6 +144,10 @@ export interface BrickedApi {
   onRebrickableChanged(handler: (status: RebrickableStatus) => void): void;
   /** The library was changed (by this window or another one). */
   onLibraryChanged(handler: (status: LibraryStatus) => void): void;
+  /** How a file was left, if it is unchanged since (see shared/viewState). */
+  getViewState(key: string, hash: string): Promise<ViewState | null>;
+  /** Keeps how a file is left. */
+  putViewState(entry: ViewStateEntry): void;
 }
 
 /** Which LDraw library is in use: GET /api/library (POST { path } to change it). */
@@ -177,6 +182,8 @@ export const IPC = {
   libraryChanged: "library:changed",
   chooseFile: "dialog:choose-file",
   rebrickableChanged: "rebrickable:changed",
+  viewStateGet: "view-state:get",
+  viewStatePut: "view-state:put",
 } as const;
 
 /**

@@ -16,6 +16,8 @@ import { colorName } from "../colors";
 import { host, libraryHas } from "../host";
 import { loadSetting, saveSetting } from "../settings";
 import type { ViewStart } from "@render/ModelView";
+import { fingerprint, treeKey } from "@core/document/viewState";
+import { viewStateKey, type ViewState } from "@shared/viewState";
 import {
   addView,
   buildViews,
@@ -40,7 +42,25 @@ export interface DocTab {
   layouts: Partial<Record<LayoutPreset, SerializedGridviewComponent>>;
   /** Loading progress, or null. */
   progress: string | null;
+  /** Its Model Tree's folding and scroll (row keys in ids). */
+  tree: DocTree;
+  /** The file as it is on disk: its view-state key and fingerprint (null until opened from, or saved to, a file). */
+  disk: { key: string; hash: string } | null;
 }
+
+/** A document's Model Tree, kept with the document (see ModelTreePanel). */
+export interface DocTree {
+  /** Submodel rows opened (row keys). */
+  expanded: Set<string>;
+  /** Steps fold unless opened (else open unless folded); `toggled` lists the step headers (row keys) that went the other way. */
+  foldByDefault: boolean;
+  toggled: Set<string>;
+  scrollTop: number;
+  /** Counts restores, so the panel knows to scroll to scrollTop. */
+  restored: number;
+}
+
+const newTree = (): DocTree => ({ expanded: new Set(), foldByDefault: true, toggled: new Set(), scrollTop: 0, restored: 0 });
 
 let nextDoc = 1;
 
@@ -240,7 +260,7 @@ export const useEditorStore = defineStore("editor", () => {
     e.fadeEarlierSteps = fadeSteps.value;
     e.nestedStepNumbers = nestedSteps.value;
     const p = lastPreset();
-    const d = reactive({ id, editor: e, preset: p, layouts: {}, progress: null }) as DocTab;
+    const d = reactive({ id, editor: e, preset: p, layouts: {}, progress: null, tree: newTree(), disk: null }) as DocTab;
     e.onChange = () => {
       rev.value++;
       publishWindowState();
@@ -415,8 +435,55 @@ export const useEditorStore = defineStore("editor", () => {
       if (file.data) return importStudio(file);
       const d = tabForOpening();
       activateDoc(d.id);
+      d.tree = newTree();
+      d.disk = null;
       await d.editor.open(file.text, file.name, file.path);
+      d.disk = { key: viewStateKey(file.path, file.name), hash: await fingerprint(file.text) };
+      const kept = await host.getViewState(d.disk.key, d.disk.hash);
+      if (kept) restoreViewState(d, kept);
     });
+
+  // ---- How documents are left (see shared/viewState) ----
+
+  /** Puts a document back as it was left: the Model Tree, what was hidden and selected, the step and the cameras. */
+  function restoreViewState(d: DocTab, s: ViewState) {
+    const e = d.editor;
+    e.applyViewState(s);
+    const ids = (keys: string[]) => new Set(keys.map((k) => treeKey(e.doc, k, "ids")).filter((k): k is string => k !== null));
+    d.tree = {
+      expanded: ids(s.tree.expanded),
+      foldByDefault: s.tree.foldByDefault,
+      toggled: ids(s.tree.toggled),
+      scrollTop: s.tree.scrollTop,
+      restored: d.tree.restored + 1,
+    };
+    e.viewer.restoreCameras(s.cameras);
+    rev.value++;
+  }
+
+  /** Keeps how a document is left, if it is as it is on disk (a state for changes thrown away would fit no file). */
+  function keepViewState(d: DocTab) {
+    const e = d.editor;
+    if (!d.disk || e.dirty) return;
+    const positions = (keys: Set<string>) => [...keys].map((k) => treeKey(e.doc, k, "positions")).filter((k): k is string => k !== null);
+    const state: ViewState = {
+      version: 1,
+      ...e.viewState(),
+      tree: {
+        foldByDefault: d.tree.foldByDefault,
+        toggled: positions(d.tree.toggled),
+        expanded: positions(d.tree.expanded),
+        scrollTop: d.tree.scrollTop,
+      },
+      cameras: e.viewer.cameraStates(),
+    };
+    host.putViewState({ ...d.disk, state });
+  }
+
+  /** Keeps how every document is left (the window is closing). */
+  function keepViewStates() {
+    for (const d of docs.value) keepViewState(d);
+  }
 
   /**
    * Opens a Studio .io file as a new, untitled LDraw document (Save asks
@@ -452,9 +519,14 @@ export const useEditorStore = defineStore("editor", () => {
 
   async function saveDoc(d: DocTab, as = false): Promise<boolean> {
     const e = d.editor;
-    const written = await host.save(as ? null : e.path, e.name, e.text);
-    if (written) e.saved(written);
-    return written !== null;
+    const text = e.text;
+    const written = await host.save(as ? null : e.path, e.name, text);
+    if (!written) return false;
+    e.saved(written);
+    // The browser's save downloads a copy: what it opens next time is the file of that name.
+    d.disk = { key: viewStateKey(host.kind === "web" ? null : written, e.name), hash: await fingerprint(text) };
+    keepViewState(d);
+    return true;
   }
 
   /**
@@ -573,6 +645,7 @@ export const useEditorStore = defineStore("editor", () => {
       if (answer === "cancel") return false;
       if (answer === "save" && !(await saveDoc(d))) return false;
     }
+    keepViewState(d);
     const i = docs.value.indexOf(d);
     docs.value = docs.value.filter((x) => x !== d);
     grids.delete(d.id);
@@ -807,7 +880,13 @@ export const useEditorStore = defineStore("editor", () => {
 
   host.onMenu(command);
   host.onOpenFile((f) => void openFile(f));
-  host.onCloseRequest(() => saveAll());
+  host.onCloseRequest(async () => {
+    const ok = await saveAll();
+    if (ok) keepViewStates();
+    return ok;
+  });
+  // Leaving the page (the browser), or the window going (if it didn't ask first).
+  window.addEventListener("pagehide", keepViewStates);
 
   return {
     docs,

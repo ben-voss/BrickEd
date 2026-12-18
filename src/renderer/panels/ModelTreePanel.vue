@@ -11,7 +11,7 @@ import { normaliseName } from "@core/ldraw/parse";
 import { isEmbeddedPart, type PartRef } from "@core/document/Document";
 import { isStepLine, stepsOf } from "@core/document/steps";
 import { globalStep } from "@core/document/buildOrder";
-import { useEditorStore } from "../stores/editor";
+import { useEditorStore, type DocTree } from "../stores/editor";
 import { useLibraryStore } from "../stores/library";
 import { colorLabel, cssColor } from "../colors";
 import { Eye, EyeOff, X } from "lucide-vue-next";
@@ -102,14 +102,18 @@ const submodels = computed(() => {
 });
 const usesOf = computed(() => new Map(submodels.value.map((s) => [s.key, s.uses])));
 
-const expanded = ref(new Set<string>());
 /**
- * Whether steps are folded unless opened (the start, and after Fold All), or
- * open unless folded (after Unfold All); and the step headers (by row key)
- * opened or folded since.
+ * The folding is kept with the document (see DocTree in stores/editor), so
+ * each tab keeps its own, and a document reopens folded as it was left:
+ * which submodel rows are open; whether steps are folded unless opened (the
+ * start, and after Fold All) or open unless folded (after Unfold All); and
+ * the step headers (by row key) opened or folded since.
  */
-const foldByDefault = ref(true);
-const toggled = ref(new Set<string>());
+const spareTree: DocTree = { expanded: new Set(), foldByDefault: true, toggled: new Set(), scrollTop: 0, restored: 0 };
+const tree = computed(() => store.activeDoc?.tree ?? spareTree);
+const expanded = computed({ get: () => tree.value.expanded, set: (s) => (tree.value.expanded = s) });
+const foldByDefault = computed({ get: () => tree.value.foldByDefault, set: (f) => (tree.value.foldByDefault = f) });
+const toggled = computed({ get: () => tree.value.toggled, set: (s) => (tree.value.toggled = s) });
 const isFolded = (key: string) => foldByDefault.value !== toggled.value.has(key);
 /** The step header (row key) over each part row's key, folded or not: to unfold the step of a part selected in a view. */
 let stepKeyOf = new Map<string, string>();
@@ -377,6 +381,23 @@ watch(scroller, (el) => {
   resizer.observe(el);
 });
 onBeforeUnmount(() => resizer?.disconnect());
+
+function onScroll(e: Event) {
+  scrollTop.value = (e.target as HTMLElement).scrollTop;
+  tree.value.scrollTop = scrollTop.value;
+}
+
+// Another document in front, or this one's state put back: scroll as it was left (once its rows are drawn).
+watch(
+  () => [store.activeDocId, tree.value.restored] as const,
+  async () => {
+    const at = tree.value.scrollTop;
+    await nextTick();
+    requestAnimationFrame(() => {
+      if (scroller.value) scroller.value.scrollTop = at;
+    });
+  },
+);
 
 /**
  * Scrolls a row (by index) into view, if it isn't: by as little as it takes,
@@ -684,7 +705,7 @@ const dropClass = (row: Row) => (dropAt.value?.key === row.key ? `drop-${dropAt.
     </div>
     <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
     <p v-if="rows.length === 0" class="muted empty">The model is empty. Drag parts in from the part library.</p>
-    <div ref="scroller" class="scroller" @scroll="scrollTop = ($event.target as HTMLElement).scrollTop" @contextmenu="listMenu">
+    <div ref="scroller" class="scroller" @scroll="onScroll" @contextmenu="listMenu">
       <div class="spacer" :style="{ height: `${rows.length * ROW}px` }">
         <ul aria-label="Model tree" :style="{ transform: `translateY(${first * ROW}px)` }">
           <template v-for="row in visible" :key="row.key">
