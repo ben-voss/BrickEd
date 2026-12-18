@@ -69,6 +69,7 @@ const pick = (key: "across" | "vertical" | "angle", e: Event) => store.setGrid({
     <button
       class="tool snap"
       :class="{ on: store.grid.snap }"
+      :disabled="!store.editor"
       :aria-pressed="store.grid.snap"
       aria-label="Snapping"
       :title="
@@ -82,6 +83,7 @@ const pick = (key: "across" | "vertical" | "angle", e: Event) => store.setGrid({
     </button>
     <button
       class="tool more"
+      :disabled="!store.editor"
       :aria-expanded="open"
       aria-label="Grid settings"
       title="Grid settings: the steps for moves and turns"

@@ -54,6 +54,8 @@ const mod = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl+";
 
 const cmd = (c: MenuCommand) => store.command(c);
 const none = computed(() => store.selection.length === 0);
+/** No model open (the Start page in front): only New, Open and Settings have something to do. */
+const noDoc = computed(() => !store.editor);
 
 /** Shift-click goes the other way, as ⇧R and ⇧T do. */
 const turn = (e: MouseEvent) => store.editor?.rotate(0, e.shiftKey ? -1 : 1, 0);
@@ -80,7 +82,7 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
     <div class="group" role="group" aria-label="File">
       <button class="tool" :title="web ? 'New' : `New (${mod}N)`" aria-label="New" @click="cmd('new')"><FilePlus :size="17" /></button>
       <button class="tool" :title="`Open… (${mod}O)`" aria-label="Open" @click="cmd('open')"><FolderOpen :size="17" /></button>
-      <button class="tool" :title="`Save (${mod}S)`" aria-label="Save" @click="cmd('save')"><Save :size="17" /></button>
+      <button class="tool" :title="`Save (${mod}S)`" aria-label="Save" :disabled="noDoc" @click="cmd('save')"><Save :size="17" /></button>
     </div>
     <span class="sep" />
 
@@ -111,6 +113,7 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
       <button class="tool" :disabled="none" :title="`Copy (${mod}C)`" aria-label="Copy" @click="cmd('copy')"><Copy :size="17" /></button>
       <button
         class="tool"
+        :disabled="noDoc"
         :title="`Paste (${mod}V) · with the keyboard, the parts land under the pointer`"
         aria-label="Paste"
         @click="cmd('paste')"
@@ -150,6 +153,7 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
         v-for="g in GRIDS"
         :key="g.value"
         :class="{ on: store.gridName === g.value }"
+        :disabled="noDoc"
         role="radio"
         :aria-checked="store.gridName === g.value"
         :title="g.title"
@@ -163,7 +167,7 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
     <span class="sep" />
 
     <div class="group" role="group" aria-label="View">
-      <button class="tool" title="Frame the model in the active view (F)" aria-label="Frame model" @click="cmd('frame')">
+      <button class="tool" title="Frame the model in the active view (F)" aria-label="Frame model" :disabled="noDoc" @click="cmd('frame')">
         <Focus :size="17" />
       </button>
       <div class="segmented" role="radiogroup" aria-label="Layout">
@@ -172,6 +176,7 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
           :key="l.id"
           class="tool"
           :class="{ on: store.preset === l.id }"
+          :disabled="noDoc"
           role="radio"
           :aria-checked="store.preset === l.id"
           :aria-label="l.label"
@@ -181,13 +186,16 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
           <component :is="l.icon" :size="17" />
         </button>
       </div>
-      <button class="tool" title="Add another 3D view" aria-label="Add 3D view" @click="cmd('add-view')"><SquarePlus :size="17" /></button>
+      <button class="tool" title="Add another 3D view" aria-label="Add 3D view" :disabled="noDoc" @click="cmd('add-view')">
+        <SquarePlus :size="17" />
+      </button>
     </div>
     <span class="sep" />
 
     <div class="segmented" role="radiogroup" aria-label="Renderer">
       <button
         :class="{ on: view.settings.style === 'editor' }"
+        :disabled="noDoc"
         role="radio"
         :aria-checked="view.settings.style === 'editor'"
         title="Editor renderer: flat colours and edge lines, quick to draw"
@@ -197,6 +205,7 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
       </button>
       <button
         :class="{ on: view.settings.style === 'realistic' }"
+        :disabled="noDoc"
         role="radio"
         :aria-checked="view.settings.style === 'realistic'"
         title="Realistic renderer: soft lighting, reflections, on a baseplate"

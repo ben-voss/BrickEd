@@ -61,6 +61,7 @@ function pick() {
     <button
       class="tool"
       :class="{ on: picked }"
+      :disabled="!store.editor"
       :aria-pressed="!!picked"
       aria-label="Pick pivot point"
       :title="
@@ -72,7 +73,14 @@ function pick() {
     >
       <LocateFixed :size="17" />
     </button>
-    <button class="tool more" :aria-expanded="open" aria-label="Pivot" title="What the selection turns about" @click="open = !open">
+    <button
+      class="tool more"
+      :disabled="!store.editor"
+      :aria-expanded="open"
+      aria-label="Pivot"
+      title="What the selection turns about"
+      @click="open = !open"
+    >
       <ChevronDown :size="14" />
     </button>
     <div v-if="open" class="popover" role="dialog" aria-label="Pivot">

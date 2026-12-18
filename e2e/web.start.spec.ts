@@ -40,6 +40,10 @@ test("the Start page shows first, makes a new model, and comes back from the Hel
     await expect(page.locator("p", { hasText: "No model is open." }).filter({ visible: true })).toHaveCount(3);
   }
   await expect(page.locator(".library .results li").first()).toHaveAttribute("draggable", "false");
+  // The toolbar has only New, Open and Settings to offer.
+  const enabledTools = page.locator("header.toolbar").locator("button.tool:enabled, .segmented button:enabled");
+  await expect(enabledTools).toHaveCount(3);
+  for (const name of ["New", "Open", "Settings"]) await expect(page.getByRole("button", { name, exact: true })).toBeEnabled();
 
   // Nothing to save or edit while it's in front.
   await page.getByRole("menuitem", { name: "File" }).click();
@@ -60,6 +64,8 @@ test("the Start page shows first, makes a new model, and comes back from the Hel
   // With a model, they're back.
   await expect(page.locator(".properties")).not.toContainText("No model is open.");
   await expect(page.locator(".library .results li").first()).toHaveAttribute("draggable", "true");
+  for (const name of ["Save", "Frame model", "Add 3D view", "Snapping", "Pivot"])
+    await expect(page.getByRole("button", { name, exact: true })).toBeEnabled();
 
   // Help > Start Page opens it again, beside the document; closing it goes back to the document.
   await page.getByRole("menuitem", { name: "Help" }).click();
