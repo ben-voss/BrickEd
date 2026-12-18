@@ -25,6 +25,7 @@ import {
 } from "@core/document/context";
 import { Compound, History, InsertFiles, InsertRefs, RemoveRefs, ReorderLines, UpdateRefs, type Operation } from "@core/document/history";
 import {
+  cloneFile,
   freeSubmodelName,
   inlinedRefs,
   MoveFile,
@@ -33,6 +34,7 @@ import {
   pathToCopy,
   RemoveFile,
   RenameFile,
+  RepointRef,
   submodelFiles,
   usesOf,
   withExtension,
@@ -1775,6 +1777,32 @@ export class Editor {
     const f = this.doc.files.find((x) => x.key === key);
     if (!f) return false;
     return (await this.paste(`1 16 0 0 0 1 0 0 0 1 0 0 0 1 ${f.name}\n`, null)) > 0;
+  }
+
+  /**
+   * Makes one copy of a submodel (reference `id`) a submodel of its own: a
+   * clone of the file it uses ("Wing (2).ldr"), which that copy now uses, so
+   * it can be edited apart from the others. It stays where it was. Resolves
+   * to the clone's name, or null if `id` isn't a copy of a submodel.
+   */
+  cloneSubmodelCopy(id: number): string | null {
+    const ref = indexRefs(this.doc).get(id)?.ref;
+    const sub = ref && submodelOf(this.doc, ref);
+    if (!ref || !sub) return null;
+    const clone = cloneFile(this.doc, sub);
+    this.apply(
+      new Compound("Clone Submodel", [new InsertFiles("Clone Submodel", [clone]), new RepointRef("Clone Submodel", id, clone.name)]),
+    );
+    return clone.name;
+  }
+
+  /** Adds a clone of a submodel (by file key) to the document, used by nothing yet. Resolves to its name. */
+  cloneSubmodel(key: string): string | null {
+    const f = submodelFiles(this.doc).find((x) => x.key === key);
+    if (!f) return null;
+    const clone = cloneFile(this.doc, f);
+    this.apply(new InsertFiles("Clone Submodel", [clone]));
+    return clone.name;
   }
 
   /** Copies the selection, then deletes it (one undo step). */

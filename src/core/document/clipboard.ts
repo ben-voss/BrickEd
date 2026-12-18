@@ -6,6 +6,7 @@ import { normaliseName } from "../ldraw/parse";
 import { findFile, mainFile, refsOf, type LdrDocument, type ModelFile, type PartRef } from "./Document";
 import type { NewRef } from "./history";
 import { formatRef, parseDocument, writeDocument } from "./io";
+import { freeName } from "./submodels";
 
 /**
  * Copy and paste of parts. The clipboard holds LDraw text:
@@ -147,14 +148,4 @@ export function planPaste(doc: LdrDocument, content: ClipboardContent, docId: st
     };
   });
   return { refs: content.refs.map((r) => ({ ...r, file: rename(r.file) })), files, renamed };
-}
-
-/** "Engine.ldr" -> "Engine (2).ldr", "Engine (3).ldr"... whichever is free. */
-function freeName(name: string, taken: Set<string>): string {
-  const dot = name.lastIndexOf(".");
-  const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
-  for (let n = 2; ; n++) {
-    const candidate = `${base} (${n})${ext}`;
-    if (!taken.has(normaliseName(candidate))) return candidate;
-  }
 }

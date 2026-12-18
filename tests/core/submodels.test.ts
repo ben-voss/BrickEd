@@ -7,6 +7,8 @@ import { parseDocument, writeDocument } from "@core/document/io";
 import { Compound, History, InsertFiles, InsertRefs, RemoveRefs } from "@core/document/history";
 import { findFile, refsOf } from "@core/document/Document";
 import {
+  cloneFile,
+  freeName,
   freeSubmodelName,
   inlinedRefs,
   MoveFile,
@@ -15,6 +17,7 @@ import {
   pathToCopy,
   RemoveFile,
   RenameFile,
+  RepointRef,
   submodelFiles,
   usesOf,
   withExtension,
@@ -129,5 +132,45 @@ describe("submodels", () => {
     expect(writeDocument(doc)).toBe(TEXT);
     history.redo();
     expect(writeDocument(doc)).toBe(text);
+  });
+});
+
+describe("cloning a submodel", () => {
+  it("names the clone after the original, with a free number", () => {
+    expect(freeName("Wing.ldr", new Set(["wing.ldr"]))).toBe("Wing (2).ldr");
+    expect(freeName("Wing.ldr", new Set(["wing.ldr", "wing (2).ldr"]))).toBe("Wing (3).ldr");
+  });
+
+  it("copies the lines with new ids and the new name, sharing the submodels it uses", () => {
+    const doc = parseDocument(TEXT, "main.ldr");
+    const wing = findFile(doc, "Wing.ldr")!;
+    const clone = cloneFile(doc, wing);
+    expect(clone.name).toBe("Wing (2).ldr");
+    expect(clone.key).toBe("wing (2).ldr");
+    expect(clone.header).toBe("0 FILE Wing (2).ldr");
+    expect(clone.lines.find((l) => l.kind === "raw" && l.text.startsWith("0 Name:"))).toEqual({
+      kind: "raw",
+      text: "0 Name: Wing (2).ldr",
+    });
+    const [a, b] = [refsOf(wing), refsOf(clone)];
+    expect(b.map((r) => [r.color, r.m, r.file])).toEqual(a.map((r) => [r.color, r.m, r.file]));
+    expect(b.some((r, i) => r.id === a[i].id || r.m === a[i].m)).toBe(false);
+    // Editing the clone leaves the original as it was.
+    b[0].color = 1;
+    expect(refsOf(wing)[0].color).toBe(16);
+  });
+
+  it("points one copy at the clone, and back on undo", () => {
+    const doc = parseDocument(TEXT, "main.ldr");
+    const history = new History(() => doc);
+    const second = refsOf(doc.files[0])[2];
+    const clone = cloneFile(doc, findFile(doc, "Wing.ldr")!);
+    history.apply(new Compound("Clone", [new InsertFiles("Clone", [clone]), new RepointRef("Clone", second.id, clone.name)]));
+    expect(usesOf(doc, "wing.ldr").map((u) => u.ref.id)).toEqual([refsOf(doc.files[0])[1].id]);
+    expect(usesOf(doc, "wing (2).ldr").map((u) => u.ref.id)).toEqual([second.id]);
+    expect(writeDocument(doc)).toContain("1 2 -100 0 0 1 0 0 0 1 0 0 0 1 Wing (2).ldr");
+    expect(writeDocument(doc)).toContain("0 FILE Wing (2).ldr");
+    history.undo();
+    expect(writeDocument(doc)).toBe(TEXT);
   });
 });

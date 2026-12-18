@@ -4,12 +4,22 @@
 
 import { compose } from "../ldraw/matrix";
 import { normaliseName } from "../ldraw/parse";
-import { findFile, isEmbeddedPart, mainFile, newRefId, refsOf, type LdrDocument, type ModelFile, type PartRef } from "./Document";
+import {
+  findFile,
+  indexRefs,
+  isEmbeddedPart,
+  mainFile,
+  newRefId,
+  refsOf,
+  type LdrDocument,
+  type ModelFile,
+  type PartRef,
+} from "./Document";
 import type { NewRef, Operation } from "./history";
 
 /**
- * Submodels as things of their own: making, inlining, renaming, reordering
- * and deleting them. The operations here change the document's files; the
+ * Submodels as things of their own: making, cloning, inlining, renaming,
+ * reordering and deleting them. The operations here change the document's files; the
  * Editor combines them with InsertRefs and RemoveRefs (history.ts) so each
  * command is one undo step.
  */
@@ -40,6 +50,41 @@ export function freeSubmodelName(doc: LdrDocument, base = "Submodel"): string {
     const name = n === 1 ? `${base}.ldr` : `${base} ${n}.ldr`;
     if (!taken.has(normaliseName(name))) return name;
   }
+}
+
+const NAME_LINE = /^\s*0\s+Name:/i;
+
+/** "Engine.ldr" -> "Engine (2).ldr", "Engine (3).ldr"... whichever isn't in `taken` (normalised names). */
+export function freeName(name: string, taken: ReadonlySet<string>): string {
+  const dot = name.lastIndexOf(".");
+  const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  for (let n = 2; ; n++) {
+    const candidate = `${base} (${n})${ext}`;
+    if (!taken.has(normaliseName(candidate))) return candidate;
+  }
+}
+
+/**
+ * A clone of a submodel, under a free name ("Wing (2).ldr"): its lines,
+ * with new reference ids, so it can be edited apart from the original.
+ * Submodels it uses are shared, not cloned. Its `0 Name:` line takes the
+ * new name; its title line stays.
+ */
+export function cloneFile(doc: LdrDocument, file: ModelFile): ModelFile {
+  const name = freeName(file.name, new Set(doc.files.map((f) => f.key)));
+  return {
+    name,
+    key: normaliseName(name),
+    header: `0 FILE ${name}`,
+    lines: file.lines.map((l) =>
+      l.kind === "ref"
+        ? { ...l, id: newRefId(), m: l.m.slice() }
+        : NAME_LINE.test(l.text)
+          ? { kind: "raw", text: `0 Name: ${name}` }
+          : { ...l },
+    ),
+    noFile: file.noFile ?? "0 NOFILE",
+  };
 }
 
 /** Why `name` can't be a new name for file `key`, or null if it can. */
@@ -77,7 +122,31 @@ export function inlinedRefs(sub: ModelFile, ref: PartRef): NewRef[] {
   return refsOf(sub).map((r) => ({ color: r.color === 16 ? ref.color : r.color, m: compose(ref.m, r.m), file: r.file }));
 }
 
-const NAME_LINE = /^\s*0\s+Name:/i;
+/** Points one reference at another file (a clone of the one it used), keeping its place, colour and id. */
+export class RepointRef implements Operation {
+  private before: { file: string; raw: string | null } | null = null;
+
+  constructor(
+    readonly label: string,
+    private readonly id: number,
+    private readonly file: string,
+  ) {}
+
+  apply(doc: LdrDocument) {
+    const ref = indexRefs(doc).get(this.id)?.ref;
+    if (!ref) return;
+    this.before = { file: ref.file, raw: ref.raw };
+    ref.file = this.file;
+    ref.raw = null;
+  }
+
+  revert(doc: LdrDocument) {
+    const ref = indexRefs(doc).get(this.id)?.ref;
+    if (!ref || !this.before) return;
+    ref.file = this.before.file;
+    ref.raw = this.before.raw;
+  }
+}
 
 /**
  * Renames a file: its name, its `0 FILE` and `0 Name:` lines, and every

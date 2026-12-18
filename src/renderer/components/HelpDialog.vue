@@ -196,7 +196,7 @@ const CREDITS: { name: string; what: string; url: string; license?: string }[] =
           <h3>Submodels</h3>
           <p>
             <kbd>{{ k("⌘G") }}</kbd> moves the selection into a new submodel. Double-click a submodel to edit it; <kbd>Esc</kbd> steps back
-            out.
+            out. Every copy of a submodel changes with it: right-click a copy in the Model Tree and choose Clone to change it on its own.
           </p>
         </li>
         <li>

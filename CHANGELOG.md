@@ -10,6 +10,11 @@ The Start page shows the section for the running version (the version in package
 Unreleased to the new version. Each section takes paragraphs, `###` headings and `-` lists, with **bold**, `code`
 and [links](https://example.com) in them.
 
+## Unreleased
+
+- Clone, in the Model Tree's menu for a submodel: that copy becomes a submodel of its own, to change apart from the
+  others.
+
 ## 0.2.0-beta
 
 A second beta, with a Start page and documents that reopen as they were left.

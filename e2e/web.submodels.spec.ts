@@ -190,6 +190,79 @@ test("a model's submodels: edit one, add a copy, delete one with its copies", as
   expect(errors).toEqual([]);
 });
 
+test("cloning a copy of a submodel makes it a submodel of its own, to change apart from the others", async ({ page }) => {
+  const errors = await openModel(page, "duck");
+  const before = await doc(page);
+  const shown = await drawn(page);
+  const menu = page.getByRole("menu", { name: "Context menu" });
+
+  // In Mechanism (double-click to edit it), right-click its second Leg, and Clone it.
+  await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
+  await reveal(page, "mechanism.ldr");
+  await row(page, "mechanism.ldr").dblclick();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await expect.poll(async () => page.evaluate(() => (window as any).brickedStore.contextFile)).toBe("mechanism.ldr");
+  await reveal(page, "leg.ldr");
+  const legs = list(page).locator('[data-key="leg.ldr"]');
+  await expect(legs).toHaveCount(2);
+  const id = (await refs(page, "mechanism.ldr")).filter((r) => r.file === "Leg.ldr")[1].id;
+  await legs.nth(1).click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Clone", exact: true }).click();
+
+  await expect
+    .poll(async () => (await doc(page)).submodels.map((s) => [s.name, s.uses]))
+    .toEqual([
+      ["Leg.ldr", 1],
+      ["Mechanism.ldr", 1],
+      ["Leg (2).ldr", 1],
+    ]);
+  // The same copy, where it was, now of the clone: the model looks the same.
+  expect(await refs(page, "mechanism.ldr")).toContainEqual(expect.objectContaining({ id, file: "Leg (2).ldr" }));
+  expect(await drawn(page)).toEqual(shown);
+
+  // Changing the clone leaves the original Leg as it was.
+  const leg = (await refs(page, "leg.ldr")).map((r) => r.id);
+  const clone = (await refs(page, "leg (2).ldr")).map((r) => r.id);
+  await page.evaluate((ids) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    e.editSubmodel("leg (2).ldr");
+    e.select(ids);
+  }, clone);
+  await command(page, "delete");
+  await expect.poll(async () => (await refs(page, "leg (2).ldr")).length).toBe(0);
+  expect((await refs(page, "leg.ldr")).map((r) => r.id)).toEqual(leg);
+
+  // Two undos: the deletion, then the clone.
+  await command(page, "undo");
+  await command(page, "undo");
+  await expect.poll(async () => (await doc(page)).text).toBe(before.text);
+  expect(errors).toEqual([]);
+});
+
+test("a submodel's row shows its own name, whatever case the reference spells it in, as renaming starts from", async ({ page }) => {
+  await openModel(page, "duck");
+  const text = [
+    "0 FILE Main.ldr",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 wing.ldr",
+    "0 NOFILE",
+    "0 FILE Wing.ldr",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+    "0 NOFILE",
+    "",
+  ].join("\n");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Open…" }).click();
+  await (await chooser).setFiles({ name: "wings.mpd", mimeType: "text/plain", buffer: Buffer.from(text) });
+  await expect(page.getByRole("tablist", { name: "Documents" }).getByRole("tab", { name: /wings\.mpd/ })).toBeVisible();
+  await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
+  await reveal(page, "wing.ldr");
+  await expect(row(page, "wing.ldr").locator(".file")).toHaveText("Wing");
+  await (await tool(page, "wing.ldr", "Rename Wing.ldr")).click();
+  await expect(page.getByRole("textbox", { name: "New name for Wing.ldr" })).toHaveValue("Wing");
+});
+
 test("dragging parts onto a submodel's row in the tree moves them into it, hidden or not, where they were", async ({ page }) => {
   const errors = await openModel(page, "duck");
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();

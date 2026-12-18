@@ -25,7 +25,7 @@ import { selectionItems, stepEdgeItems } from "../menus";
  * whole model in build order (a submodel's steps come before the step that
  * places it: see core/document/buildOrder.ts), and clicking one shows the
  * model up to it, editing the file it is a step of. Submodel rows rename,
- * copy and delete their submodel; submodels the model doesn't use are listed
+ * copy, clone and delete their submodel; submodels the model doesn't use are listed
  * at the end. Selecting here and in the viewport
  * is the same selection. Rows of the submodel being edited are the
  * selectable ones; clicking a row elsewhere edits the submodel it is in, and
@@ -180,7 +180,8 @@ const rows = computed<Row[]>(() => {
       out.push({
         kind: "part",
         id: r.id,
-        file: r.file,
+        // A submodel by its own name (its 0 FILE line), whatever case the reference spells it in.
+        file: submodel ? sub!.name : r.file,
         color: r.color,
         depth,
         submodel,
@@ -324,7 +325,7 @@ function clickStep(row: StepRow) {
   store.editor?.setStep(row.current ? null : row.step);
 }
 
-// ---- Submodel tools: rename, add a copy, delete ----
+// ---- Submodel tools: rename, add a copy, clone, delete ----
 
 /** The row being renamed (its key), the name typed, and what's wrong with it. */
 const renaming = ref<{ row: string; subKey: string; name: string } | null>(null);
@@ -596,6 +597,8 @@ function partMenu(row: PartRow, e: MouseEvent) {
       { label: `Edit ${name}`, run: () => ed.setContext([...row.parent, row.id], []) },
       { label: "Rename Submodel…", run: () => void startRename(row) },
       { label: "Add a Copy", run: () => void ed.addSubmodelCopy(key) },
+      // This copy becomes a submodel of its own, to change apart from the other copies.
+      { label: "Clone", run: () => void ed.cloneSubmodelCopy(row.id) },
       { label: `Delete ${name} and ${copiesWord(key)}`, run: () => ed.deleteSubmodel(key), danger: true },
     );
   }
@@ -650,6 +653,7 @@ function unusedMenu(row: UnusedRow, e: MouseEvent) {
   openContextMenu(e, [
     { label: "Rename Submodel…", run: () => void startRename(row) },
     { label: "Add a Copy", run: () => void ed.addSubmodelCopy(key) },
+    { label: "Clone", run: () => void ed.cloneSubmodel(key) },
     "-",
     { label: "Delete Submodel", run: () => ed.deleteSubmodel(key), danger: true },
   ]);
