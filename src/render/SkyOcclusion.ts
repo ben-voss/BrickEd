@@ -10,6 +10,7 @@ import {
   Matrix4,
   MeshBasicMaterial,
   OrthographicCamera,
+  Quaternion,
   RGBAFormat,
   Vector3,
   WebGLRenderTarget,
@@ -69,9 +70,11 @@ export class SkyOcclusion {
   /**
    * Draws the model's depth from every direction, for a model within the
    * sphere `centre`, `radius` (world space). `radiance(y)` is the sky's
-   * relative brightness at height y (0 = horizon, 1 = overhead).
+   * relative brightness at height y (0 = horizon, 1 = overhead). `turn`
+   * turns the sky (world space), as the light is turned when it follows the
+   * view: "overhead" is then wherever it turns up.
    */
-  update(renderer: WebGLRenderer, scene: Scene, centre: Vector3, radius: number, radiance: (y: number) => number) {
+  update(renderer: WebGLRenderer, scene: Scene, centre: Vector3, radius: number, radiance: (y: number) => number, turn = new Quaternion()) {
     const r = Math.max(radius, 1) * 1.02;
     const cam = this.camera;
     Object.assign(cam, { left: -r, right: r, top: r, bottom: -r, near: r, far: 3 * r, zoom: 1 });
@@ -100,7 +103,9 @@ export class SkyOcclusion {
       renderer.clear();
       renderer.autoClear = false;
       atlas.scissorTest = true;
-      this.directions.forEach(({ dir, right, up, y }, i) => {
+      this.directions.forEach((d, i) => {
+        const [dir, right, up] = [d.dir, d.right, d.up].map((v) => v.clone().applyQuaternion(turn));
+        const y = d.y;
         const x0 = (i % SKY_TILES) * SKY_TILE;
         const y0 = Math.floor(i / SKY_TILES) * SKY_TILE;
         atlas.viewport.set(x0, y0, SKY_TILE, SKY_TILE);

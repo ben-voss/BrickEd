@@ -101,6 +101,10 @@ const fixed = (v: number, digits = 2) => v.toFixed(digits);
           ></span
         >
       </label>
+      <label title="The light stays where it is relative to you as the view turns, as if the model turned under it"
+        ><input v-model="s.lightFollowsView" type="checkbox" /> Light follows view
+        <small v-if="detailed">Turning the view turns the model under a fixed light, so the side you see stays lit</small></label
+      >
       <label title="Highlights brighter than white glow, as through a camera lens"
         ><input v-model="s.bloom" type="checkbox" /> Bloom
         <small v-if="detailed">Glow around the brightest highlights (a brighter sun makes more)</small></label

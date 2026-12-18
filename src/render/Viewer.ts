@@ -16,6 +16,7 @@ import {
   OrthographicCamera,
   PerspectiveCamera,
   PlaneGeometry,
+  Quaternion,
   Raycaster,
   Scene,
   ShadowMaterial,
@@ -137,6 +138,10 @@ const MAX_IMAGE_PIXELS = 36e6;
 const IMAGE_SETTLE_FRAMES = 40;
 /** How long changes must pause before the sky occlusion is drawn again, ms. */
 const SKY_SETTLE = 150;
+/** How the default view's camera is turned (world space): the light, following the view, is turned from there. */
+const HOME_VIEW = new Quaternion().setFromRotationMatrix(
+  new Matrix4().lookAt(START_DIRECTIONS.default, new Vector3(), new Vector3(0, 1, 0)),
+);
 
 /** The realistic sky's brightness at height y (0 = horizon, 1 = overhead), as StudioEnvironment's dome. */
 function skyRadiance(y: number): number {
@@ -176,6 +181,18 @@ export class Viewer {
   /** LDraw is -Y up; flipping 180° about X makes it +Y up for three.js. */
   private readonly modelRoot = new Group();
   private readonly sun = new DirectionalLight(0xffffff, 1.6);
+  /**
+   * Whether the light turns with the view, round and up and down: the sun and
+   * the studio stay where they are relative to the camera, so turning the view
+   * acts as if the model turned under a fixed light.
+   */
+  private lightFollowsView = false;
+  /** Where the sun is aimed (world space), and how far it stands off, from placeSun. */
+  private readonly sunAim = { centre: new Vector3(), distance: 0 };
+  /** How the light is turned from where the style puts it (world space). */
+  private readonly lightTurn = new Quaternion();
+  /** How the sky was turned when the sky occlusion was last drawn: the active view's light turn. */
+  private readonly skyTurn = new Quaternion();
   /** The model seen from the sky (realistic style); drawn again after the scene changes. */
   private sky: SkyOcclusion | null = null;
   private skyDirty = true;
@@ -558,7 +575,7 @@ export class Viewer {
     this.fitCanvas(v);
     if (v.orthographic) this.keepInFront(v);
     const cam = v.camera;
-    this.renderScene(cam, v.ssr, v.width, v.height, v.pixelHeight);
+    this.renderScene(cam, v.ssr, v.width, v.height, v.pixelHeight, v === this.active);
     r.autoClear = false;
     this.overlayRoot.updateMatrixWorld();
     this.gizmo.fitTo(cam, v.height, this.overlayRoot.matrixWorld);
@@ -671,7 +688,15 @@ export class Viewer {
    * Draws the scene (no overlays) from `cam` into the bottom-left
    * `width` x `height` (CSS pixels) of the shared canvas, through `ssr`.
    */
-  private renderScene(cam: Camera, ssr: ScreenSpaceReflections, width: number, height: number, pixelHeight: number) {
+  private renderScene(
+    cam: Camera,
+    ssr: ScreenSpaceReflections,
+    width: number,
+    height: number,
+    pixelHeight: number,
+    /** Whether the sky occlusion follows this camera's light turn (the active view's). */
+    skyFollows = false,
+  ) {
     const r = this.renderer;
     const orthographic = (cam as OrthographicCamera).isOrthographicCamera === true;
     this.renderCamera = cam as PerspectiveCamera | OrthographicCamera;
@@ -688,6 +713,11 @@ export class Viewer {
     const skipFarLines = lineUniforms.uFade.value > 0;
     for (const b of all) b.updateLod(this.toView, pxScale, this.studLod, skipFarLines, orthographic);
     lineUniforms.uViewportHeight.value = pixelHeight;
+
+    if (this.lightFollowsView) {
+      this.turnLight(this.turnOf(cam));
+      if (skyFollows) this.turnSky();
+    }
 
     r.setViewport(0, 0, width, height);
     ssr.reflections = this.reflections;
@@ -719,7 +749,7 @@ export class Viewer {
     const now = performance.now();
     if (this.skyDirty && (this.sky === null || now - this.skyChangedAt >= SKY_SETTLE)) {
       this.sky ??= new SkyOcclusion();
-      this.sky.update(this.renderer, this.scene, sphere.center, sphere.radius, skyRadiance);
+      this.sky.update(this.renderer, this.scene, sphere.center, sphere.radius, skyRadiance, this.skyTurn);
       this.skyDirty = false;
       this.invalidate();
     } else if (this.skyDirty) {
@@ -1274,9 +1304,9 @@ export class Viewer {
     const sphere = box.getBoundingSphere(new Sphere());
     const r = Math.max(sphere.radius, 1);
     const c = sphere.center;
-    const sunDir = this.style === "realistic" ? REALISTIC_SUN : EDITOR_SUN;
-    this.sun.position.copy(c).add(new Vector3(...sunDir).normalize().multiplyScalar(r * 3));
-    this.sun.target.position.copy(c);
+    this.sunAim.centre.copy(c);
+    this.sunAim.distance = r * 3;
+    this.aimSun();
     const sc = this.sun.shadow.camera;
     sc.left = sc.bottom = -r * 1.2;
     sc.right = sc.top = r * 1.2;
@@ -1286,6 +1316,50 @@ export class Viewer {
     // For back-lit transmission: shadow-map depth -> LDU.
     realisticUniforms.uShadowRange.value = sc.far - sc.near;
     realisticUniforms.uShadowWidth.value = sc.right - sc.left;
+  }
+
+  /** Points the sun from the style's direction, turned by lightTurn. */
+  private aimSun() {
+    const sunDir = new Vector3(...(this.style === "realistic" ? REALISTIC_SUN : EDITOR_SUN)).normalize();
+    sunDir.applyQuaternion(this.lightTurn);
+    this.sun.position.copy(this.sunAim.centre).add(sunDir.multiplyScalar(this.sunAim.distance));
+    this.sun.target.position.copy(this.sunAim.centre);
+    this.sun.updateMatrixWorld();
+    this.sun.target.updateMatrixWorld();
+  }
+
+  /** Turns the light with the view (see lightFollowsView), or puts it back where the style has it. */
+  setLightFollowsView(on: boolean) {
+    this.lightFollowsView = on;
+    if (!on) {
+      this.turnLight(new Quaternion());
+      this.turnSky();
+    }
+    this.invalidate();
+  }
+
+  /** Turns the sun and the studio's lighting by `turn` (world space) from where the style puts them. */
+  private turnLight(turn: Quaternion) {
+    if (turn.equals(this.lightTurn)) return;
+    this.lightTurn.copy(turn);
+    this.scene.environmentRotation.setFromQuaternion(turn);
+    this.aimSun();
+  }
+
+  /**
+   * Turns the sky occlusion to the light, once it has turned more than a
+   * degree: drawn again once the view stops turning (see updateSky).
+   */
+  private turnSky() {
+    if (this.skyTurn.angleTo(this.lightTurn) < Math.PI / 180) return;
+    this.skyTurn.copy(this.lightTurn);
+    this.skyDirty = true;
+    this.skyChangedAt = performance.now();
+  }
+
+  /** How a camera is turned from the default view's (world space). */
+  private turnOf(cam: Camera): Quaternion {
+    return cam.getWorldQuaternion(new Quaternion()).multiply(HOME_VIEW.clone().invert());
   }
 
   setLines(edges: boolean, conditional: boolean) {

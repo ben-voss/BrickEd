@@ -34,6 +34,8 @@ export interface ViewSettings {
   ground: number | null;
   /** The sun's brightness (realistic only): 1 = the original soft light; more gives highlights that bloom. */
   sunBrightness: number;
+  /** The light turns with the view, as if the model turned under it (else it stays put as the view goes round). */
+  lightFollowsView: boolean;
   bloom: boolean;
   bloomStrength: number;
   variation: number;
@@ -75,6 +77,7 @@ export const DEFAULTS: Readonly<Settings> = {
     subsurface: true,
     ground: null, // no ground (GROUND_COLOURS in stores/view.ts lists the baseplates)
     sunBrightness: 1.5,
+    lightFollowsView: true,
     bloom: true,
     bloomStrength: 1,
     variation: 1,
@@ -134,6 +137,7 @@ const CHECKS: { [K in Key]: Settings[K] extends object ? Record<keyof Settings[K
     subsurface: isBool,
     ground: (v) => v === null || isNumber(v),
     sunBrightness: isPositive,
+    lightFollowsView: isBool,
     bloom: isBool,
     bloomStrength: isNumber,
     variation: isNumber,

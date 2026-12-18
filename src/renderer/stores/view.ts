@@ -39,6 +39,7 @@ export const useViewStore = defineStore("view", () => {
     v.setReflections(settings.reflections);
     v.setSubsurface(settings.subsurface);
     v.setSunBrightness(settings.sunBrightness);
+    v.setLightFollowsView(settings.lightFollowsView);
     v.setBloom(settings.bloom);
     v.setBloomStrength(settings.bloomStrength);
     v.setColorVariation(settings.variation);

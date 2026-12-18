@@ -42,6 +42,7 @@ test("a hollow under the model is shaded from the sky; an open face is not", asy
     v.setDepthOfField(false);
     v.setColorVariation(0);
     v.setReflections(false);
+    v.setLightFollowsView(false); // the sun where the style puts it, whichever way the view turns
     // A foot's 2 x 4 plate (upside down under the body), seen from the side and above.
     const plate = e.sync.placements.find((p: { part: string }) => p.part === "3020.dat");
     const view = v.active;
