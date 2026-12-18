@@ -78,6 +78,10 @@ const fixed = (v: number, digits = 2) => v.toFixed(digits);
         ><input v-model="s.subsurface" type="checkbox" /> Subsurface scattering
         <small v-if="detailed">Light glowing through light-coloured plastic</small></label
       >
+      <label title="Hollows, undersides and the gaps between bricks darker, for the sky they don't see"
+        ><input v-model="s.skyShading" type="checkbox" /> Sky shading
+        <small v-if="detailed">Soft shade in hollows and under overhangs; settles a moment after the view stops turning</small></label
+      >
       <label class="row">
         Ground
         <select v-model="s.ground">

@@ -35,6 +35,11 @@ import {
  * change, so the picture is the same every frame: nothing to average, and
  * nothing to flicker.
  *
+ * While the view turns (or the model is dragged), a rough sky can stand in:
+ * SKY_ROUGH directions in the first tiles, the rest weighted 0 (the shader
+ * skips them), drawn in a quarter of the time. The full sky follows once
+ * things stop.
+ *
  * Only opaque bricks block the sky: meshes on SKY_LAYER.
  */
 export class SkyOcclusion {
@@ -42,23 +47,12 @@ export class SkyOcclusion {
   private readonly data: DataTexture;
   private readonly camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly material = new MeshBasicMaterial({ side: DoubleSide, colorWrite: false });
-  private readonly directions: { dir: Vector3; right: Vector3; up: Vector3; y: number }[] = [];
+  /** The full sky's directions, and the rough sky's. */
+  private readonly directions = { full: skyDirections(SKY_DIRECTIONS), rough: skyDirections(SKY_ROUGH) };
 
   constructor() {
     const size = SKY_TILE * SKY_TILES;
     this.atlas = new WebGLRenderTarget(size, size, { depthTexture: new DepthTexture(size, size) });
-    const up0 = new Vector3();
-    for (let i = 0; i < SKY_DIRECTIONS; i++) {
-      // Spherical Fibonacci over the hemisphere: even in solid angle, no two alike in height.
-      const y = 1 - (i + 0.5) / SKY_DIRECTIONS;
-      const phi = i * 2.399963229728653;
-      const h = Math.sqrt(1 - y * y);
-      const dir = new Vector3(h * Math.cos(phi), y, h * Math.sin(phi));
-      up0.set(0, y > 0.9 ? 0 : 1, y > 0.9 ? 1 : 0);
-      const right = new Vector3().crossVectors(up0, dir).normalize();
-      const up = new Vector3().crossVectors(dir, right);
-      this.directions.push({ dir, right, up, y });
-    }
     // Row 0: direction (towards the sky) and its weight; row 1: the map's right axis.
     this.data = new DataTexture(new Float32Array(SKY_DIRECTIONS * 2 * 4), SKY_DIRECTIONS, 2, RGBAFormat, FloatType);
     this.camera.layers.set(SKY_LAYER);
@@ -72,9 +66,18 @@ export class SkyOcclusion {
    * sphere `centre`, `radius` (world space). `radiance(y)` is the sky's
    * relative brightness at height y (0 = horizon, 1 = overhead). `turn`
    * turns the sky (world space), as the light is turned when it follows the
-   * view: "overhead" is then wherever it turns up.
+   * view: "overhead" is then wherever it turns up. `rough`: the rough sky
+   * (see the class comment), for while things move.
    */
-  update(renderer: WebGLRenderer, scene: Scene, centre: Vector3, radius: number, radiance: (y: number) => number, turn = new Quaternion()) {
+  update(
+    renderer: WebGLRenderer,
+    scene: Scene,
+    centre: Vector3,
+    radius: number,
+    radiance: (y: number) => number,
+    turn = new Quaternion(),
+    rough = false,
+  ) {
     const r = Math.max(radius, 1) * 1.02;
     const cam = this.camera;
     Object.assign(cam, { left: -r, right: r, top: r, bottom: -r, near: r, far: 3 * r, zoom: 1 });
@@ -103,7 +106,10 @@ export class SkyOcclusion {
       renderer.clear();
       renderer.autoClear = false;
       atlas.scissorTest = true;
-      this.directions.forEach((d, i) => {
+      const directions = rough ? this.directions.rough : this.directions.full;
+      // The tiles the rough sky leaves out count for nothing.
+      values.fill(0, directions.length * 4, SKY_DIRECTIONS * 4);
+      directions.forEach((d, i) => {
         const [dir, right, up] = [d.dir, d.right, d.up].map((v) => v.clone().applyQuaternion(turn));
         const y = d.y;
         const x0 = (i % SKY_TILES) * SKY_TILE;
@@ -144,9 +150,39 @@ export class SkyOcclusion {
 export const SKY_LAYER = 5;
 /** Directions the sky is seen from (the atlas holds SKY_TILES x SKY_TILES). */
 const SKY_DIRECTIONS = 64;
+/** Directions of the rough sky, drawn while the view turns. */
+const SKY_ROUGH = 16;
 const SKY_TILES = 8;
 /** Each direction's depth map, texels square. */
 const SKY_TILE = 512;
+
+interface SkyDirection {
+  /** Towards the sky. */
+  dir: Vector3;
+  /** The depth map's axes. */
+  right: Vector3;
+  up: Vector3;
+  /** Height above the horizon (the sky's brightness depends on it). */
+  y: number;
+}
+
+/** `n` directions spread over the upper hemisphere. */
+function skyDirections(n: number): SkyDirection[] {
+  const out: SkyDirection[] = [];
+  const up0 = new Vector3();
+  for (let i = 0; i < n; i++) {
+    // Spherical Fibonacci over the hemisphere: even in solid angle, no two alike in height.
+    const y = 1 - (i + 0.5) / n;
+    const phi = i * 2.399963229728653;
+    const h = Math.sqrt(1 - y * y);
+    const dir = new Vector3(h * Math.cos(phi), y, h * Math.sin(phi));
+    up0.set(0, y > 0.9 ? 0 : 1, y > 0.9 ? 1 : 0);
+    const right = new Vector3().crossVectors(up0, dir).normalize();
+    const up = new Vector3().crossVectors(dir, right);
+    out.push({ dir, right, up, y });
+  }
+  return out;
+}
 
 /** Shared by every pass that calls skyVisibility (set by SkyOcclusion.update). */
 export const skyUniforms = {

@@ -138,6 +138,11 @@ const MAX_IMAGE_PIXELS = 36e6;
 const IMAGE_SETTLE_FRAMES = 40;
 /** How long changes must pause before the sky occlusion is drawn again, ms. */
 const SKY_SETTLE = 150;
+/** While the sky turns with the view: the rough sky is drawn at most this often (ms), and in at most a quarter of the time. */
+const SKY_ROUGH_EVERY = 100;
+/** How far the sky's overhead must turn (radians) before the sky occlusion is drawn again. */
+const SKY_TURN_STEP = (0.5 * Math.PI) / 180;
+const WORLD_UP = new Vector3(0, 1, 0);
 /** How the default view's camera is turned (world space): the light, following the view, is turned from there. */
 const HOME_VIEW = new Quaternion().setFromRotationMatrix(
   new Matrix4().lookAt(START_DIRECTIONS.default, new Vector3(), new Vector3(0, 1, 0)),
@@ -191,11 +196,24 @@ export class Viewer {
   private readonly sunAim = { centre: new Vector3(), distance: 0 };
   /** How the light is turned from where the style puts it (world space). */
   private readonly lightTurn = new Quaternion();
-  /** How the sky was turned when the sky occlusion was last drawn: the active view's light turn. */
+  /**
+   * How the sky is turned, following the active view's light turn: only its
+   * tilt (where overhead is), since the sky is the same all the way round.
+   */
   private readonly skyTurn = new Quaternion();
+  /** Where the sky's overhead is (world space): skyTurn applied to up. */
+  private readonly skyUp = WORLD_UP.clone();
+  /** Where the active view last put the sky's overhead (it may not have turned far enough to draw yet). */
+  private readonly skyTurnedTo = WORLD_UP.clone();
+  /** The sky has turned since it was last drawn in full: the rough sky stands in until it settles. */
+  private skyTurning = false;
+  /** When the rough sky was last drawn (ms), and how long to wait before drawing it again. */
+  private skyRough = { at: -Infinity, every: SKY_ROUGH_EVERY };
   /** The model seen from the sky (realistic style); drawn again after the scene changes. */
   private sky: SkyOcclusion | null = null;
   private skyDirty = true;
+  /** Whether the realistic renderer shades by how much sky each point sees (see SkyOcclusion). */
+  private skyShading = true;
   private skyChangedAt = -Infinity;
   private readonly ground = new Mesh(new PlaneGeometry(1, 1), withNeutralGBuffer(new ShadowMaterial({ opacity: 0.18 })));
   private readonly selectionBox = new Box3Helper(new Box3(), new Color(0xff8a00));
@@ -739,11 +757,13 @@ export class Viewer {
    * Draws the model from the sky again if it changed (realistic style only),
    * once changes have paused for SKY_SETTLE ms: on a large model it takes a
    * noticeable moment (~130 ms for pyramid50), so during a drag the shading
-   * stays as it was and catches up when the drag stops. Whether sky
-   * occlusion is on.
+   * stays as it was and catches up when the drag stops. While the sky turns
+   * with the view, the rough sky (a quarter of the directions) keeps up in
+   * the meantime, so what changes when it settles is only the detail.
+   * Whether sky occlusion is on.
    */
   private updateSky(): boolean {
-    if (this.style !== "realistic") return false;
+    if (this.style !== "realistic" || !this.skyShading) return false;
     const sphere = this.modelSphere();
     if (sphere.isEmpty()) return false;
     const now = performance.now();
@@ -751,8 +771,16 @@ export class Viewer {
       this.sky ??= new SkyOcclusion();
       this.sky.update(this.renderer, this.scene, sphere.center, sphere.radius, skyRadiance, this.skyTurn);
       this.skyDirty = false;
+      this.skyTurning = false;
       this.invalidate();
     } else if (this.skyDirty) {
+      const rough = this.skyRough;
+      if (this.sky && this.skyTurning && now - rough.at >= rough.every) {
+        this.sky.update(this.renderer, this.scene, sphere.center, sphere.radius, skyRadiance, this.skyTurn, true);
+        const done = performance.now();
+        rough.every = Math.max(SKY_ROUGH_EVERY, 4 * (done - now));
+        rough.at = done;
+      }
       this.invalidate(); // keep drawing until it is redrawn
     }
     return this.sky !== null;
@@ -846,6 +874,14 @@ export class Viewer {
     this.resetHistory();
     // Compile the new materials now rather than stalling the next frame.
     this.renderer.compile(this.scene, this.camera);
+  }
+
+  /** Sky shading (realistic renderer): hollows and overhangs darkened by how little sky they see. */
+  setSkyShading(on: boolean) {
+    if (on === this.skyShading) return;
+    this.skyShading = on;
+    this.skyDirty = true; // the model may have changed while it was off
+    this.invalidate();
   }
 
   /** Subsurface scattering in light-coloured plastic (realistic renderer). */
@@ -1347,13 +1383,20 @@ export class Viewer {
   }
 
   /**
-   * Turns the sky occlusion to the light, once it has turned more than a
-   * degree: drawn again once the view stops turning (see updateSky).
+   * Turns the sky occlusion with the light, once its overhead has tilted
+   * more than SKY_TURN_STEP: turning round the vertical changes nothing, as
+   * the sky is the same all the way round. See updateSky.
    */
   private turnSky() {
-    if (this.skyTurn.angleTo(this.lightTurn) < Math.PI / 180) return;
-    this.skyTurn.copy(this.lightTurn);
+    const up = WORLD_UP.clone().applyQuaternion(this.lightTurn);
+    // Still turning, however slowly: the full sky waits until it stops.
+    if (this.skyTurning && up.angleTo(this.skyTurnedTo) > 1e-5) this.skyChangedAt = performance.now();
+    this.skyTurnedTo.copy(up);
+    if (up.angleTo(this.skyUp) < SKY_TURN_STEP) return;
+    this.skyUp.copy(up);
+    this.skyTurn.setFromUnitVectors(WORLD_UP, up);
     this.skyDirty = true;
+    this.skyTurning = true;
     this.skyChangedAt = performance.now();
   }
 

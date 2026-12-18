@@ -88,3 +88,18 @@ test("a hollow under the model is shaded from the sky; an open face is not", asy
   expect(hollow[0]).toBeLessThan(open[0]);
   expect(errors).toEqual([]);
 });
+
+test("Render > Sky shading turns the sky shading off and on", async ({ page }) => {
+  const errors = await openModel(page, "duck", "realistic");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const skyOn = () => page.evaluate(() => (window as any).brickedStore.editor.viewer.updateSky() as boolean);
+  expect(await skyOn()).toBe(true);
+  await page.locator(".dv-tab", { hasText: /^Render$/ }).click();
+  const box = page.getByRole("checkbox", { name: /Sky shading/ });
+  await expect(box).toBeChecked();
+  await box.uncheck();
+  await expect.poll(skyOn).toBe(false);
+  await box.check();
+  await expect.poll(skyOn).toBe(true);
+  expect(errors).toEqual([]);
+});

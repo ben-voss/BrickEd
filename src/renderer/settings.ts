@@ -30,6 +30,8 @@ export interface ViewSettings {
   shadows: boolean;
   reflections: boolean;
   subsurface: boolean;
+  /** Sky shading (realistic only): hollows and overhangs darker for the sky they don't see. */
+  skyShading: boolean;
   /** Baseplate colour code, or null for no ground (realistic only). */
   ground: number | null;
   /** The sun's brightness (realistic only): 1 = the original soft light; more gives highlights that bloom. */
@@ -75,6 +77,7 @@ export const DEFAULTS: Readonly<Settings> = {
     shadows: true,
     reflections: true,
     subsurface: true,
+    skyShading: true,
     ground: null, // no ground (GROUND_COLOURS in stores/view.ts lists the baseplates)
     sunBrightness: 1.5,
     lightFollowsView: true,
@@ -135,6 +138,7 @@ const CHECKS: { [K in Key]: Settings[K] extends object ? Record<keyof Settings[K
     shadows: isBool,
     reflections: isBool,
     subsurface: isBool,
+    skyShading: isBool,
     ground: (v) => v === null || isNumber(v),
     sunBrightness: isPositive,
     lightFollowsView: isBool,
