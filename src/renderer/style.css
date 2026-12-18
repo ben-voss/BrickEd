@@ -73,6 +73,12 @@ button:disabled {
   opacity: 0.45;
 }
 
+/* Selected text, in a text box or anywhere: white on a dark accent (the browser's own is pale on this theme's pale text). */
+::selection {
+  color: #fff;
+  background: rgb(36, 110, 112);
+}
+
 input:focus,
 select:focus,
 button:focus-visible {
