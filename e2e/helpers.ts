@@ -71,3 +71,9 @@ export function command(page: Page, name: string) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return page.evaluate((c) => (window as any).brickedStore.command(c), name);
 }
+
+/** Chooses a category (or "Category/group") in the part library's category dropdown. */
+export async function chooseCategory(page: Page, value: string) {
+  await page.locator(".library").getByRole("combobox", { name: "Category" }).click();
+  await page.getByRole("listbox", { name: "Category" }).locator(`[data-value="${value}"]`).click();
+}

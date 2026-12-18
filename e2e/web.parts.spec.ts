@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, type Page } from "@playwright/test";
-import { compareImages, openModel } from "./helpers.ts";
+import { chooseCategory, compareImages, openModel } from "./helpers.ts";
 
 /** Thumbnails of the rows on screen in the parts panel: [finished, total]. */
 const onScreen = (page: Page) =>
@@ -21,7 +21,7 @@ test("parts panel draws thumbnails of the parts on screen, in the current colour
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
   await page.locator(".library").getByRole("radio", { name: "Grid" }).click();
-  await page.locator(".library select").selectOption("Brick");
+  await chooseCategory(page, "Brick");
 
   await expect
     .poll(
@@ -183,7 +183,7 @@ test("a part's tooltip: description, file and category, BrickLink's number, its 
   const data = await (await page.request.get("/api/rebrickable/data")).json();
   const colours: number = data.partColours[number.toLowerCase()].length;
 
-  await page.locator(".library select").first().selectOption("All categories");
+  await chooseCategory(page, "All categories");
   await page.locator(".library input[type=search]").fill(number);
   const item = page.locator(".results li", { has: page.locator(".num", { hasText: new RegExp(`^${number}$`, "i") }) });
   await expect(item).toBeVisible();
@@ -202,23 +202,24 @@ test("a part's tooltip: description, file and category, BrickLink's number, its 
 
 test("big categories split into groups; a new category starts at the top; a part picked elsewhere is shown", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
-  const select = page.locator(".library select");
+  const select = page.locator(".library").getByRole("combobox", { name: "Category" });
   const results = page.locator(".library .results");
   await page.locator(".library").getByRole("radio", { name: "Text" }).click();
 
   // Brick has groups: Plain, Modified, Printed… Plain lists no printed bricks.
-  const options = await select.locator("option").allTextContents();
-  expect(options).toContain("Brick");
-  expect(options.map((o) => o.trim())).toEqual(expect.arrayContaining(["Brick – Plain", "Brick – Modified", "Brick – Printed"]));
-  await select.selectOption("Brick/Plain");
+  await select.click();
+  const options = await page.getByRole("listbox", { name: "Category" }).getByRole("option").allTextContents();
+  await page.keyboard.press("Escape");
+  expect(options.map((o) => o.trim())).toEqual(expect.arrayContaining(["Brick", "Brick – Plain", "Brick – Modified", "Brick – Printed"]));
+  await chooseCategory(page, "Brick/Plain");
   await expect(results.locator("li").first()).toBeVisible();
   expect((await results.locator(".desc").allTextContents()).some((d) => /pattern|sticker/i.test(d))).toBe(false);
 
   // Scrolled down, then another category: back at the top.
-  await select.selectOption("Brick");
+  await chooseCategory(page, "Brick");
   await results.evaluate((el) => (el.scrollTop = el.scrollHeight));
   expect(await results.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-  await select.selectOption("Plate");
+  await chooseCategory(page, "Plate");
   await expect.poll(() => results.evaluate((el) => el.scrollTop)).toBe(0);
 
   // Selecting a brick in the model picks it, and the panel goes to its category and scrolls to it.
@@ -226,7 +227,7 @@ test("big categories split into groups; a new category starts at the top; a part
   await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.4);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const file = await page.evaluate(() => (window as any).brickedStore.editor.selectedRefs()[0].file as string);
-  await expect(select).toHaveValue("Brick");
+  await expect(select).toHaveText("Brick");
   const picked = results.locator("li.picked");
   await expect(picked).toBeVisible();
   expect((await picked.locator(".num").textContent())!.toLowerCase()).toBe(file.replace(/\.dat$/i, "").toLowerCase());
@@ -234,9 +235,54 @@ test("big categories split into groups; a new category starts at the top; a part
   expect(errors).toEqual([]);
 });
 
+test("typing in the category dropdown finds the category, at the top of the list with its groups below", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const select = page.locator(".library").getByRole("combobox", { name: "Category" });
+  const list = page.getByRole("listbox", { name: "Category" });
+  /** The highlighted entry, and how far it is from the top of the list. */
+  const found = () =>
+    list.evaluate((l) => {
+      const id = document.querySelector('[role="combobox"][aria-label="Category"]')!.getAttribute("aria-activedescendant");
+      const el = document.getElementById(id!)!;
+      return { text: el.textContent!.trim(), fromTop: el.getBoundingClientRect().top - l.getBoundingClientRect().top };
+    });
+
+  // Typing with it closed opens it on the match.
+  await select.focus();
+  await page.keyboard.type("brick");
+  await expect(list).toBeVisible();
+  await expect.poll(async () => (await found()).text).toBe("Brick");
+  expect((await found()).fromTop).toBeLessThan(10);
+  // Its groups follow it, in sight.
+  await expect(list.getByRole("option", { name: "Brick – Plain" })).toBeInViewport();
+
+  // After a pause, a new search; Enter chooses it.
+  await page.waitForTimeout(900);
+  await page.keyboard.type("plate");
+  await expect.poll(async () => (await found()).text).toBe("Plate");
+  expect((await found()).fromTop).toBeLessThan(10);
+  // The letters were the dropdown's, not the 3D view's shortcuts (P picks a pivot point).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).brickedStore.editor.viewer.pickingPoint)).toBe(false);
+  await page.keyboard.press("ArrowDown");
+  const next = (await found()).text;
+  expect(next).toMatch(/^Plate – /);
+  await page.keyboard.press("Enter");
+  await expect(list).toBeHidden();
+  await expect(select).toHaveText(next);
+
+  // Esc closes without choosing.
+  await select.click();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(select).toHaveText(next);
+  expect(errors).toEqual([]);
+});
+
 test("a part dragged from the panel shows only the part: its picture, not its row", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
-  await page.locator(".library select").selectOption("Brick");
+  await chooseCategory(page, "Brick");
   const row = page.locator(".library .results li").first();
   // Pressing a part gets its picture ready for the drag.
   await row.dispatchEvent("pointerdown");

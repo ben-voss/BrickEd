@@ -16,6 +16,7 @@ and [links](https://example.com) in them.
   it back the right way up.
 - Clone, in the Model Tree's menu for a submodel: that copy becomes a submodel of its own, to change apart from the
   others.
+- Typing in the Parts panel's category list puts the first match at the top, with its groups below it.
 
 ## 0.2.0-beta
 

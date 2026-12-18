@@ -13,6 +13,7 @@ import { useSetting } from "../settings";
 import { categoryTree } from "../partCategories";
 import { openContextMenu } from "../contextMenu";
 import PartThumb from "../components/PartThumb.vue";
+import CategorySelect, { type CategoryOption } from "../components/CategorySelect.vue";
 import { AlignLeft, ArchiveX, LayoutGrid, List, ShieldAlert } from "lucide-vue-next";
 
 /**
@@ -47,6 +48,14 @@ function setView(v: View) {
 
 /** The categories, with the groups big ones are split into (partCategories.ts). */
 const tree = computed(() => categoryTree(library.index));
+/** The category dropdown's entries: all, then each category followed by its groups. */
+const categoryOptions = computed((): CategoryOption[] => [
+  { value: ALL, label: ALL, group: false },
+  ...tree.value.tree.flatMap((c) => [
+    { value: c.value, label: c.name, group: false },
+    ...c.groups.map((g) => ({ value: g.value, label: `${c.name} – ${g.name}`, group: true })),
+  ]),
+]);
 
 const results = computed(() => {
   const q = search.value.trim().toLowerCase();
@@ -176,10 +185,6 @@ function partTip(p: PartInfo): string {
 
 const openSettings = () => window.dispatchEvent(new CustomEvent("bricked:settings", { detail: "library" }));
 
-function onCategory(e: Event) {
-  category.value = (e.target as HTMLSelectElement).value;
-}
-
 function onDragStart(e: DragEvent, p: PartInfo) {
   // No model open (the Start page): nowhere to drop it.
   if (!store.editor) return e.preventDefault();
@@ -213,13 +218,7 @@ function addToView(p: PartInfo) {
   <div class="panel library">
     <div class="controls">
       <div class="row">
-        <select :value="category" @change="onCategory">
-          <option :value="ALL">{{ ALL }}</option>
-          <template v-for="c in tree.tree" :key="c.value">
-            <option :value="c.value">{{ c.name }}</option>
-            <option v-for="g in c.groups" :key="g.value" :value="g.value">&emsp;{{ c.name }} – {{ g.name }}</option>
-          </template>
-        </select>
+        <CategorySelect v-model="category" :options="categoryOptions" label="Category" />
         <button
           class="toggle"
           :class="{ on: showUnofficial }"
@@ -301,8 +300,7 @@ function addToView(p: PartInfo) {
   align-items: stretch;
   gap: 4px;
 }
-.row input,
-.row select {
+.row input {
   flex: 1;
   width: 0; /* shrink to the space left, not the input's natural width */
 }
