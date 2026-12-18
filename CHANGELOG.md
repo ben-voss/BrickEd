@@ -10,9 +10,11 @@ The Start page shows the section for the running version (the version in package
 Unreleased to the new version. Each section takes paragraphs, `###` headings and `-` lists, with **bold**, `code`
 and [links](https://example.com) in them.
 
-## Unreleased
+## 0.2.0-beta
 
-- A Start page, with the files opened lately, and these notes.
+A second beta, with a Start page and documents that reopen as they were left.
+
+- A Start page, with the files opened lately (each with a picture of the model), and these notes.
 - Documents open again as they were left: the Model Tree, hidden parts, the selection and the camera. A file changed
   since opens fresh.
 - The realistic style's light can follow the view, so the parts you're looking at don't sit in shadow as the model
