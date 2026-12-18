@@ -1,0 +1,42 @@
+<!--
+  Copyright (c) 2021-2026 Ben Voß
+  Licensed under the MIT License. See LICENCE in the project root.
+  SPDX-License-Identifier: MIT
+-->
+
+# Release notes
+
+The Start page shows the section for the running version (the version in package.json). Before a release, rename
+Unreleased to the new version. Each section takes paragraphs, `###` headings and `-` lists, with **bold**, `code`
+and [links](https://example.com) in them.
+
+## Unreleased
+
+- A Start page, with the files opened lately, and these notes.
+- Documents open again as they were left: the Model Tree, hidden parts, the selection and the camera. A file changed
+  since opens fresh.
+- The realistic style's light can follow the view, so the parts you're looking at don't sit in shadow as the model
+  turns.
+- Sky shading can be switched off in the Render panel, and keeps up as the view turns.
+- Moving parts to the top or bottom of a step scrolls the Model Tree to them.
+- Selected text is readable when renaming a step.
+
+## 0.1.0-beta
+
+The first beta of BrickEd. Expect rough edges, and please report problems in
+[Issues](https://github.com/ben-voss/BrickEd/issues).
+
+### Highlights
+
+- More than 20,000 parts from the LDraw library: studs snap onto studs, and parts that would collide are flagged.
+- Smooth with models of tens of thousands of bricks.
+- One switch from a clean editing style to a realistic one, with soft shadows and reflections.
+- Steps and submodels, arranged in the Model Tree.
+- Parts lists and BrickLink Wanted Lists. Opens and saves BrickLink Studio files, and exports to Blender and other 3D
+  programs.
+
+### Getting started
+
+- BrickEd doesn't include a parts library. Download `complete.zip` from the
+  [LDraw parts library](https://library.ldraw.org/), and choose the folder it's in in **Settings › Library**.
+- **Help › BrickEd Help** shows how to find your way around.

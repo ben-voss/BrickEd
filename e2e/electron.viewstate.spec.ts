@@ -26,7 +26,7 @@ async function launch(data: string): Promise<{ app: ElectronApplication; win: Pa
   delete env.LDRAW_LIBRARY;
   const app = await electron.launch({ args: ["."], cwd: root, env });
   const win = await app.firstWindow();
-  await win.waitForFunction(() => !!document.querySelector(".viewport canvas"));
+  await win.getByTestId("start-page").waitFor();
   return { app, win };
 }
 
@@ -65,9 +65,15 @@ test("a document reopens with what was selected, after the window closed", async
   expect(entries[0].key).toBe(file);
   expect(entries[0].state.selection.length).toBe(1);
 
+  // The Start page lists it: opened from there, it is as it was left.
   const second = await launch(data);
   try {
-    await open(second.app, second.win, file);
+    await second.win
+      .getByRole("list", { name: "Recent" })
+      .getByRole("button", { name: /^duck\.ldr/ })
+      .click();
+    await expect(second.win.getByRole("tablist", { name: "Documents" }).getByRole("tab")).toHaveText(["duck.ldr"], { timeout: 60_000 });
+    await second.win.waitForFunction(() => !document.querySelector(".overlay"), null, { timeout: 60_000 });
     await expect(second.win.locator(".tree li.selected")).toHaveCount(1);
   } finally {
     await second.app.close();

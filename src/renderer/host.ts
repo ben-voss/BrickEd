@@ -16,6 +16,7 @@ import {
 import { baseName, fillName } from "@shared/exportName";
 import type { PartColourData, RebrickableStatus } from "@shared/rebrickable";
 import { findViewState, putViewState, type ViewState, type ViewStateEntry } from "@shared/viewState";
+import { addRecent, recentKey, setThumbnail, validRecent, validThumbnail, type RecentFile } from "@shared/recent";
 
 /**
  * What the editor needs from its surroundings, for Electron and for the
@@ -59,6 +60,18 @@ export interface Host {
   getViewState(key: string, hash: string): Promise<ViewState | null>;
   /** Keeps how a file is left: in the app's data folder (Electron), or the browser's storage. */
   putViewState(entry: ViewStateEntry): void;
+  /** The files opened and saved lately, newest first (see shared/recent). */
+  recentFiles(): Promise<RecentFile[]>;
+  /** Notes a file opened or saved (the browser keeps its contents, having no path to read it from again). Its key in the list. */
+  addRecent(file: OpenedFile): string;
+  /** A picture of a recent file (an image data URL). */
+  setRecentThumbnail(key: string, thumbnail: string): void;
+  /** Reads a recent file again. Throws when it can't be had. */
+  openRecent(r: RecentFile): Promise<OpenedFile>;
+  /** Forgets a recent file, or all of them (no key). */
+  forgetRecent(key?: string): Promise<void>;
+  /** The recent files changed (in this window or, in Electron, another). */
+  onRecentChanged(handler: () => void): void;
 }
 
 /** Which Rebrickable data is in use, and whether it has been read yet. */
@@ -129,10 +142,14 @@ export async function listExamples(): Promise<ModelEntry[]> {
   return r.ok ? r.json() : [];
 }
 
-export async function readExample(entry: ModelEntry): Promise<OpenedFile> {
-  const r = await fetch(`${LIBRARY_BASE}model?id=${encodeURIComponent(entry.id)}`);
-  if (!r.ok) throw new Error(`Could not read ${entry.label}`);
-  return { path: null, name: entry.label.split("/").pop() ?? entry.label, text: await r.text() };
+export function readExample(entry: ModelEntry): Promise<OpenedFile> {
+  return readExampleById(entry.id, entry.label.split("/").pop() ?? entry.label);
+}
+
+async function readExampleById(id: string, name: string): Promise<OpenedFile> {
+  const r = await fetch(`${LIBRARY_BASE}model?id=${encodeURIComponent(id)}`);
+  if (!r.ok) throw new Error(`Couldn't read ${name}: it isn't in the library now.`);
+  return { path: null, name, text: await r.text(), example: id };
 }
 
 function electronHost(api: NonNullable<Window["bricked"]>): Host {
@@ -153,6 +170,130 @@ function electronHost(api: NonNullable<Window["bricked"]>): Host {
     onLibraryChanged: (h) => api.onLibraryChanged(h),
     getViewState: (key, hash) => api.getViewState(key, hash),
     putViewState: (entry) => api.putViewState(entry),
+    recentFiles: () => api.recentFiles(),
+    addRecent: (f) => {
+      api.addRecent(f.path, f.name, f.example);
+      return recentKey(f.path, f.name, f.example);
+    },
+    setRecentThumbnail: (key, thumbnail) => api.setRecentThumbnail(key, thumbnail),
+    openRecent: async (r) => {
+      if (r.example && !r.path) return readExampleById(r.example, r.name);
+      if (!r.path) throw new Error(`Couldn't open ${r.name}.`);
+      try {
+        return await api.readFile(r.path);
+      } catch {
+        throw new Error(`Couldn't open ${r.name}: it isn't at ${r.path} now.`);
+      }
+    },
+    forgetRecent: (key) => api.forgetRecent(key),
+    onRecentChanged: (h) => api.onRecentChanged(h),
+  };
+}
+
+// ---- The browser's recent files ----
+// The list is in localStorage; the files themselves (which the browser can't read again
+// from a path) in IndexedDB, as they can be large. Examples are read from the library.
+
+const WEB_RECENT = "bricked.recent";
+const RECENT_DB = "bricked-recent";
+const RECENT_STORE = "files";
+
+interface StoredFile {
+  text: string;
+  data?: Uint8Array;
+}
+
+function webRecentList(): RecentFile[] {
+  try {
+    return validRecent(JSON.parse(localStorage.getItem(WEB_RECENT) ?? "[]"));
+  } catch {
+    return [];
+  }
+}
+
+function setWebRecentList(list: RecentFile[]) {
+  try {
+    localStorage.setItem(WEB_RECENT, JSON.stringify(list));
+  } catch {
+    // Storage full or off: the Start page lists what it can.
+  }
+}
+
+let recentDb: Promise<IDBDatabase> | null = null;
+function openRecentDb(): Promise<IDBDatabase> {
+  return (recentDb ??= new Promise((resolve, reject) => {
+    const req = indexedDB.open(RECENT_DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(RECENT_STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  }));
+}
+
+/** Runs one request on the files' store, resolving to its result. */
+async function recentStore<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const db = await openRecentDb();
+  return new Promise((resolve, reject) => {
+    const req = f(db.transaction(RECENT_STORE, mode).objectStore(RECENT_STORE));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function webRecent() {
+  const handlers: (() => void)[] = [];
+  const changed = () => handlers.forEach((h) => h());
+  return {
+    recentFiles: async (): Promise<RecentFile[]> => {
+      const list = webRecentList();
+      const stored = new Set(await recentStore("readonly", (s) => s.getAllKeys()).catch(() => [] as IDBValidKey[]));
+      return list.map((r) => (!r.example && !stored.has(r.key) ? { ...r, missing: true } : r));
+    },
+    addRecent: (f: OpenedFile): string => {
+      const key = recentKey(null, f.name, f.example);
+      const entry: RecentFile = { key, name: f.name, path: null, at: Date.now() };
+      if (f.example) entry.example = f.example;
+      const before = webRecentList();
+      const after = addRecent(before, entry);
+      setWebRecentList(after);
+      const dropped = before.filter((r) => !after.some((a) => a.key === r.key)).map((r) => r.key);
+      void (async () => {
+        try {
+          if (!f.example) {
+            const file: StoredFile = f.data ? { text: "", data: f.data } : { text: f.text };
+            await recentStore("readwrite", (s) => s.put(file, key));
+          }
+          for (const k of dropped) await recentStore("readwrite", (s) => s.delete(k));
+        } catch {
+          // Storage full or off: the file is listed, and says it can't be opened.
+        }
+        changed();
+      })();
+      return key;
+    },
+    setRecentThumbnail: (key: string, thumbnail: string) => {
+      if (!validThumbnail(thumbnail)) return;
+      setWebRecentList(setThumbnail(webRecentList(), key, thumbnail));
+      changed();
+    },
+    openRecent: async (r: RecentFile): Promise<OpenedFile> => {
+      if (r.example) return readExampleById(r.example, r.name);
+      const file = await recentStore<StoredFile | undefined>("readonly", (s) => s.get(r.key)).catch(() => undefined);
+      if (!file) throw new Error(`Couldn't open ${r.name}: the browser no longer has it. Open it from its file again.`);
+      return file.data ? { path: null, name: r.name, text: "", data: file.data } : { path: null, name: r.name, text: file.text };
+    },
+    forgetRecent: async (key?: string) => {
+      const list = webRecentList();
+      const gone = key === undefined ? list.map((r) => r.key) : [key];
+      setWebRecentList(list.filter((r) => !gone.includes(r.key)));
+      try {
+        if (key === undefined) await recentStore("readwrite", (s) => s.clear());
+        else await recentStore("readwrite", (s) => s.delete(key));
+      } catch {
+        // Nothing kept.
+      }
+      changed();
+    },
+    onRecentChanged: (h: () => void) => void handlers.push(h),
   };
 }
 
@@ -243,6 +384,7 @@ function webHost(): Host {
         // Storage full or off: the file opens as it would anyway.
       }
     },
+    ...webRecent(),
   };
 }
 

@@ -65,6 +65,8 @@ export interface Settings {
   partsView: "grid" | "list" | "text";
   /** Export Image's Transparent background. */
   imageTransparent: boolean;
+  /** The version whose release notes the Start page was told not to show ("" for none): a new version's show again. */
+  releaseNotesHidden: string;
 }
 
 export const DEFAULTS: Readonly<Settings> = {
@@ -98,6 +100,7 @@ export const DEFAULTS: Readonly<Settings> = {
   partsCategory: "Brick",
   partsView: "grid",
   imageTransparent: false,
+  releaseNotesHidden: "",
 };
 
 type Key = keyof Settings;
@@ -113,6 +116,7 @@ const STORAGE: Record<Key, string> = {
   partsCategory: "bricked.library.category",
   partsView: "bricked.library.view",
   imageTransparent: "bricked.image.transparent",
+  releaseNotesHidden: "bricked.start.notesHidden",
 };
 
 // ---- What a saved value may be -------------------------------------------------------
@@ -158,6 +162,7 @@ const CHECKS: { [K in Key]: Settings[K] extends object ? Record<keyof Settings[K
   partsCategory: isText,
   partsView: oneOf("grid", "list", "text"),
   imageTransparent: isBool,
+  releaseNotesHidden: (v) => typeof v === "string",
 };
 
 /** A stored string as a value: JSON, or as earlier versions wrote some (a bare word; on/off or 1/0 for switches). */

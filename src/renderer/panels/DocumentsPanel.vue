@@ -5,15 +5,17 @@
 -->
 
 <script setup lang="ts">
-import { Plus, X } from "lucide-vue-next";
+import { House, Plus, X } from "lucide-vue-next";
 import DocumentViews from "../components/DocumentViews.vue";
+import StartPage from "../components/StartPage.vue";
 import StepBar from "../components/StepBar.vue";
-import { useEditorStore } from "../stores/editor";
+import { START_TAB, useEditorStore } from "../stores/editor";
 import { cmdKey, openContextMenu } from "../contextMenu";
 
 /**
  * The open documents: a tab each, and the one in front's 3D views. Documents
- * behind keep their views (and cameras) as they were.
+ * behind keep their views (and cameras) as they were. The Start page has a
+ * tab of its own, first, while it is open.
  */
 const store = useEditorStore();
 const mod = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl+";
@@ -21,6 +23,13 @@ const mod = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl+";
 /** Right-click a tab (its pointerdown has brought it to the front): save or close it, or the others. */
 function tabMenu(id: string, e: MouseEvent) {
   store.activateDoc(id);
+  if (id === START_TAB) {
+    return openContextMenu(e, [
+      { label: "Close", run: () => void store.closeDocument(id) },
+      "-",
+      { label: "New Document", run: () => store.command("new") },
+    ]);
+  }
   const others = store.tabs.filter((t) => t.id !== id).map((t) => t.id);
   openContextMenu(e, [
     { label: "Save", shortcut: cmdKey("S"), run: () => store.command("save") },
@@ -48,13 +57,14 @@ function tabMenu(id: string, e: MouseEvent) {
         :key="t.id"
         class="tab"
         role="tab"
-        :class="{ on: t.id === store.activeDocId }"
         :aria-selected="t.id === store.activeDocId"
+        :class="{ on: t.id === store.activeDocId, start: t.start }"
         :title="t.path ?? t.name"
         @pointerdown="store.activateDoc(t.id)"
         @auxclick.prevent="$event.button === 1 && store.closeDocument(t.id)"
         @contextmenu="tabMenu(t.id, $event)"
       >
+        <House v-if="t.start" class="icon" :size="13" aria-hidden="true" />
         <span class="name">{{ t.name }}</span>
         <span v-if="t.dirty" class="dot" title="Unsaved changes">●</span>
         <button
@@ -70,6 +80,9 @@ function tabMenu(id: string, e: MouseEvent) {
       <button class="new" aria-label="New document" :title="`New document`" @click="store.command('new')"><Plus :size="15" /></button>
     </div>
     <div class="bodies">
+      <div v-if="store.startOpen" v-show="store.startShown" class="body">
+        <StartPage />
+      </div>
       <div v-for="d in store.docs" v-show="d.id === store.activeDocId" :key="d.id" class="body" :data-doc="d.id">
         <DocumentViews :doc="d" />
       </div>
@@ -116,6 +129,10 @@ function tabMenu(id: string, e: MouseEvent) {
 }
 .dot {
   font-size: 9px;
+}
+.icon {
+  flex: none;
+  color: var(--accent);
 }
 .close,
 .new {

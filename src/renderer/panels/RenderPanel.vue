@@ -6,12 +6,17 @@
 
 <script setup lang="ts">
 import RenderSettings from "../components/RenderSettings.vue";
+import { useEditorStore } from "../stores/editor";
 
 /** The render settings as a panel; the Settings dialog shows the same, with descriptions. */
+const store = useEditorStore();
 </script>
 
 <template>
   <div class="panel render">
-    <RenderSettings />
+    <p v-if="!store.editor" class="muted">No model is open.</p>
+    <template v-else>
+      <RenderSettings />
+    </template>
   </div>
 </template>

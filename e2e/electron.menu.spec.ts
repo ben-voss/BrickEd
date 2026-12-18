@@ -26,7 +26,7 @@ test("File > Open Example in the native menu", async () => {
   const app = await electron.launch({ args: ["."], cwd: root, env });
   try {
     const win = await app.firstWindow();
-    await win.waitForFunction(() => !!document.querySelector(".viewport canvas"));
+    await win.getByTestId("start-page").waitFor();
 
     // The library's own examples: click the first.
     const name = await app.evaluate(({ Menu }) => {

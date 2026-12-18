@@ -4,6 +4,7 @@
 
 import type { PanelCommand } from "./panels";
 import type { RebrickableStatus } from "./rebrickable";
+import type { RecentFile } from "./recent";
 import type { ViewState, ViewStateEntry } from "./viewState";
 
 /**
@@ -69,6 +70,7 @@ export type MenuCommand =
   | "help"
   | "help-keys"
   | "about"
+  | "start-page"
   | PanelCommand;
 
 /** Whether a menu command can act now (and, for a setting, whether it is on). */
@@ -87,6 +89,8 @@ export interface OpenedFile {
   /** The file's text; empty for a binary file (a Studio .io), whose bytes are in `data`. */
   text: string;
   data?: Uint8Array;
+  /** The library model's id, for an example opened from the library. */
+  example?: string;
 }
 
 /** The window's title and file: those of its active document. */
@@ -148,6 +152,16 @@ export interface BrickedApi {
   getViewState(key: string, hash: string): Promise<ViewState | null>;
   /** Keeps how a file is left. */
   putViewState(entry: ViewStateEntry): void;
+  /** The files opened and saved lately, newest first (see shared/recent). */
+  recentFiles(): Promise<RecentFile[]>;
+  /** Notes a file opened or saved: its path, or the library model it came from. */
+  addRecent(path: string | null, name: string, example?: string): void;
+  /** A picture of a recent file (an image data URL; see shared/recent). */
+  setRecentThumbnail(key: string, thumbnail: string): void;
+  /** Forgets a recent file, or all of them (no key). */
+  forgetRecent(key?: string): Promise<void>;
+  /** The recent files changed (in this window or another). */
+  onRecentChanged(handler: () => void): void;
 }
 
 /** Which LDraw library is in use: GET /api/library (POST { path } to change it). */
@@ -184,6 +198,11 @@ export const IPC = {
   rebrickableChanged: "rebrickable:changed",
   viewStateGet: "view-state:get",
   viewStatePut: "view-state:put",
+  recentList: "recent:list",
+  recentAdd: "recent:add",
+  recentForget: "recent:forget",
+  recentThumbnail: "recent:thumbnail",
+  recentChanged: "recent:changed",
 } as const;
 
 /**

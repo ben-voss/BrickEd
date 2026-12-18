@@ -54,14 +54,16 @@ test("each document has a tab, with its own views and layout", async ({ page }) 
   await expect(tabs(page)).toHaveText(["pyramid4.ldr"]);
   expect(await title(page)).toBe("pyramid4.ldr");
 
-  // Closing the last one leaves a new, empty document.
+  // Closing the last one leaves the Start page; closing that, a new, empty document.
   await page.getByRole("button", { name: "Close pyramid4.ldr" }).click();
+  await expect(tabs(page)).toHaveText(["Start"]);
+  await page.getByRole("button", { name: "Close Start" }).click();
   await expect(tabs(page)).toHaveText(["untitled.ldr"]);
 });
 
-test("opening a file replaces an untouched new document, and otherwise gets a tab", async ({ page }) => {
+test("opening a file replaces the Start page or an untouched new document, and otherwise gets a tab", async ({ page }) => {
   await page.goto("/");
-  await expect(tabs(page)).toHaveText(["untitled.ldr"]);
+  await expect(tabs(page)).toHaveText(["Start"]);
   const openExample = async (name: string) => {
     await page.getByRole("menuitem", { name: "File" }).click();
     await page.getByRole("menuitem", { name: "Open Example" }).hover();

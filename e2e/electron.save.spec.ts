@@ -34,7 +34,7 @@ test("open, edit and save in Electron", async ({}, info) => {
     const win = await app.firstWindow();
     const errors: string[] = [];
     win.on("pageerror", (e) => errors.push(e.message));
-    await win.waitForFunction(() => !!document.querySelector(".viewport canvas"));
+    await win.getByTestId("start-page").waitFor();
     // The parts panel draws thumbnails through the app:// protocol too.
     await expect(win.locator(".results .thumb.done").first()).toBeVisible({ timeout: 30_000 });
 

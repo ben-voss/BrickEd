@@ -63,44 +63,47 @@ async function exportAs(format: "csv" | "bricklink") {
 
 <template>
   <div class="panel partslist">
-    <div class="bar">
-      <select v-model="scope" aria-label="Parts list scope" @change="unmapped = []">
-        <option v-for="s in SCOPES" :key="s.value" :value="s.value">{{ s.label }}</option>
-      </select>
-      <span class="muted total" data-testid="parts-total">
-        {{ total.toLocaleString() }} {{ total === 1 ? "part" : "parts" }}, {{ entries.length }}
-        {{ entries.length === 1 ? "kind" : "kinds" }}
-      </span>
-    </div>
+    <p v-if="!store.editor" class="muted">No model is open.</p>
+    <template v-else>
+      <div class="bar">
+        <select v-model="scope" aria-label="Parts list scope" @change="unmapped = []">
+          <option v-for="s in SCOPES" :key="s.value" :value="s.value">{{ s.label }}</option>
+        </select>
+        <span class="muted total" data-testid="parts-total">
+          {{ total.toLocaleString() }} {{ total === 1 ? "part" : "parts" }}, {{ entries.length }}
+          {{ entries.length === 1 ? "kind" : "kinds" }}
+        </span>
+      </div>
 
-    <p v-if="!entries.length" class="muted">{{ empty }}</p>
-    <ul v-else class="rows" aria-label="Parts list">
-      <li v-for="e in entries" :key="`${e.part} ${e.color}`">
-        <button
-          type="button"
-          :data-part="e.part"
-          :data-color="e.color"
-          :title="`Select ${partNumber(e.part)} in ${colorName(library.colorOf(e.color), e.color)}`"
-          @click="store.editor?.selectPartAndColour(e.part, e.color)"
-          @contextmenu="rowMenu(e.part, e.color, $event)"
-        >
-          <span class="swatch" :style="{ background: cssColor(library.colorOf(e.color)) }" />
-          <span class="text">
-            <span class="desc">{{ library.describe(e.part) || partNumber(e.part) }}</span>
-            <span class="muted">{{ partNumber(e.part) }} · {{ colorName(library.colorOf(e.color), e.color) }}</span>
-          </span>
-          <span class="count">×{{ e.count }}</span>
-        </button>
-      </li>
-    </ul>
+      <p v-if="!entries.length" class="muted">{{ empty }}</p>
+      <ul v-else class="rows" aria-label="Parts list">
+        <li v-for="e in entries" :key="`${e.part} ${e.color}`">
+          <button
+            type="button"
+            :data-part="e.part"
+            :data-color="e.color"
+            :title="`Select ${partNumber(e.part)} in ${colorName(library.colorOf(e.color), e.color)}`"
+            @click="store.editor?.selectPartAndColour(e.part, e.color)"
+            @contextmenu="rowMenu(e.part, e.color, $event)"
+          >
+            <span class="swatch" :style="{ background: cssColor(library.colorOf(e.color)) }" />
+            <span class="text">
+              <span class="desc">{{ library.describe(e.part) || partNumber(e.part) }}</span>
+              <span class="muted">{{ partNumber(e.part) }} · {{ colorName(library.colorOf(e.color), e.color) }}</span>
+            </span>
+            <span class="count">×{{ e.count }}</span>
+          </button>
+        </li>
+      </ul>
 
-    <div class="bar exports">
-      <button type="button" :disabled="!entries.length" @click="exportAs('csv')">Export CSV…</button>
-      <button type="button" :disabled="!entries.length" @click="exportAs('bricklink')">BrickLink Wanted List…</button>
-    </div>
-    <p v-if="unmapped.length" class="muted note" role="status">
-      BrickLink has no match for {{ unmapped.join(", ") }}: those items were exported without a colour.
-    </p>
+      <div class="bar exports">
+        <button type="button" :disabled="!entries.length" @click="exportAs('csv')">Export CSV…</button>
+        <button type="button" :disabled="!entries.length" @click="exportAs('bricklink')">BrickLink Wanted List…</button>
+      </div>
+      <p v-if="unmapped.length" class="muted note" role="status">
+        BrickLink has no match for {{ unmapped.join(", ") }}: those items were exported without a colour.
+      </p>
+    </template>
   </div>
 </template>
 

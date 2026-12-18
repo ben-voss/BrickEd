@@ -38,7 +38,7 @@ test("Settings > Library switches the library, saves it, and redraws the open mo
     const win = await app.firstWindow();
     const errors: string[] = [];
     win.on("pageerror", (e) => errors.push(e.message));
-    await win.waitForFunction(() => !!document.querySelector(".viewport canvas"));
+    await win.getByTestId("start-page").waitFor();
 
     // Open a model and change it, so we can see it survive the switch.
     const text = fs.readFileSync(path.join(shared, "models/train.ldr"), "utf8");
@@ -86,7 +86,7 @@ test("Settings > Library switches the library, saves it, and redraws the open mo
   const again = await electron.launch({ args: ["."], cwd: root, env });
   try {
     const win = await again.firstWindow();
-    await win.waitForFunction(() => !!document.querySelector(".viewport canvas"));
+    await win.getByTestId("start-page").waitFor();
     const status = await win.evaluate(() => fetch("/api/library").then((r) => r.json()));
     expect(status).toMatchObject({ path: other, saved: other });
   } finally {
@@ -124,7 +124,7 @@ test("Settings > Rebrickable data: the shipped copy is read at startup; a freshe
   const app = await electron.launch({ args: ["."], cwd: root, env });
   try {
     const win = await app.firstWindow();
-    await win.waitForFunction(() => !!document.querySelector(".viewport canvas"));
+    await win.getByTestId("start-page").waitFor();
     const data = () => win.evaluate(() => fetch("/api/rebrickable/data").then((r) => r.json()));
     // The shipped copy: a 2 x 4 brick in many colours, summarised beside the settings.
     expect((await data()).partColours["3001"].length).toBeGreaterThan(20);

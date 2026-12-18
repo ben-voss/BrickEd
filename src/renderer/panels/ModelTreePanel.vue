@@ -672,177 +672,184 @@ const dropClass = (row: Row) => (dropAt.value?.key === row.key ? `drop-${dropAt.
 
 <template>
   <div class="panel tree">
-    <div class="header">
-      <strong>{{ store.title }}</strong>
-      <span class="muted count">{{ topCount }} items</span>
-      <button class="fold" aria-label="Unfold all steps" title="Unfold every step" @click="foldAll(false)">
-        <ChevronsUpDown :size="15" />
-      </button>
-      <button class="fold" aria-label="Fold all steps" title="Fold every step away, showing only their headers" @click="foldAll(true)">
-        <ChevronsDownUp :size="15" />
-      </button>
-    </div>
-    <div class="actions">
-      <button class="new" title="A new, empty submodel, placed in the model and opened for editing" @click="store.command('submodel-new')">
-        <Plus :size="14" /> New submodel
-      </button>
-      <button
-        class="new"
-        :disabled="store.selection.length === 0"
-        :title="`Move the selected parts into a new submodel (${mod}G)`"
-        @click="store.command('submodel-from-selection')"
-      >
-        From selection
-      </button>
-      <button
-        class="new"
-        :disabled="store.selectedSubmodels === 0"
-        :title="`Replace the selected submodel copies with their parts (⇧${mod}G)`"
-        @click="store.command('submodel-inline')"
-      >
-        Inline
-      </button>
-    </div>
-    <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
-    <p v-if="rows.length === 0" class="muted empty">The model is empty. Drag parts in from the part library.</p>
-    <div ref="scroller" class="scroller" @scroll="onScroll" @contextmenu="listMenu">
-      <div class="spacer" :style="{ height: `${rows.length * ROW}px` }">
-        <ul aria-label="Model tree" :style="{ transform: `translateY(${first * ROW}px)` }">
-          <template v-for="row in visible" :key="row.key">
-            <li
-              v-if="row.kind === 'step'"
-              class="step"
-              :class="[{ current: row.current, inner: !row.top }, dropClass(row)]"
-              :style="{ paddingLeft: `${8 + row.depth * 14}px` }"
-              :title="row.current ? 'Show every step' : `Show the model up to step ${row.step}`"
-              @click="clickStep(row)"
-              @contextmenu="stepMenu(row, $event)"
-              @dragover="dragOver(row, $event)"
-              @dragleave="dropAt?.key === row.key && (dropAt = null)"
-              @drop="drop(row, $event)"
-            >
-              <span
-                class="twisty"
-                :title="row.collapsed ? 'Show this step\'s parts' : 'Fold this step\'s parts away'"
-                :aria-label="row.collapsed ? `Unfold step ${row.step}` : `Fold step ${row.step}`"
-                :aria-expanded="!row.collapsed"
-                role="button"
-                @click.stop="toggleStep(row)"
-                ><ChevronRight v-if="row.collapsed" :size="16" /><ChevronDown v-else :size="16"
-              /></span>
-              <span class="label">Step {{ row.label }}</span>
-              <span v-if="row.collapsed" class="folded">{{ row.parts === 1 ? "1 part" : `${row.parts} parts` }}</span>
-              <button
-                class="delete step-delete"
-                :title="stepDeleteTitle(row)"
-                :aria-label="`Delete step ${row.label}`"
-                @click.stop="store.editor?.deleteStep(row.step)"
-                @dblclick.stop
+    <p v-if="!store.editor" class="muted empty">No model is open.</p>
+    <template v-else>
+      <div class="header">
+        <strong>{{ store.title }}</strong>
+        <span class="muted count">{{ topCount }} items</span>
+        <button class="fold" aria-label="Unfold all steps" title="Unfold every step" @click="foldAll(false)">
+          <ChevronsUpDown :size="15" />
+        </button>
+        <button class="fold" aria-label="Fold all steps" title="Fold every step away, showing only their headers" @click="foldAll(true)">
+          <ChevronsDownUp :size="15" />
+        </button>
+      </div>
+      <div class="actions">
+        <button
+          class="new"
+          title="A new, empty submodel, placed in the model and opened for editing"
+          @click="store.command('submodel-new')"
+        >
+          <Plus :size="14" /> New submodel
+        </button>
+        <button
+          class="new"
+          :disabled="store.selection.length === 0"
+          :title="`Move the selected parts into a new submodel (${mod}G)`"
+          @click="store.command('submodel-from-selection')"
+        >
+          From selection
+        </button>
+        <button
+          class="new"
+          :disabled="store.selectedSubmodels === 0"
+          :title="`Replace the selected submodel copies with their parts (⇧${mod}G)`"
+          @click="store.command('submodel-inline')"
+        >
+          Inline
+        </button>
+      </div>
+      <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+      <p v-if="rows.length === 0" class="muted empty">The model is empty. Drag parts in from the part library.</p>
+      <div ref="scroller" class="scroller" @scroll="onScroll" @contextmenu="listMenu">
+        <div class="spacer" :style="{ height: `${rows.length * ROW}px` }">
+          <ul aria-label="Model tree" :style="{ transform: `translateY(${first * ROW}px)` }">
+            <template v-for="row in visible" :key="row.key">
+              <li
+                v-if="row.kind === 'step'"
+                class="step"
+                :class="[{ current: row.current, inner: !row.top }, dropClass(row)]"
+                :style="{ paddingLeft: `${8 + row.depth * 14}px` }"
+                :title="row.current ? 'Show every step' : `Show the model up to step ${row.step}`"
+                @click="clickStep(row)"
+                @contextmenu="stepMenu(row, $event)"
+                @dragover="dragOver(row, $event)"
+                @dragleave="dropAt?.key === row.key && (dropAt = null)"
+                @drop="drop(row, $event)"
               >
-                <X :size="13" />
-              </button>
-            </li>
-            <li v-else-if="row.kind === 'unused' && !row.subKey" class="section muted" @contextmenu.prevent.stop>{{ row.name }}</li>
-            <li
-              v-else
-              class="part"
-              :data-id="row.kind === 'part' && row.top ? row.id : undefined"
-              :data-key="row.subKey ?? undefined"
-              :class="[rowClass(row), dropClass(row)]"
-              :style="{ paddingLeft: `${8 + row.depth * 14}px` }"
-              :draggable="row.kind === 'part' && row.top"
-              @click="row.kind === 'part' && click(row, $event)"
-              @contextmenu="row.kind === 'part' ? partMenu(row, $event) : unusedMenu(row, $event)"
-              @dblclick="row.kind === 'part' && row.submodel && store.editor?.setContext([...row.parent, row.id], [])"
-              @dragstart="row.kind === 'part' && dragStart(row, $event)"
-              @dragover="dragOver(row, $event)"
-              @dragleave="dropAt?.key === row.key && (dropAt = null)"
-              @drop="drop(row, $event)"
-              @dragend="dragEnd"
-            >
-              <template v-if="row.kind === 'part'">
                 <span
                   class="twisty"
-                  :role="row.submodel ? 'button' : undefined"
-                  :aria-label="row.submodel ? (expanded.has(row.key) ? `Close ${row.file}` : `Open ${row.file}`) : undefined"
-                  :aria-expanded="row.submodel ? expanded.has(row.key) : undefined"
-                  @click.stop="row.submodel && toggle(row)"
-                  ><template v-if="row.submodel"
-                    ><ChevronDown v-if="expanded.has(row.key)" :size="16" /><ChevronRight v-else :size="16" /></template
-                ></span>
-                <span
-                  class="swatch"
-                  :title="colorLabel(library.colorOf(row.color), row.color)"
-                  :style="{ background: cssColor(library.colorOf(row.color)) }"
+                  :title="row.collapsed ? 'Show this step\'s parts' : 'Fold this step\'s parts away'"
+                  :aria-label="row.collapsed ? `Unfold step ${row.step}` : `Fold step ${row.step}`"
+                  :aria-expanded="!row.collapsed"
+                  role="button"
+                  @click.stop="toggleStep(row)"
+                  ><ChevronRight v-if="row.collapsed" :size="16" /><ChevronDown v-else :size="16"
+                /></span>
+                <span class="label">Step {{ row.label }}</span>
+                <span v-if="row.collapsed" class="folded">{{ row.parts === 1 ? "1 part" : `${row.parts} parts` }}</span>
+                <button
+                  class="delete step-delete"
+                  :title="stepDeleteTitle(row)"
+                  :aria-label="`Delete step ${row.label}`"
+                  @click.stop="store.editor?.deleteStep(row.step)"
+                  @dblclick.stop
+                >
+                  <X :size="13" />
+                </button>
+              </li>
+              <li v-else-if="row.kind === 'unused' && !row.subKey" class="section muted" @contextmenu.prevent.stop>{{ row.name }}</li>
+              <li
+                v-else
+                class="part"
+                :data-id="row.kind === 'part' && row.top ? row.id : undefined"
+                :data-key="row.subKey ?? undefined"
+                :class="[rowClass(row), dropClass(row)]"
+                :style="{ paddingLeft: `${8 + row.depth * 14}px` }"
+                :draggable="row.kind === 'part' && row.top"
+                @click="row.kind === 'part' && click(row, $event)"
+                @contextmenu="row.kind === 'part' ? partMenu(row, $event) : unusedMenu(row, $event)"
+                @dblclick="row.kind === 'part' && row.submodel && store.editor?.setContext([...row.parent, row.id], [])"
+                @dragstart="row.kind === 'part' && dragStart(row, $event)"
+                @dragover="dragOver(row, $event)"
+                @dragleave="dropAt?.key === row.key && (dropAt = null)"
+                @drop="drop(row, $event)"
+                @dragend="dragEnd"
+              >
+                <template v-if="row.kind === 'part'">
+                  <span
+                    class="twisty"
+                    :role="row.submodel ? 'button' : undefined"
+                    :aria-label="row.submodel ? (expanded.has(row.key) ? `Close ${row.file}` : `Open ${row.file}`) : undefined"
+                    :aria-expanded="row.submodel ? expanded.has(row.key) : undefined"
+                    @click.stop="row.submodel && toggle(row)"
+                    ><template v-if="row.submodel"
+                      ><ChevronDown v-if="expanded.has(row.key)" :size="16" /><ChevronRight v-else :size="16" /></template
+                  ></span>
+                  <span
+                    class="swatch"
+                    :title="colorLabel(library.colorOf(row.color), row.color)"
+                    :style="{ background: cssColor(library.colorOf(row.color)) }"
+                  />
+                </template>
+                <input
+                  v-if="renaming?.row === row.key"
+                  ref="renameInput"
+                  v-model="draft"
+                  class="rename"
+                  :aria-label="`New name for ${renaming.name}`"
+                  :aria-invalid="!!problem"
+                  @click.stop
+                  @dblclick.stop
+                  @input="onRenameInput"
+                  @keydown.enter.prevent="commitRename"
+                  @keydown.esc.prevent.stop="cancelRename"
+                  @blur="problem ? cancelRename() : commitRename()"
                 />
-              </template>
-              <input
-                v-if="renaming?.row === row.key"
-                ref="renameInput"
-                v-model="draft"
-                class="rename"
-                :aria-label="`New name for ${renaming.name}`"
-                :aria-invalid="!!problem"
-                @click.stop
-                @dblclick.stop
-                @input="onRenameInput"
-                @keydown.enter.prevent="commitRename"
-                @keydown.esc.prevent.stop="cancelRename"
-                @blur="problem ? cancelRename() : commitRename()"
-              />
-              <template v-else>
-                <span class="file">{{ (row.kind === "part" ? row.file : row.name).replace(/\.(dat|ldr)$/i, "") }}</span>
-                <span class="desc muted">{{ row.kind === "part" ? describe(row) : "unused" }}</span>
-              </template>
-              <span v-if="row.subKey" class="tools">
-                <button :aria-label="`Rename ${subName(row)}`" title="Rename the submodel" @click.stop="startRename(row)" @dblclick.stop>
-                  <Pencil :size="13" />
-                </button>
+                <template v-else>
+                  <span class="file">{{ (row.kind === "part" ? row.file : row.name).replace(/\.(dat|ldr)$/i, "") }}</span>
+                  <span class="desc muted">{{ row.kind === "part" ? describe(row) : "unused" }}</span>
+                </template>
+                <span v-if="row.subKey" class="tools">
+                  <button :aria-label="`Rename ${subName(row)}`" title="Rename the submodel" @click.stop="startRename(row)" @dblclick.stop>
+                    <Pencil :size="13" />
+                  </button>
+                  <button
+                    :aria-label="`Add a copy of ${subName(row)}`"
+                    title="Add a copy to the file being edited"
+                    @click.stop="store.editor?.addSubmodelCopy(row.subKey)"
+                    @dblclick.stop
+                  >
+                    <Plus :size="13" />
+                  </button>
+                  <button
+                    :aria-label="`Delete ${subName(row)}`"
+                    :title="copiesTitle(row)"
+                    @click.stop="store.editor?.deleteSubmodel(row.subKey)"
+                    @dblclick.stop
+                  >
+                    <Trash2 :size="13" />
+                  </button>
+                </span>
                 <button
-                  :aria-label="`Add a copy of ${subName(row)}`"
-                  title="Add a copy to the file being edited"
-                  @click.stop="store.editor?.addSubmodelCopy(row.subKey)"
+                  v-if="row.kind === 'part'"
+                  class="eye"
+                  :class="{ off: row.hidden, 'no-tools': !row.subKey }"
+                  :disabled="row.hidden === 'inside'"
+                  :title="row.hidden === 'inside' ? 'Inside a hidden submodel: show that to show this' : row.hidden ? 'Show' : 'Hide'"
+                  :aria-label="row.hidden ? `Show ${row.file}` : `Hide ${row.file}`"
+                  @click.stop="store.editor?.setHidden(row.key.slice(1), !row.hidden)"
                   @dblclick.stop
                 >
-                  <Plus :size="13" />
+                  <EyeOff v-if="row.hidden" :size="13" />
+                  <Eye v-else :size="13" />
                 </button>
                 <button
-                  :aria-label="`Delete ${subName(row)}`"
-                  :title="copiesTitle(row)"
-                  @click.stop="store.editor?.deleteSubmodel(row.subKey)"
+                  v-if="row.kind === 'part'"
+                  class="delete"
+                  :title="deleteTitle(row)"
+                  :aria-label="row.submodel ? `Delete this copy of ${row.file}` : `Delete ${row.file}`"
+                  @click.stop="store.editor?.deleteRefs([row.id])"
                   @dblclick.stop
                 >
-                  <Trash2 :size="13" />
+                  <X :size="13" />
                 </button>
-              </span>
-              <button
-                v-if="row.kind === 'part'"
-                class="eye"
-                :class="{ off: row.hidden, 'no-tools': !row.subKey }"
-                :disabled="row.hidden === 'inside'"
-                :title="row.hidden === 'inside' ? 'Inside a hidden submodel: show that to show this' : row.hidden ? 'Show' : 'Hide'"
-                :aria-label="row.hidden ? `Show ${row.file}` : `Hide ${row.file}`"
-                @click.stop="store.editor?.setHidden(row.key.slice(1), !row.hidden)"
-                @dblclick.stop
-              >
-                <EyeOff v-if="row.hidden" :size="13" />
-                <Eye v-else :size="13" />
-              </button>
-              <button
-                v-if="row.kind === 'part'"
-                class="delete"
-                :title="deleteTitle(row)"
-                :aria-label="row.submodel ? `Delete this copy of ${row.file}` : `Delete ${row.file}`"
-                @click.stop="store.editor?.deleteRefs([row.id])"
-                @dblclick.stop
-              >
-                <X :size="13" />
-              </button>
-            </li>
-          </template>
-        </ul>
+              </li>
+            </template>
+          </ul>
+        </div>
       </div>
-    </div>
+    </template>
   </div>
 </template>
 

@@ -45,6 +45,13 @@ const api: BrickedApi = {
   },
   getViewState: (key: string, hash: string) => ipcRenderer.invoke(IPC.viewStateGet, key, hash),
   putViewState: (entry: ViewStateEntry) => ipcRenderer.send(IPC.viewStatePut, entry),
+  recentFiles: () => ipcRenderer.invoke(IPC.recentList),
+  addRecent: (path: string | null, name: string, example?: string) => ipcRenderer.send(IPC.recentAdd, { path, name, example }),
+  setRecentThumbnail: (key: string, thumbnail: string) => ipcRenderer.send(IPC.recentThumbnail, key, thumbnail),
+  forgetRecent: (key?: string) => ipcRenderer.invoke(IPC.recentForget, key),
+  onRecentChanged: (handler: () => void) => {
+    ipcRenderer.on(IPC.recentChanged, () => handler());
+  },
 };
 
 contextBridge.exposeInMainWorld("bricked", api);

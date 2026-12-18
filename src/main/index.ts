@@ -26,6 +26,7 @@ import { startUpdates, type Updates } from "./updater";
 import type { ExampleEntry } from "@shared/examples";
 import type { ViewStateEntry } from "@shared/viewState";
 import { ViewStates } from "./viewStates";
+import { RecentFiles, type RecentNote } from "./recentFiles";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** Set by automated tests: keep windows off screen, and never ask anything on close. */
@@ -186,7 +187,6 @@ async function readOpened(file: string): Promise<OpenedFile> {
 async function openPath(file: string, target?: BrowserWindow | null) {
   const opened = await readOpened(file);
   const win = target ?? focusedWindow() ?? (await createWindow());
-  app.addRecentDocument(file);
   win.webContents.send(IPC.openFile, opened);
   win.focus();
 }
@@ -195,7 +195,7 @@ async function openPath(file: string, target?: BrowserWindow | null) {
 async function openExample(entry: ExampleEntry) {
   const abs = library.current?.resolveModel(entry.id);
   if (!abs) return;
-  const opened: OpenedFile = { path: null, name: path.basename(abs), text: await fsp.readFile(abs, "utf8") };
+  const opened: OpenedFile = { path: null, name: path.basename(abs), text: await fsp.readFile(abs, "utf8"), example: entry.id };
   const win = focusedWindow() ?? (await createWindow());
   win.webContents.send(IPC.openFile, opened);
   win.focus();
@@ -240,9 +240,7 @@ const senderWindow = (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) =>
 
 ipcMain.handle(IPC.openDialog, async (e) => {
   const file = await showOpenDialog(senderWindow(e));
-  if (!file) return null;
-  app.addRecentDocument(file);
-  return readOpened(file);
+  return file ? readOpened(file) : null;
 });
 
 ipcMain.handle(IPC.readFile, async (_e, file: string) => readOpened(file));
@@ -252,6 +250,29 @@ let viewStates: ViewStates | null = null;
 const states = () => (viewStates ??= ViewStates.in(app.getPath("userData")));
 ipcMain.handle(IPC.viewStateGet, (_e, key: string, hash: string) => states().get(key, hash));
 ipcMain.on(IPC.viewStatePut, (_e, entry: ViewStateEntry) => states().put(entry));
+
+// The files opened and saved lately, for the Start page. Windows report each open and save (see stores/editor.ts);
+// every window's Start page is told when the list changes.
+let recentFiles: RecentFiles | null = null;
+const recent = () => (recentFiles ??= RecentFiles.in(app.getPath("userData")));
+const recentChanged = () => {
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send(IPC.recentChanged);
+};
+ipcMain.handle(IPC.recentList, () => recent().list());
+ipcMain.on(IPC.recentAdd, (_e, note: RecentNote) => {
+  recent().add(note);
+  // The system's list too: the Dock's and File > Open Recent on a Mac, the jump list on Windows.
+  if (typeof note?.path === "string") app.addRecentDocument(note.path);
+  recentChanged();
+});
+ipcMain.on(IPC.recentThumbnail, (_e, key: string, thumbnail: string) => {
+  if (recent().setThumbnail(key, thumbnail)) recentChanged();
+});
+ipcMain.handle(IPC.recentForget, (_e, key?: string) => {
+  recent().forget(typeof key === "string" ? key : undefined);
+  if (key === undefined) app.clearRecentDocuments();
+  recentChanged();
+});
 
 ipcMain.handle(IPC.save, async (e, file: string | null, suggestedName: string, text: string) => {
   let target = file;
@@ -263,11 +284,10 @@ ipcMain.handle(IPC.save, async (e, file: string | null, suggestedName: string, t
     target = r.filePath;
   }
   await fsp.writeFile(target, text, "utf8");
-  app.addRecentDocument(target);
   return target;
 });
 
-// An exported file (a parts list, an image, a 3D model...): its own filter, and not a recent document.
+// An exported file (a parts list, an image, a 3D model...): its own filter, and not a recent file.
 // Companions (an OBJ's MTL) go beside it, with its base name.
 ipcMain.handle(
   IPC.exportFile,

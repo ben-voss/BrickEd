@@ -18,6 +18,7 @@ import { loadSetting, saveSetting } from "../settings";
 import type { ViewStart } from "@render/ModelView";
 import { fingerprint, treeKey } from "@core/document/viewState";
 import { viewStateKey, type ViewState } from "@shared/viewState";
+import type { RecentFile } from "@shared/recent";
 import {
   addView,
   buildViews,
@@ -46,6 +47,8 @@ export interface DocTab {
   tree: DocTree;
   /** The file as it is on disk: its view-state key and fingerprint (null until opened from, or saved to, a file). */
   disk: { key: string; hash: string } | null;
+  /** Its key in the recent files (null until opened from, or saved to, a file): its picture goes there. */
+  recent: string | null;
 }
 
 /** A document's Model Tree, kept with the document (see ModelTreePanel). */
@@ -64,6 +67,65 @@ const newTree = (): DocTree => ({ expanded: new Set(), foldByDefault: true, togg
 
 let nextDoc = 1;
 
+/** The Start page's tab id (it is no document: see the store's startOpen). */
+export const START_TAB = "start";
+
+/** The recent files' pictures: from the main 3D view, at twice the size the Start page shows them. */
+const MAIN_VIEW = "viewport";
+const THUMBNAIL_WIDTH = 192;
+const THUMBNAIL_HEIGHT = 144;
+/** How long after a document opens its picture is taken (its views have been laid out by then). */
+const THUMBNAIL_DELAY = 400;
+
+/** The commands that act on a document: greyed out while the Start page is in front. */
+const DOCUMENT_COMMANDS: MenuCommand[] = [
+  "save",
+  "save-as",
+  "undo",
+  "redo",
+  "cut",
+  "copy",
+  "paste",
+  "delete",
+  "select-all",
+  "select-none",
+  "select-invert",
+  "select-same-colour",
+  "select-same-part",
+  "select-same-both",
+  "hide-selected",
+  "hide-others",
+  "show-all",
+  "frame",
+  "frame-selection",
+  "toggle-orthographic",
+  "export-image",
+  "export-gltf",
+  "export-obj",
+  "export-studio",
+  "export-parts-csv",
+  "export-bricklink",
+  "submodel-new",
+  "submodel-from-selection",
+  "submodel-inline",
+  "steps-all",
+  "step-first",
+  "step-previous",
+  "step-next",
+  "step-last",
+  "step-insert-after",
+  "step-insert-before",
+  "step-remove",
+  "step-move-here",
+  "step-move-previous",
+  "step-move-next",
+  "pick-pivot",
+  "clear-pivot",
+  "layout-single",
+  "layout-top-side",
+  "add-view",
+];
+
 /**
  * The window's open documents, for the UI. Each has its own Editor (document,
  * undo history, selection, views); they share the window's renderer. The
@@ -74,7 +136,11 @@ let nextDoc = 1;
 export const useEditorStore = defineStore("editor", () => {
   /** Replaced (not mutated) when a tab opens or closes; each tab's own fields are reactive. */
   const docs = shallowRef<DocTab[]>([]);
+  /** A document's id, or START_TAB with the Start page in front. */
   const activeDocId = ref<string | null>(null);
+  /** The Start page has a tab: at launch, and once the last document is closed, until a document takes its place. */
+  const startOpen = ref(false);
+  const startShown = computed(() => startOpen.value && activeDocId.value === START_TAB);
   const activeDoc = computed(() => docs.value.find((d) => d.id === activeDocId.value) ?? null);
   const editor = computed(() => activeDoc.value?.editor ?? null);
   /** The grid of 3D views of each document (registered by DocumentViews when it's ready). */
@@ -101,7 +167,7 @@ export const useEditorStore = defineStore("editor", () => {
       return editor.value ? f(editor.value) : fallback;
     });
 
-  const title = read((e) => e.name, "untitled.ldr");
+  const title = read((e) => e.name, "Start");
   const path = read((e) => e.path, null as string | null);
   const dirty = read((e) => e.dirty, false);
   const selection = read((e) => [...e.selection], [] as number[]);
@@ -156,10 +222,14 @@ export const useEditorStore = defineStore("editor", () => {
   /** How many 3D views the active document has (the active one is outlined when there are several). */
   const viewCount = read((e) => e.viewer.viewCount, 0);
   const preset = computed(() => activeDoc.value?.preset ?? lastPreset());
-  /** The tabs: name and unsaved changes of each document. */
+  /** The tabs: the Start page's, if open, then each document's name and unsaved changes. */
   const tabs = computed(() => {
     void rev.value;
-    return docs.value.map((d) => ({ id: d.id, name: d.editor.name, path: d.editor.path, dirty: d.editor.dirty }));
+    const start = startOpen.value ? [{ id: START_TAB, name: "Start", path: null as string | null, dirty: false, start: true }] : [];
+    return [
+      ...start,
+      ...docs.value.map((d) => ({ id: d.id, name: d.editor.name, path: d.editor.path, dirty: d.editor.dirty, start: false })),
+    ];
   });
 
   // ---- Menu state ----
@@ -231,6 +301,10 @@ export const useEditorStore = defineStore("editor", () => {
       "step-fade": on(true, fadeSteps.value),
       "step-numbering": on(true, nestedSteps.value),
       ...Object.fromEntries(TOOL_PANELS.map((p) => [panelCommand(p.id), on(true, openPanels.value.includes(p.id))])),
+      // The Start page in front: nothing to act on but itself.
+      ...(editor.value ? {} : Object.fromEntries(DOCUMENT_COMMANDS.map((c) => [c, on(false)]))),
+      close: on(!!editor.value || startShown.value),
+      "start-page": on(!startShown.value),
     };
   });
   // Sent only when it changes (it is recomputed on every edit).
@@ -260,7 +334,7 @@ export const useEditorStore = defineStore("editor", () => {
     e.fadeEarlierSteps = fadeSteps.value;
     e.nestedStepNumbers = nestedSteps.value;
     const p = lastPreset();
-    const d = reactive({ id, editor: e, preset: p, layouts: {}, progress: null, tree: newTree(), disk: null }) as DocTab;
+    const d = reactive({ id, editor: e, preset: p, layouts: {}, progress: null, tree: newTree(), disk: null, recent: null }) as DocTab;
     e.onChange = () => {
       rev.value++;
       publishWindowState();
@@ -268,6 +342,8 @@ export const useEditorStore = defineStore("editor", () => {
     e.onProgress = (m) => (d.progress = m);
     e.onBlocked = (m) => showNotice(m);
     docs.value = [...docs.value, d];
+    // A document opened or made from the Start page takes its place.
+    if (startShown.value) startOpen.value = false;
     activeDocId.value = id;
     added.forEach((f) => f(e));
     return d;
@@ -282,7 +358,7 @@ export const useEditorStore = defineStore("editor", () => {
 
   /** Brings a document's tab to the front. */
   function activateDoc(id: string) {
-    if (!docById(id) || activeDocId.value === id) return;
+    if (!(docById(id) || (id === START_TAB && startOpen.value)) || activeDocId.value === id) return;
     activeDocId.value = id;
     rev.value++;
     publishWindowState();
@@ -438,9 +514,11 @@ export const useEditorStore = defineStore("editor", () => {
       d.tree = newTree();
       d.disk = null;
       await d.editor.open(file.text, file.name, file.path);
+      d.recent = host.addRecent(file);
       d.disk = { key: viewStateKey(file.path, file.name), hash: await fingerprint(file.text) };
       const kept = await host.getViewState(d.disk.key, d.disk.hash);
       if (kept) restoreViewState(d, kept);
+      void thumbnailSoon(d);
     });
 
   // ---- How documents are left (see shared/viewState) ----
@@ -480,6 +558,25 @@ export const useEditorStore = defineStore("editor", () => {
     host.putViewState({ ...d.disk, state });
   }
 
+  /** A picture of a document's main 3D view, for the Start page's recent files. */
+  async function keepThumbnail(d: DocTab) {
+    const e = d.editor;
+    if (!d.recent || !e.partCount || !docs.value.includes(d)) return;
+    try {
+      const canvas = await e.viewer.renderImage(MAIN_VIEW, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, true);
+      host.setRecentThumbnail(d.recent, canvas.toDataURL("image/webp", 0.85));
+    } catch {
+      // No picture: the Start page shows the file without one.
+    }
+  }
+
+  /** A picture once a document just opened has its views sized and its camera put back. */
+  async function thumbnailSoon(d: DocTab) {
+    await new Promise((resolve) => setTimeout(resolve, THUMBNAIL_DELAY));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await keepThumbnail(d);
+  }
+
   /** Keeps how every document is left (the window is closing). */
   function keepViewStates() {
     for (const d of docs.value) keepViewState(d);
@@ -496,6 +593,8 @@ export const useEditorStore = defineStore("editor", () => {
     const d = tabForOpening();
     activateDoc(d.id);
     await d.editor.open(studio.text, name, null);
+    d.recent = host.addRecent(file);
+    void thumbnailSoon(d);
     const notes = [];
     if (studio.customParts.length) {
       const n = studio.customParts.length;
@@ -517,12 +616,55 @@ export const useEditorStore = defineStore("editor", () => {
     if (file) await openFile(file);
   }
 
+  // ---- The Start page ----
+
+  /** The files opened and saved lately, newest first (the Start page lists them). */
+  const recentFiles = ref<RecentFile[]>([]);
+  async function loadRecent() {
+    recentFiles.value = await host.recentFiles().catch(() => []);
+  }
+  host.onRecentChanged(() => void loadRecent());
+
+  /** Opens a recent file again (in place of the Start page, when it's in front). */
+  const openRecent = (r: RecentFile) =>
+    run(async () => {
+      const file = await host.openRecent(r);
+      await openFile(file);
+    });
+
+  /** Forgets a recent file, or (with no key) all of them. */
+  async function forgetRecent(key?: string) {
+    await host.forgetRecent(key);
+    await loadRecent();
+  }
+
+  /** Opens the Start page's tab (if it isn't open) and brings it to the front. */
+  function showStart() {
+    startOpen.value = true;
+    activeDocId.value = START_TAB;
+    rev.value++;
+    publishWindowState();
+    void loadRecent();
+  }
+
+  /** Closes the Start page's tab. With no document open, a new one takes its place: there is always something in the window. */
+  async function closeStart() {
+    if (!startOpen.value) return;
+    startOpen.value = false;
+    if (activeDocId.value === START_TAB) activeDocId.value = docs.value[0]?.id ?? null;
+    rev.value++;
+    publishWindowState();
+    if (!docs.value.length) await newDocument();
+  }
+
   async function saveDoc(d: DocTab, as = false): Promise<boolean> {
     const e = d.editor;
     const text = e.text;
     const written = await host.save(as ? null : e.path, e.name, text);
     if (!written) return false;
     e.saved(written);
+    d.recent = host.addRecent({ path: host.kind === "web" ? null : written, name: e.name, text });
+    void keepThumbnail(d);
     // The browser's save downloads a copy: what it opens next time is the file of that name.
     d.disk = { key: viewStateKey(host.kind === "web" ? null : written, e.name), hash: await fingerprint(text) };
     keepViewState(d);
@@ -637,6 +779,10 @@ export const useEditorStore = defineStore("editor", () => {
 
   /** Closes a document's tab, asking first if it has unsaved changes. False if it stayed open. */
   async function closeDocument(id = activeDocId.value): Promise<boolean> {
+    if (id === START_TAB) {
+      await closeStart();
+      return true;
+    }
     const d = id ? docById(id) : null;
     if (!d) return false;
     if (d.editor.dirty) {
@@ -646,15 +792,17 @@ export const useEditorStore = defineStore("editor", () => {
       if (answer === "save" && !(await saveDoc(d))) return false;
     }
     keepViewState(d);
+    // Its picture as it was left (not with changes thrown away).
+    if (!d.editor.dirty) await keepThumbnail(d);
     const i = docs.value.indexOf(d);
     docs.value = docs.value.filter((x) => x !== d);
     grids.delete(d.id);
-    if (activeDocId.value === d.id) activeDocId.value = (docs.value[i] ?? docs.value[i - 1])?.id ?? null;
+    if (activeDocId.value === d.id) activeDocId.value = (docs.value[i] ?? docs.value[i - 1])?.id ?? (startOpen.value ? START_TAB : null);
     d.editor.dispose();
     rev.value++;
     publishWindowState();
-    // There's always a document to work on.
-    if (!docs.value.length) await newDocument();
+    // With the last one closed, the Start page.
+    if (!docs.value.length) showStart();
     return true;
   }
 
@@ -845,6 +993,8 @@ export const useEditorStore = defineStore("editor", () => {
         return window.dispatchEvent(new CustomEvent("bricked:help", { detail: "keys" }));
       case "about":
         return window.dispatchEvent(new CustomEvent("bricked:help", { detail: "about" }));
+      case "start-page":
+        return showStart();
     }
   }
 
@@ -892,6 +1042,13 @@ export const useEditorStore = defineStore("editor", () => {
     docs,
     tabs,
     activeDocId,
+    startOpen,
+    startShown,
+    showStart,
+    recentFiles,
+    loadRecent,
+    openRecent,
+    forgetRecent,
     activeDoc,
     docById,
     activateDoc,

@@ -181,6 +181,8 @@ function onCategory(e: Event) {
 }
 
 function onDragStart(e: DragEvent, p: PartInfo) {
+  // No model open (the Start page): nowhere to drop it.
+  if (!store.editor) return e.preventDefault();
   e.dataTransfer!.setData(PART_DRAG_TYPE, fileOf(p));
   e.dataTransfer!.setData("text/plain", fileOf(p));
   e.dataTransfer!.effectAllowed = "copy";
@@ -264,9 +266,9 @@ function addToView(p: PartInfo) {
       <li
         v-for="p in shown"
         :key="(p.iU ? 'u:' : '') + p.f"
-        draggable="true"
+        :draggable="!!store.editor"
         :title="partTip(p)"
-        @pointerdown="preparePartDrag(fileOf(p), store.currentColor, library.colors)"
+        @pointerdown="store.editor && preparePartDrag(fileOf(p), store.currentColor, library.colors)"
         @dragstart="onDragStart($event, p)"
         :class="{ picked: library.picked === fileOf(p) }"
         @click="library.pick(fileOf(p))"

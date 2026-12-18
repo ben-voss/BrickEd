@@ -153,6 +153,7 @@ const menus = computed<{ label: string; items: Entry[] }[]>(() => {
       items: [
         c("BrickEd Help", "help", "F1"),
         c("Keyboard and Mouse", "help-keys"),
+        c("Start Page", "start-page"),
         "-",
         { label: "LDraw.org", run: () => void window.open("https://www.ldraw.org/", "_blank", "noopener") },
         "-",

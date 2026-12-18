@@ -62,99 +62,102 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
 
 <template>
   <div class="panel properties">
-    <p v-if="!sel" class="muted">Select parts to see and change their position, rotation and colour.</p>
+    <p v-if="!store.editor" class="muted">No model is open.</p>
     <template v-else>
-      <p class="what">
-        <template v-if="sel.count === 1">
-          <span class="desc">{{ library.describe(sel.file!) || sel.file }}</span>
-          <span class="muted file">{{ sel.file }}</span>
+      <p v-if="!sel" class="muted">Select parts to see and change their position, rotation and colour.</p>
+      <template v-else>
+        <p class="what">
+          <template v-if="sel.count === 1">
+            <span class="desc">{{ library.describe(sel.file!) || sel.file }}</span>
+            <span class="muted file">{{ sel.file }}</span>
+          </template>
+          <template v-else>
+            <span class="desc">{{ sel.count }} parts</span>
+            <span v-if="sel.file" class="muted file">all {{ sel.file }}</span>
+          </template>
+        </p>
+        <p v-if="where" class="muted space">In {{ where }}'s own space.</p>
+        <p v-if="store.stepCount > 1" class="muted step-of" data-testid="selection-step">
+          {{ sel.step === null ? "In several steps" : `In step ${sel.step} of ${store.stepCount}` }}
+        </p>
+        <p class="same muted">
+          Select all of the same
+          <button
+            class="link"
+            :title="`Every part ${where ? `in ${where} ` : ''}with the selection's colour`"
+            @click="store.editor?.selectSame('colour')"
+          >
+            colour</button
+          >,
+          <button
+            class="link"
+            :title="`Every copy ${where ? `in ${where} ` : ''}of the selected part`"
+            @click="store.editor?.selectSame('part')"
+          >
+            part
+          </button>
+          or
+          <button class="link" title="Every copy of the selected part in its colour" @click="store.editor?.selectSame('both')">both</button>
+        </p>
+
+        <div class="row">
+          <span class="label">Colour</span>
+          <span class="swatch" :style="{ background: sel.color === null ? 'transparent' : cssColor(colour) }" />
+          <select class="colour" aria-label="Colour" :value="sel.color ?? ''" @change="onColour">
+            <option v-if="sel.color === null" value="" disabled>Mixed</option>
+            <option v-if="sel.color !== null && !colour" :value="sel.color">{{ colorLabel(undefined, sel.color) }}</option>
+            <option v-for="c in colours" :key="c.code" :value="c.code">{{ colorLabel(c, c.code) }}</option>
+          </select>
+        </div>
+
+        <h3 :title="sel.count > 1 ? 'The centre of the selection' : 'The part\'s origin, as in the file'">
+          {{ sel.count > 1 ? "Centre" : "Position" }} <span class="unit">LDU</span>
+        </h3>
+        <div class="xyz">
+          <label v-for="a in AXES" :key="a.axis" :class="a.cls" :title="a.axis === 1 ? 'LDraw Y points down: up is negative' : undefined">
+            <span>{{ a.name }}</span>
+            <NumberField
+              :value="sel.position[a.axis]"
+              :step="moveStep(a.axis)"
+              :label="`Position ${a.name}`"
+              @commit="(_v, change) => store.editor?.moveSelectionBy(a.axis, change)"
+            />
+          </label>
+        </div>
+
+        <template v-if="sel.angles">
+          <h3 title="Angles about X, then Y, then Z">Rotation <span class="unit">degrees</span></h3>
+          <div class="xyz">
+            <label v-for="a in AXES" :key="a.axis" :class="a.cls">
+              <span>{{ a.name }}</span>
+              <NumberField
+                :value="sel.angles[a.axis]"
+                :step="steps.angle"
+                :label="`Rotation ${a.name}`"
+                @commit="(v) => setAngle(a.axis, v)"
+              />
+            </label>
+          </div>
         </template>
         <template v-else>
-          <span class="desc">{{ sel.count }} parts</span>
-          <span v-if="sel.file" class="muted file">all {{ sel.file }}</span>
+          <h3 title="Type an angle and press Enter to turn the selection about its centre">Turn by <span class="unit">degrees</span></h3>
+          <div class="xyz">
+            <label v-for="a in AXES" :key="a.axis" :class="a.cls">
+              <span>{{ a.name }}</span>
+              <NumberField
+                :value="null"
+                :step="steps.angle"
+                :label="`Turn about ${a.name}`"
+                placeholder="0"
+                @commit="(v) => store.editor?.turnSelection(a.axis, v)"
+              />
+            </label>
+          </div>
         </template>
-      </p>
-      <p v-if="where" class="muted space">In {{ where }}'s own space.</p>
-      <p v-if="store.stepCount > 1" class="muted step-of" data-testid="selection-step">
-        {{ sel.step === null ? "In several steps" : `In step ${sel.step} of ${store.stepCount}` }}
-      </p>
-      <p class="same muted">
-        Select all of the same
-        <button
-          class="link"
-          :title="`Every part ${where ? `in ${where} ` : ''}with the selection's colour`"
-          @click="store.editor?.selectSame('colour')"
-        >
-          colour</button
-        >,
-        <button
-          class="link"
-          :title="`Every copy ${where ? `in ${where} ` : ''}of the selected part`"
-          @click="store.editor?.selectSame('part')"
-        >
-          part
-        </button>
-        or
-        <button class="link" title="Every copy of the selected part in its colour" @click="store.editor?.selectSame('both')">both</button>
-      </p>
-
-      <div class="row">
-        <span class="label">Colour</span>
-        <span class="swatch" :style="{ background: sel.color === null ? 'transparent' : cssColor(colour) }" />
-        <select class="colour" aria-label="Colour" :value="sel.color ?? ''" @change="onColour">
-          <option v-if="sel.color === null" value="" disabled>Mixed</option>
-          <option v-if="sel.color !== null && !colour" :value="sel.color">{{ colorLabel(undefined, sel.color) }}</option>
-          <option v-for="c in colours" :key="c.code" :value="c.code">{{ colorLabel(c, c.code) }}</option>
-        </select>
-      </div>
-
-      <h3 :title="sel.count > 1 ? 'The centre of the selection' : 'The part\'s origin, as in the file'">
-        {{ sel.count > 1 ? "Centre" : "Position" }} <span class="unit">LDU</span>
-      </h3>
-      <div class="xyz">
-        <label v-for="a in AXES" :key="a.axis" :class="a.cls" :title="a.axis === 1 ? 'LDraw Y points down: up is negative' : undefined">
-          <span>{{ a.name }}</span>
-          <NumberField
-            :value="sel.position[a.axis]"
-            :step="moveStep(a.axis)"
-            :label="`Position ${a.name}`"
-            @commit="(_v, change) => store.editor?.moveSelectionBy(a.axis, change)"
-          />
-        </label>
-      </div>
-
-      <template v-if="sel.angles">
-        <h3 title="Angles about X, then Y, then Z">Rotation <span class="unit">degrees</span></h3>
-        <div class="xyz">
-          <label v-for="a in AXES" :key="a.axis" :class="a.cls">
-            <span>{{ a.name }}</span>
-            <NumberField
-              :value="sel.angles[a.axis]"
-              :step="steps.angle"
-              :label="`Rotation ${a.name}`"
-              @commit="(v) => setAngle(a.axis, v)"
-            />
-          </label>
-        </div>
+        <p class="muted hint">
+          Enter applies a value; ↑ and ↓ step by the grid ({{ steps.across }} / {{ steps.vertical }} LDU, {{ steps.angle }}°).
+        </p>
       </template>
-      <template v-else>
-        <h3 title="Type an angle and press Enter to turn the selection about its centre">Turn by <span class="unit">degrees</span></h3>
-        <div class="xyz">
-          <label v-for="a in AXES" :key="a.axis" :class="a.cls">
-            <span>{{ a.name }}</span>
-            <NumberField
-              :value="null"
-              :step="steps.angle"
-              :label="`Turn about ${a.name}`"
-              placeholder="0"
-              @commit="(v) => store.editor?.turnSelection(a.axis, v)"
-            />
-          </label>
-        </div>
-      </template>
-      <p class="muted hint">
-        Enter applies a value; ↑ and ↓ step by the grid ({{ steps.across }} / {{ steps.vertical }} LDU, {{ steps.angle }}°).
-      </p>
     </template>
   </div>
 </template>

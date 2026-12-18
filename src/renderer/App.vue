@@ -181,14 +181,14 @@ onMounted(async () => {
   void library.load().then(() => {
     if (library.status && !library.status.path) window.dispatchEvent(new CustomEvent("bricked:settings", { detail: "library" }));
   });
-  // Start with an example (?model=part-of-its-name, handy for tests) or an empty model.
+  // Start with an example (?model=part-of-its-name, handy for tests), else the Start page.
+  // (A file opened from the system as the app starts takes the Start page's place.)
   const wanted = new URLSearchParams(location.search).get("model")?.toLowerCase();
-  if (wanted) {
-    await library.load();
-    const entry = library.examples.find((m) => m.label.toLowerCase().includes(wanted));
-    if (entry) return store.openFile(await readExample(entry));
-  }
-  await store.newDocument();
+  if (!wanted) return store.showStart();
+  await library.load();
+  const entry = library.examples.find((m) => m.label.toLowerCase().includes(wanted));
+  if (entry) return store.openFile(await readExample(entry));
+  store.showStart();
 });
 onBeforeUnmount(() => {
   window.removeEventListener("bricked:reset-layout", resetLayout);

@@ -55,7 +55,7 @@ watch(
 onBeforeUnmount(() => preview?.dispose());
 
 function onDragStart(e: DragEvent) {
-  if (!library.picked) return;
+  if (!library.picked || !store.editor) return e.preventDefault();
   e.dataTransfer!.setData(PART_DRAG_TYPE, library.picked);
   e.dataTransfer!.setData("text/plain", library.picked);
   e.dataTransfer!.effectAllowed = "copy";
@@ -69,7 +69,13 @@ function onDragStart(e: DragEvent) {
     <p v-if="!library.picked" class="hint muted">Click a part in Parts to see it here.</p>
     <p v-else-if="state.loading" class="hint muted">Loading…</p>
     <p v-else-if="state.missing" class="hint muted">{{ library.picked }} couldn't be loaded.</p>
-    <div v-if="library.picked" class="caption" draggable="true" title="Drag onto the model to add one" @dragstart="onDragStart">
+    <div
+      v-if="library.picked"
+      class="caption"
+      :draggable="!!store.editor"
+      :title="store.editor ? 'Drag onto the model to add one' : undefined"
+      @dragstart="onDragStart"
+    >
       <span class="num">{{ library.picked.replace(/\.dat$/i, "") }}</span>
       <span class="desc">{{ description }}</span>
     </div>

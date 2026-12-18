@@ -222,6 +222,7 @@ function render(): void {
       submenu: [
         item(`${app.name} Help`, "help", "F1"),
         item("Keyboard and Mouse", "help-keys"),
+        item("Start Page", "start-page"),
         { type: "separator" },
         { label: "LDraw.org", click: () => void shell.openExternal("https://www.ldraw.org/") },
         // On a Mac, About is in the app menu.
