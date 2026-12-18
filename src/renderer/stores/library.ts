@@ -62,6 +62,17 @@ export const useLibraryStore = defineStore("library", () => {
 
   const categories = computed(() => Object.keys(index.value).sort((a, b) => a.localeCompare(b)));
 
+  /**
+   * Substitute parts (see core/document/substitutes): moved ones ("~Moved to",
+   * the index's Moved category) and aliases ("="). The entries, and their
+   * file names as references resolve them ("10.dat").
+   */
+  const substitutes = computed(() => {
+    const entries = new Set<PartInfo>(index.value.Moved ?? []);
+    for (const list of Object.values(index.value)) for (const p of list) if (p.iA) entries.add(p);
+    return { entries, files: new Set([...entries].map((p) => `${p.f}.dat`.toLowerCase())) };
+  });
+
   let loading: Promise<void> | null = null;
   function load(): Promise<void> {
     if (loaded.value) return Promise.resolve();
@@ -204,6 +215,7 @@ export const useLibraryStore = defineStore("library", () => {
     picked,
     pick,
     categories,
+    substitutes,
     load,
     reload,
     change,

@@ -60,6 +60,7 @@ import { snapToStuds, socketsOf, type Placing } from "@core/ldraw/studSnap";
 import { Obstacles, type Solid } from "@core/ldraw/collision";
 import { clipboardText, filesUsedBy, planPaste, readClipboard, wouldContainItself } from "@core/document/clipboard";
 import { flatten } from "@core/document/flatten";
+import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
 import type { ViewState } from "@shared/viewState";
 import { normaliseName } from "@core/ldraw/parse";
@@ -1803,6 +1804,19 @@ export class Editor {
     const clone = cloneFile(this.doc, f);
     this.apply(new InsertFiles("Clone Submodel", [clone]));
     return clone.name;
+  }
+
+  /**
+   * Points every reference to a substitute part (moved or alias, see
+   * core/document/substitutes) at the part it stands for, placed and
+   * coloured so the model looks the same: one undo step. Resolves to how
+   * many were replaced.
+   */
+  replaceSubstitutes(subs: ReadonlyMap<string, Substitute>): number {
+    const changes = substituteChanges(this.doc, subs);
+    if (changes.size === 0) return 0;
+    this.apply(new ReplaceRefs(changes.size === 1 ? "Replace Substitute Part" : "Replace Substitute Parts", changes));
+    return changes.size;
   }
 
   /** Copies the selection, then deletes it (one undo step). */

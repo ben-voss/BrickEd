@@ -14,7 +14,7 @@ import { categoryTree } from "../partCategories";
 import { openContextMenu } from "../contextMenu";
 import PartThumb from "../components/PartThumb.vue";
 import CategorySelect, { type CategoryOption } from "../components/CategorySelect.vue";
-import { AlignLeft, ArchiveX, LayoutGrid, List, ShieldAlert } from "lucide-vue-next";
+import { AlignLeft, ArchiveX, ArrowRightLeft, LayoutGrid, List, ShieldAlert } from "lucide-vue-next";
 
 /**
  * Part library: pick a category or search
@@ -33,6 +33,8 @@ const category = useSetting("partsCategory");
 const search = ref("");
 const showUnofficial = ref(false);
 const showObsolete = ref(false);
+/** Moved and alias parts: they stand for another part (see core/document/substitutes). */
+const showSubstitutes = ref(false);
 const LIMIT = 400;
 
 type View = "grid" | "list" | "text";
@@ -68,7 +70,10 @@ const results = computed(() => {
     for (const p of list) {
       if (group && tree.value.groupOf.get(p) !== group) continue;
       if (!showUnofficial.value && p.iU) continue;
-      if (!showObsolete.value && (p.iO || p.d.startsWith("~"))) continue;
+      // A moved part is marked obsolete too: the Substitutes toggle is the one for it.
+      if (library.substitutes.entries.has(p)) {
+        if (!showSubstitutes.value) continue;
+      } else if (!showObsolete.value && (p.iO || p.d.startsWith("~"))) continue;
       if (q && !p.f.toLowerCase().includes(q) && !p.d.toLowerCase().includes(q)) continue;
       out.push(p);
     }
@@ -111,7 +116,8 @@ async function reveal(file: string) {
     if (category.value !== ALL) category.value = category.value.includes("/") && group ? `${hit.category}/${group}` : hit.category;
     search.value = "";
     if (hit.part.iU) showUnofficial.value = true;
-    if (hit.part.iO || hit.part.d.startsWith("~")) showObsolete.value = true;
+    if (library.substitutes.entries.has(hit.part)) showSubstitutes.value = true;
+    else if (hit.part.iO || hit.part.d.startsWith("~")) showObsolete.value = true;
   }
   await nextTick();
   list.value?.querySelector("li.picked")?.scrollIntoView({ block: "nearest" });
@@ -238,6 +244,16 @@ function addToView(p: PartInfo) {
           @click="showObsolete = !showObsolete"
         >
           <ArchiveX :size="14" />
+        </button>
+        <button
+          class="toggle"
+          :class="{ on: showSubstitutes }"
+          :aria-pressed="showSubstitutes"
+          aria-label="Substitutes"
+          title="Show substitute parts: moved (renamed) parts and aliases, which stand for another part"
+          @click="showSubstitutes = !showSubstitutes"
+        >
+          <ArrowRightLeft :size="14" />
         </button>
       </div>
       <div class="row">

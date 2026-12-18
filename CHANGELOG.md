@@ -17,6 +17,10 @@ and [links](https://example.com) in them.
 - Clone, in the Model Tree's menu for a submodel: that copy becomes a submodel of its own, to change apart from the
   others.
 - Typing in the Parts panel's category list puts the first match at the top, with its groups below it.
+- Substitute parts (moved and alias parts, which stand for another part) are hidden in the Parts panel until its
+  Substitutes toggle shows them.
+- **Model › Replace Substitute Parts** puts the parts they stand for in their place, and opening a model that uses
+  any offers to.
 
 ## 0.2.0-beta
 

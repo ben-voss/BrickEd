@@ -21,6 +21,14 @@ const el = ref<HTMLDivElement>();
 const docShown = computed(() => store.activeDocId === props.docId);
 const active = computed(() => docShown.value && store.activeView === props.viewId);
 const progress = computed(() => store.docById(props.docId)?.progress ?? null);
+/** What the substitutes offer says: how many of each kind. */
+const offerText = computed(() => {
+  const o = store.substituteOffer;
+  if (!o) return "";
+  const kinds = [o.moved && `${o.moved} moved`, o.alias && `${o.alias} alias`].filter(Boolean).join(" and ");
+  const n = o.moved + o.alias;
+  return `This model uses ${kinds} part${n === 1 ? "" : "s"}. Replace ${n === 1 ? "it with the part it stands" : "them with the parts they stand"} for?`;
+});
 
 onMounted(() => {
   el.value!.appendChild(store.attachView(props.docId, props.viewId, props.start, props.ortho));
@@ -163,6 +171,17 @@ async function onDrop(e: DragEvent) {
         Done
       </button>
     </nav>
+    <!-- A model just opened uses moved or alias parts: offer to replace them (in its main view only). -->
+    <div
+      v-if="docShown && viewId === 'viewport' && store.substituteOffer?.docId === docId"
+      class="offer"
+      role="alertdialog"
+      aria-label="Substitute parts"
+    >
+      <span>{{ offerText }}</span>
+      <button class="primary" @click="store.replaceSubstitutes()">Replace</button>
+      <button @click="store.substituteOffer = null">Not Now</button>
+    </div>
     <div v-if="docShown && store.notice && !store.error" class="notice" @click="store.notice = null">{{ store.notice }}</div>
     <div v-if="docShown && store.error" class="error" @click="store.error = null">{{ store.error }}</div>
     <div v-if="docShown && store.hiddenCount" class="hidden-note">
@@ -270,6 +289,33 @@ async function onDrop(e: DragEvent) {
   background: rgba(25, 29, 40, 0.9);
   color: #e8ebf0;
   cursor: pointer;
+}
+.offer {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-radius: 6px;
+  background: rgba(25, 29, 40, 0.92);
+  color: #e8ebf0;
+  font-size: 13px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+.offer span {
+  flex: 1;
+}
+.offer button {
+  flex: none;
+}
+.offer .primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
 }
 .hidden-note {
   position: absolute;

@@ -130,6 +130,21 @@ export async function libraryHas(names: string[]): Promise<Set<string>> {
   return new Set(names.filter((n) => files[n]));
 }
 
+/** Library files' text (normalised names; null for those it hasn't), for reading substitute parts. */
+export async function libraryTexts(names: string[]): Promise<Map<string, string | null>> {
+  const out = new Map<string, string | null>(names.map((n) => [n, null]));
+  if (names.length === 0) return out;
+  const r = await fetch(`${LIBRARY_BASE}ldraw/batch`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ names }),
+  });
+  if (!r.ok) return out;
+  const { files } = (await r.json()) as { files: Record<string, { text?: string } | null> };
+  for (const n of names) out.set(n, files[n]?.text ?? null);
+  return out;
+}
+
 export interface ModelEntry {
   id: string;
   label: string;

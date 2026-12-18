@@ -13,7 +13,8 @@ import { NAME_TOKEN } from "@shared/exportName";
 import { TOOL_PANELS, panelCommand, panelOf, type ToolPanelId } from "@shared/panels";
 import { useLibraryStore } from "./library";
 import { colorName } from "../colors";
-import { host, libraryHas } from "../host";
+import { host, libraryHas, libraryTexts } from "../host";
+import { countByKind, findSubstitutes, type Substitute } from "@core/document/substitutes";
 import { loadSetting, saveSetting } from "../settings";
 import type { ViewStart } from "@render/ModelView";
 import { fingerprint, treeKey } from "@core/document/viewState";
@@ -108,6 +109,7 @@ const DOCUMENT_COMMANDS: MenuCommand[] = [
   "submodel-new",
   "submodel-from-selection",
   "submodel-inline",
+  "replace-substitutes",
   "steps-all",
   "step-first",
   "step-previous",
@@ -160,6 +162,42 @@ export const useEditorStore = defineStore("editor", () => {
   }
   /** Colour for new parts (and the colour panel's highlight). */
   const currentColor = ref(4);
+
+  // ---- Substitute parts (moved and alias parts: see core/document/substitutes) ----
+
+  /** A model just opened that uses substitutes: offered to replace them (in its viewport), until answered. */
+  const substituteOffer = ref<{ docId: string; moved: number; alias: number } | null>(null);
+
+  /** The substitutes an editor's model uses, read from the library once its index has loaded. */
+  async function substitutesOf(e: Editor): Promise<Map<string, Substitute>> {
+    const library = useLibraryStore();
+    await library.load();
+    return findSubstitutes(e.doc, library.substitutes.files, libraryTexts);
+  }
+
+  /** Offers to replace a newly opened document's substitutes, if it has any. */
+  async function offerSubstitutes(d: DocTab) {
+    try {
+      const counts = countByKind(d.editor.doc, await substitutesOf(d.editor));
+      if (counts.moved + counts.alias > 0 && docs.value.includes(d)) substituteOffer.value = { docId: d.id, ...counts };
+    } catch {
+      // Not offered: Model > Replace Substitute Parts still finds them.
+    }
+  }
+
+  /** Model > Replace Substitute Parts (and the offer's Replace). */
+  const replaceSubstitutes = () =>
+    run(async () => {
+      const e = editor.value;
+      if (!e) return;
+      substituteOffer.value = null;
+      const n = e.replaceSubstitutes(await substitutesOf(e));
+      showNotice(
+        n
+          ? `Replaced ${n} moved or alias part${n === 1 ? "" : "s"} with the part${n === 1 ? "" : "s"} they stand for.`
+          : "This model uses no moved or alias parts.",
+      );
+    });
 
   const read = <T>(f: (e: Editor) => T, fallback: T) =>
     computed(() => {
@@ -519,6 +557,7 @@ export const useEditorStore = defineStore("editor", () => {
       const kept = await host.getViewState(d.disk.key, d.disk.hash);
       if (kept) restoreViewState(d, kept);
       void thumbnailSoon(d);
+      void offerSubstitutes(d);
     });
 
   // ---- How documents are left (see shared/viewState) ----
@@ -792,6 +831,7 @@ export const useEditorStore = defineStore("editor", () => {
       if (answer === "save" && !(await saveDoc(d))) return false;
     }
     keepViewState(d);
+    if (substituteOffer.value?.docId === d.id) substituteOffer.value = null;
     // Its picture as it was left (not with changes thrown away).
     if (!d.editor.dirty) await keepThumbnail(d);
     const i = docs.value.indexOf(d);
@@ -944,6 +984,8 @@ export const useEditorStore = defineStore("editor", () => {
         return void e?.moveSelectionToNewSubmodel();
       case "submodel-inline":
         return void e?.inlineSelection();
+      case "replace-substitutes":
+        return void replaceSubstitutes();
       case "steps-all":
         return e?.setStep(e.currentStep === null ? e.stepCount : null);
       case "step-first":
@@ -1070,6 +1112,8 @@ export const useEditorStore = defineStore("editor", () => {
     progress,
     error,
     notice,
+    substituteOffer,
+    replaceSubstitutes,
     currentColor,
     title,
     path,
