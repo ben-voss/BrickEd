@@ -2,7 +2,7 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
-import { OrthographicCamera, PerspectiveCamera, Quaternion, Vector3 } from "three";
+import { Matrix4, OrthographicCamera, PerspectiveCamera, Quaternion, Vector3 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { AxisIndicator } from "./AxisIndicator";
 import { ScreenSpaceReflections } from "./ScreenSpaceReflections";
@@ -32,6 +32,9 @@ const SETTLE_FRAMES = 60;
 /** The perspective camera's vertical field of view, in degrees. */
 const FOV = 40;
 const TURN_MS = 300;
+/** A drag the height of the view turns the model all the way round (as OrbitControls does). */
+const SPIN_PER_HEIGHT = 2 * Math.PI;
+const WORLD_UP = new Vector3(0, 1, 0);
 
 /**
  * One 3D view of the Viewer's scene: its own camera, orbit controls,
@@ -61,7 +64,10 @@ export class ModelView {
   seen = -1;
   /** Whether it has been framed on the model yet. */
   framed = false;
-  private turn: { from: Vector3; rotation: Quaternion; distance: number; start: number } | null = null;
+  private turn: { from: Quaternion; to: Quaternion; distance: number; start: number } | null = null;
+  /** Turning still to do (radians, about the screen's vertical and horizontal), eased out by the controls' damping. */
+  private readonly spin = { x: 0, y: 0 };
+  private dragging: { id: number; x: number; y: number } | null = null;
   private readonly resizer: ResizeObserver;
   private ortho = false;
 
@@ -85,6 +91,9 @@ export class ModelView {
     this.controls.dampingFactor = 0.12;
     this.controls.addEventListener("start", () => (this.turn = null));
     this.controls.addEventListener("change", () => this.wake());
+    // Turning goes over the top (OrbitControls keeps +Y up, and stops at the poles): see onSpinStart.
+    this.controls.enableRotate = false;
+    this.canvas.addEventListener("pointerdown", this.onSpinStart);
 
     this.resizer = new ResizeObserver(() => this.resize());
     this.resizer.observe(this.host);
@@ -186,40 +195,117 @@ export class ModelView {
     return true;
   }
 
+  /**
+   * A plain left drag (no modifier: those pan) turns the view about the orbit
+   * centre: across, about the world's vertical (see applySpin); up and down,
+   * about the screen's horizontal, with no stop at the top or bottom. The
+   * camera's up turns with it, so the model can go over the top and upside
+   * down, but never leans sideways. Other drags turn the controls off first
+   * (the gizmo, box select): those don't turn.
+   */
+  private readonly onSpinStart = (e: PointerEvent) => {
+    if (!this.controls.enabled || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (this.dragging) {
+      // A second finger: pinching and panning are the controls'.
+      this.endSpin();
+      return;
+    }
+    this.turn = null;
+    this.dragging = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    window.addEventListener("pointermove", this.onSpin);
+    window.addEventListener("pointerup", this.onSpinEnd);
+    window.addEventListener("pointercancel", this.onSpinEnd);
+  };
+
+  private readonly onSpin = (e: PointerEvent) => {
+    const d = this.dragging;
+    if (!d || e.pointerId !== d.id) return;
+    if (!this.controls.enabled) return this.endSpin();
+    const h = Math.max(this.canvas.clientHeight, 1);
+    this.spin.x += (SPIN_PER_HEIGHT * (e.clientX - d.x)) / h;
+    this.spin.y += (SPIN_PER_HEIGHT * (e.clientY - d.y)) / h;
+    d.x = e.clientX;
+    d.y = e.clientY;
+    this.wake();
+  };
+
+  private readonly onSpinEnd = (e: PointerEvent) => {
+    if (this.dragging && e.pointerId === this.dragging.id) this.endSpin();
+  };
+
+  private endSpin() {
+    this.dragging = null;
+    window.removeEventListener("pointermove", this.onSpin);
+    window.removeEventListener("pointerup", this.onSpinEnd);
+    window.removeEventListener("pointercancel", this.onSpinEnd);
+  }
+
+  /** Turns the camera about the orbit centre by some of the spin left (all of it without damping). True if it turned. */
+  private applySpin(): boolean {
+    const k = this.controls.enableDamping ? this.controls.dampingFactor : 1;
+    const ax = this.spin.x * k;
+    const ay = this.spin.y * k;
+    this.spin.x -= ax;
+    this.spin.y -= ay;
+    if (Math.abs(this.spin.x) < 1e-5 && Math.abs(this.spin.y) < 1e-5 && !this.dragging) this.spin.x = this.spin.y = 0;
+    if (ax === 0 && ay === 0) return false;
+    const cam = this.camera;
+    // Across: about the world's vertical, upwards while the view is the right way up and downwards once
+    // it's over the top (so the model still follows the pointer). Up and down: about the screen's
+    // horizontal, which stays level. The camera turns the other way to the model.
+    const upright = new Vector3(0, 1, 0).applyQuaternion(cam.quaternion).y >= 0;
+    const vertical = new Vector3(0, upright ? 1 : -1, 0);
+    const right = new Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
+    const q = new Quaternion().setFromAxisAngle(vertical, -ax).multiply(new Quaternion().setFromAxisAngle(right, -ay));
+    const target = this.controls.target;
+    cam.position.sub(target).applyQuaternion(q).add(target);
+    cam.quaternion.premultiply(q).normalize();
+    cam.up.copy(WORLD_UP).applyQuaternion(cam.quaternion);
+    return true;
+  }
+
   /** The direction from the orbit centre to the camera. */
   direction(): Vector3 {
     return this.camera.position.clone().sub(this.controls.target).normalize();
   }
 
-  /** Turns smoothly to look at the orbit centre from `from` (a direction in world space), keeping the distance. */
+  /**
+   * Turns smoothly to look at the orbit centre from `from` (a direction in
+   * world space), keeping the distance, and the right way up (+Y up).
+   */
   turnTo(from: Vector3) {
-    const a = this.direction();
     const b = from.clone().normalize();
-    // Straight up or down is the orbit's pole: lean a hair towards the front, as the top view does.
+    // Straight up or down: lean a hair towards the front, as the top view does, so the front is at the bottom.
     if (Math.abs(b.y) > 0.9999) b.set(0, Math.sign(b.y), 0.01).normalize();
+    const to = new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(b, new Vector3(), WORLD_UP));
     const distance = this.camera.position.distanceTo(this.controls.target);
-    this.turn = { from: a, rotation: new Quaternion().setFromUnitVectors(a, b), distance, start: performance.now() };
+    this.spin.x = this.spin.y = 0;
+    this.turn = { from: this.camera.quaternion.clone(), to, distance, start: performance.now() };
     this.wake();
   }
 
-  /** Advances a turn in progress and the controls' damping. True if the camera moved. */
+  /** Advances a turn in progress, the spin, and the controls' damping. True if the camera moved. */
   update(now: number): boolean {
     if (this.turn) {
       const t = Math.min((now - this.turn.start) / TURN_MS, 1);
       const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-      const q = new Quaternion().slerp(this.turn.rotation, eased);
-      const dir = this.turn.from.clone().applyQuaternion(q);
-      this.camera.position.copy(this.controls.target).addScaledVector(dir, this.turn.distance);
-      this.camera.lookAt(this.controls.target);
+      const cam = this.camera;
+      cam.quaternion.slerpQuaternions(this.turn.from, this.turn.to, eased);
+      cam.up.copy(WORLD_UP).applyQuaternion(cam.quaternion);
+      cam.position.set(0, 0, this.turn.distance).applyQuaternion(cam.quaternion).add(this.controls.target);
       if (t >= 1) this.turn = null;
       this.controls.update();
       this.wake();
       return true;
     }
-    return this.controls.update();
+    const spun = this.applySpin();
+    if (spun) this.wake();
+    return this.controls.update() || spun;
   }
 
   dispose() {
+    this.endSpin();
+    this.canvas.removeEventListener("pointerdown", this.onSpinStart);
     this.resizer.disconnect();
     this.controls.dispose();
     this.ssr.dispose();

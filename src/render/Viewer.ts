@@ -1288,6 +1288,7 @@ export class Viewer {
       out[v.id] = {
         position: v.camera.position.toArray(),
         target: v.controls.target.toArray(),
+        up: v.camera.up.toArray(),
         orthoHalf: o.top,
         orthoZoom: o.zoom,
       };
@@ -1310,6 +1311,10 @@ export class Viewer {
     if (!valid(c.position) || !valid(c.target) || !(c.orthoHalf > 0) || !(c.orthoZoom > 0)) return;
     const position = new Vector3(...c.position);
     const target = new Vector3(...c.target);
+    // Up must be across the line of sight, else +Y (as before turning was free).
+    const sight = target.clone().sub(position).normalize();
+    const savedUp = valid(c.up) ? new Vector3(...c.up!).normalize() : null;
+    const up = savedUp && Math.abs(savedUp.dot(sight)) < 0.01 ? savedUp : new Vector3(0, 1, 0);
     const distance = Math.max(position.distanceTo(target), 1e-3);
     const r = Math.max(this.modelSphere().radius, 1);
     const p = v.perspectiveCamera;
@@ -1317,6 +1322,7 @@ export class Viewer {
     p.near = Math.max(distance / 200, 0.5);
     p.far = Math.max(distance * 20, (distance + r) * 4);
     p.updateProjectionMatrix();
+    p.up.copy(up);
     p.lookAt(target);
     const o = v.orthographicCamera;
     o.position.copy(position);
@@ -1324,6 +1330,7 @@ export class Viewer {
     o.zoom = c.orthoZoom;
     o.far = p.far;
     o.updateProjectionMatrix();
+    o.up.copy(up);
     o.lookAt(target);
     v.controls.target.copy(target);
     v.controls.update();
@@ -1364,7 +1371,8 @@ export class Viewer {
     // Fit the box's projected extent rather than its bounding sphere, so long
     // thin models (trains) fill the view.
     const halfFov = (cam.fov * Math.PI) / 360;
-    const view = new Matrix4().lookAt(dir, new Vector3(), new Vector3(0, 1, 0)).invert();
+    // As the view is turned: free turning can leave any way up.
+    const view = new Matrix4().lookAt(dir, new Vector3(), v.camera.up).invert();
     let ex = 0,
       ey = 0;
     for (let i = 0; i < 8; i++) {

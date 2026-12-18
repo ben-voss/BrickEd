@@ -12,6 +12,8 @@ and [links](https://example.com) in them.
 
 ## Unreleased
 
+- The 3D view turns over the top and upside down, with no stop, and never leans sideways. Front, Side and Top turn
+  it back the right way up.
 - Clone, in the Model Tree's menu for a submodel: that copy becomes a submodel of its own, to change apart from the
   others.
 

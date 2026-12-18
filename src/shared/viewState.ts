@@ -43,6 +43,8 @@ export interface CameraState {
   /** World space (three.js). */
   position: [number, number, number];
   target: [number, number, number];
+  /** Which way is up on screen (world space); +Y when missing (views saved before turning was free). */
+  up?: [number, number, number];
   /** The orthographic camera: half the height it shows at zoom 1, and its zoom. */
   orthoHalf: number;
   orthoZoom: number;
