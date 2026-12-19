@@ -10,12 +10,16 @@ The Start page shows the section for the running version (the version in package
 Unreleased to the new version. Each section takes paragraphs, `###` headings and `-` lists, with **bold**, `code`
 and [links](https://example.com) in them.
 
-## Unreleased
+## 0.3.0-beta
+
+A third beta: the view turns freely, substitute parts can be reviewed and replaced, and parts that share a face no
+longer flicker.
 
 - The 3D view turns over the top and upside down, with no stop, and never leans sideways. Front, Side and Top turn
   it back the right way up.
 - Clone, in the Model Tree's menu for a submodel: that copy becomes a submodel of its own, to change apart from the
   others.
+- Model Tree rows show a submodel by its own name, as it is written, not changed to title case.
 - Typing in the Parts panel's category list puts the first match at the top, with its groups below it.
 - Substitute parts (moved and alias parts, which stand for another part) are hidden in the Parts panel until its
   Substitutes toggle shows them.
