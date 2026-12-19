@@ -312,3 +312,45 @@ test("a step header's delete button deletes the step and its parts, one undo ste
   await expect.poll(text).toBe(before);
   expect(errors).toEqual([]);
 });
+
+test("in a narrow panel, long names are cut short and the row's buttons stay in it, the eye at the right", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const name = "A very long submodel name that will not fit in a narrow panel";
+  const text = [
+    "0 FILE main.ldr",
+    `1 16 0 0 0 1 0 0 0 1 0 0 0 1 ${name}.ldr`,
+    `1 16 100 0 0 1 0 0 0 1 0 0 0 1 ${name}.ldr`,
+    "0 NOFILE",
+    `0 FILE ${name}.ldr`,
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "0 NOFILE",
+    "",
+  ].join("\n");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Open…" }).click();
+  await (await chooser).setFiles({ name: "long.mpd", mimeType: "text/plain", buffer: Buffer.from(text) });
+  await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
+  await expect(tree(page).locator("li.part").first()).toContainText(name);
+  await page.addStyleTag({ content: ".panel.tree { width: 200px !important; }" });
+
+  const row = tree(page).locator("li.part").first();
+  await row.hover();
+  const box = (await row.boundingBox())!;
+  const del = (await row.getByRole("button", { name: `Delete this copy of ${name}.ldr` }).boundingBox())!;
+  const eye = (await row.getByRole("button", { name: `Hide ${name}.ldr` }).boundingBox())!;
+  expect(eye.x + eye.width).toBeLessThanOrEqual(box.x + box.width);
+  expect(del.x + del.width).toBeLessThanOrEqual(eye.x);
+  // The submodel's tools fit too, left of delete.
+  const rename = (await row.getByRole("button", { name: `Rename ${name}.ldr` }).boundingBox())!;
+  expect(rename.x).toBeGreaterThanOrEqual(box.x);
+  expect(rename.x + rename.width).toBeLessThanOrEqual(del.x);
+  // The name is cut short (its title has all of it); the row says it is a submodel with two copies.
+  const file = row.locator(".file");
+  expect(await file.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  await expect(file).toHaveAttribute("title", name);
+  await expect(row.locator(".desc")).toHaveAttribute("title", "Submodel, 2 copies");
+  // A step header: an icon and its number (the main model's step comes after the submodel's).
+  await expect(tree(page).locator("li.step").first()).toHaveText("Step 2");
+  expect(errors).toEqual([]);
+});

@@ -6,7 +6,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Pencil, Plus, Trash2 } from "lucide-vue-next";
+import { Boxes, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Footprints, Pencil, Plus, Trash2 } from "lucide-vue-next";
 import { normaliseName } from "@core/ldraw/parse";
 import { isEmbeddedPart, type PartRef } from "@core/document/Document";
 import { isStepLine, stepsOf } from "@core/document/steps";
@@ -214,10 +214,14 @@ const topCount = computed(() => {
 const selected = computed(() => new Set(store.selection));
 
 function describe(row: PartRow) {
-  if (!row.submodel) return library.describe(row.file);
-  const uses = usesOf.value.get(row.subKey!) ?? 1;
-  return uses > 1 ? `Submodel, ${uses} copies` : "Submodel";
+  return library.describe(row.file);
 }
+
+/** How many copies of a submodel row's file the model uses (a submodel's row shows "×3" for more than one). */
+const copiesOf = (row: PartRow) => usesOf.value.get(row.subKey!) ?? 1;
+
+/** A row's name, without its extension. */
+const rowName = (row: PartRow | UnusedRow) => (row.kind === "part" ? row.file : row.name).replace(/\.(dat|ldr)$/i, "");
 
 /** Folds a step's rows away, or unfolds them. */
 function toggleStep(row: StepRow) {
@@ -740,7 +744,9 @@ const dropClass = (row: Row) => (dropAt.value?.key === row.key ? `drop-${dropAt.
                   @click.stop="toggleStep(row)"
                   ><ChevronRight v-if="row.collapsed" :size="16" /><ChevronDown v-else :size="16"
                 /></span>
-                <span class="label">Step {{ row.label }}</span>
+                <span class="label" :title="`Step ${row.label}`"
+                  ><Footprints class="kind" :size="12" aria-hidden="true" /><span class="sr">Step </span>{{ row.label }}</span
+                >
                 <span v-if="row.collapsed" class="folded">{{ row.parts === 1 ? "1 part" : `${row.parts} parts` }}</span>
                 <button
                   class="delete step-delete"
@@ -801,53 +807,72 @@ const dropClass = (row: Row) => (dropAt.value?.key === row.key ? `drop-${dropAt.
                   @blur="problem ? cancelRename() : commitRename()"
                 />
                 <template v-else>
-                  <span class="file">{{ (row.kind === "part" ? row.file : row.name).replace(/\.(dat|ldr)$/i, "") }}</span>
-                  <span class="desc muted">{{ row.kind === "part" ? describe(row) : "unused" }}</span>
+                  <Boxes v-if="row.subKey" class="kind" :size="13" aria-hidden="true" />
+                  <span class="file" :title="rowName(row)">{{ rowName(row) }}</span>
+                  <!-- A submodel: its icon says so ("Submodel" for screen readers), and how many copies there are. -->
+                  <span
+                    v-if="row.kind === 'part' && row.submodel"
+                    class="desc muted"
+                    :title="copiesOf(row) > 1 ? `Submodel, ${copiesOf(row)} copies` : 'Submodel'"
+                    ><span class="sr">Submodel, </span
+                    ><template v-if="copiesOf(row) > 1">×{{ copiesOf(row) }}<span class="sr"> copies</span></template></span
+                  >
+                  <span v-else class="desc muted" :title="row.kind === 'part' ? describe(row) : undefined">{{
+                    row.kind === "part" ? describe(row) : "unused"
+                  }}</span>
                 </template>
-                <span v-if="row.subKey" class="tools">
-                  <button :aria-label="`Rename ${subName(row)}`" title="Rename the submodel" @click.stop="startRename(row)" @dblclick.stop>
-                    <Pencil :size="13" />
-                  </button>
+                <!-- At the row's right edge, over the end of its text if the panel is narrow (see .buttons). -->
+                <span class="buttons">
+                  <span v-if="row.subKey" class="tools">
+                    <button
+                      :aria-label="`Rename ${subName(row)}`"
+                      title="Rename the submodel"
+                      @click.stop="startRename(row)"
+                      @dblclick.stop
+                    >
+                      <Pencil :size="13" />
+                    </button>
+                    <button
+                      :aria-label="`Add a copy of ${subName(row)}`"
+                      title="Add a copy to the file being edited"
+                      @click.stop="store.editor?.addSubmodelCopy(row.subKey)"
+                      @dblclick.stop
+                    >
+                      <Plus :size="13" />
+                    </button>
+                    <button
+                      :aria-label="`Delete ${subName(row)}`"
+                      :title="copiesTitle(row)"
+                      @click.stop="store.editor?.deleteSubmodel(row.subKey)"
+                      @dblclick.stop
+                    >
+                      <Trash2 :size="13" />
+                    </button>
+                  </span>
                   <button
-                    :aria-label="`Add a copy of ${subName(row)}`"
-                    title="Add a copy to the file being edited"
-                    @click.stop="store.editor?.addSubmodelCopy(row.subKey)"
+                    v-if="row.kind === 'part'"
+                    class="delete"
+                    :title="deleteTitle(row)"
+                    :aria-label="row.submodel ? `Delete this copy of ${row.file}` : `Delete ${row.file}`"
+                    @click.stop="store.editor?.deleteRefs([row.id])"
                     @dblclick.stop
                   >
-                    <Plus :size="13" />
+                    <X :size="13" />
                   </button>
                   <button
-                    :aria-label="`Delete ${subName(row)}`"
-                    :title="copiesTitle(row)"
-                    @click.stop="store.editor?.deleteSubmodel(row.subKey)"
+                    v-if="row.kind === 'part'"
+                    class="eye"
+                    :class="{ off: row.hidden }"
+                    :disabled="row.hidden === 'inside'"
+                    :title="row.hidden === 'inside' ? 'Inside a hidden submodel: show that to show this' : row.hidden ? 'Show' : 'Hide'"
+                    :aria-label="row.hidden ? `Show ${row.file}` : `Hide ${row.file}`"
+                    @click.stop="store.editor?.setHidden(row.key.slice(1), !row.hidden)"
                     @dblclick.stop
                   >
-                    <Trash2 :size="13" />
+                    <EyeOff v-if="row.hidden" :size="13" />
+                    <Eye v-else :size="13" />
                   </button>
                 </span>
-                <button
-                  v-if="row.kind === 'part'"
-                  class="eye"
-                  :class="{ off: row.hidden, 'no-tools': !row.subKey }"
-                  :disabled="row.hidden === 'inside'"
-                  :title="row.hidden === 'inside' ? 'Inside a hidden submodel: show that to show this' : row.hidden ? 'Show' : 'Hide'"
-                  :aria-label="row.hidden ? `Show ${row.file}` : `Hide ${row.file}`"
-                  @click.stop="store.editor?.setHidden(row.key.slice(1), !row.hidden)"
-                  @dblclick.stop
-                >
-                  <EyeOff v-if="row.hidden" :size="13" />
-                  <Eye v-else :size="13" />
-                </button>
-                <button
-                  v-if="row.kind === 'part'"
-                  class="delete"
-                  :title="deleteTitle(row)"
-                  :aria-label="row.submodel ? `Delete this copy of ${row.file}` : `Delete ${row.file}`"
-                  @click.stop="store.editor?.deleteRefs([row.id])"
-                  @dblclick.stop
-                >
-                  <X :size="13" />
-                </button>
               </li>
             </template>
           </ul>
@@ -936,6 +961,7 @@ ul {
   list-style: none;
 }
 li {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -943,6 +969,7 @@ li {
   height: 20px;
   padding: 0 8px;
   white-space: nowrap;
+  overflow: hidden;
   cursor: default;
 }
 li.step {
@@ -990,12 +1017,40 @@ li.hidden .desc,
 li.hidden .swatch {
   opacity: 0.4;
 }
-/* The eye: shown on hover, and always on hidden rows. */
+/*
+ * A row's buttons (a submodel's tools, delete, the eye), pinned to its right
+ * edge on the row's own background, so a narrow panel cuts the text short
+ * rather than pushing them out of sight. They show on hover; a hidden row's
+ * eye shows always.
+ */
+.buttons {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: none;
+  align-items: center;
+  padding: 0 8px 0 4px;
+  background: var(--panel);
+}
+li:hover .buttons,
+li:focus-within .buttons,
+.buttons:has(.eye.off) {
+  display: flex;
+}
+li:hover .buttons {
+  background: linear-gradient(var(--hover), var(--hover));
+}
+li.selected .buttons {
+  background: linear-gradient(var(--accent-dim), var(--accent-dim)), var(--panel);
+}
+/* Not hovered, a hidden row shows only its eye. */
+li:not(:hover):not(:focus-within) .buttons > :not(.eye) {
+  display: none;
+}
+/* The eye: the right-most button. */
 .eye {
   flex: none;
   display: grid;
   place-items: center;
-  margin-left: auto;
   padding: 1px 3px;
   border: none;
   background: none;
@@ -1006,7 +1061,7 @@ li:hover .eye,
 .eye.off {
   visibility: visible;
 }
-/* Delete: beside the eye, on hover. */
+/* Delete: left of the eye, on hover. */
 .delete {
   flex: none;
   display: grid;
@@ -1048,12 +1103,44 @@ li:hover .delete {
   color: var(--text);
   background: rgba(255, 255, 255, 0.08);
 }
+/*
+ * The name, then the description filling what is left, so the buttons stay at
+ * the right. Short of room, the description goes first, then the name is cut
+ * short (its title has all of it).
+ */
 .file {
-  flex: none;
-}
-.desc {
+  flex: 0 1 auto;
+  min-width: 2em;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.desc {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* What a row is (a submodel, a step), as an icon. */
+.kind {
+  flex: none;
+  color: var(--muted);
+}
+li.step .label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+li.step.current .kind {
+  color: var(--accent);
+}
+/* Text for screen readers only (an icon says it on screen). */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .empty {
   padding: 0 8px;
@@ -1068,19 +1155,15 @@ li.section {
 li.editing {
   box-shadow: inset 2px 0 0 var(--accent);
 }
-/* A submodel row's tools: shown on hover, beside the eye. */
+/* A submodel row's tools: shown on hover, left of delete and the eye. */
 .tools {
   display: flex;
   flex: none;
-  margin-left: auto;
   visibility: hidden;
 }
 li:hover .tools,
 li:focus-within .tools {
   visibility: visible;
-}
-.tools + .eye {
-  margin-left: 0;
 }
 .tools button {
   display: grid;

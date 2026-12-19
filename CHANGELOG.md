@@ -21,6 +21,8 @@ and [links](https://example.com) in them.
   Substitutes toggle shows them.
 - **Model › Replace Substitute Parts…** lists the substitutes a model uses, what each becomes and how often it is
   used, and puts the parts they stand for in place of the ones you choose. Opening a model that uses any offers to.
+- In the Model Tree, a row's show and hide button is the right-most, and a narrow panel cuts long names short rather
+  than pushing the buttons out of sight. Steps and submodels are marked with icons, to leave more room for names.
 - The realistic renderer's colour variation starts at half what it was, for less mottled models. Settings you have
   saved keep yours: **Reset to defaults**, in the Render panel, takes the new one.
 
