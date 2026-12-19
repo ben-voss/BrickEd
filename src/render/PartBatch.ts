@@ -19,7 +19,7 @@ import {
   Vector3,
 } from "three";
 import { finishOf } from "@core/ldraw/colors";
-import { GHOST, GHOST_FINISH, GHOST_MIX, lineUniforms } from "./materials";
+import { GHOST, GHOST_FINISH, GHOST_MIX, LEVEL_STEP, lineUniforms } from "./materials";
 import { SKY_LAYER } from "./SkyOcclusion";
 import type { ColorDef, LodData, MeshData, PartGeometryData } from "@core/types";
 
@@ -47,6 +47,13 @@ const ghostDef = (c: ColorDef): ColorDef => ({
   alpha: c.alpha * 0.5,
   material: "plastic",
 });
+
+/**
+ * A transparent colour at a depth level above 0: its alpha carries the level
+ * (see DEPTH_BIAS in materials.ts), so its material (made per code and alpha)
+ * draws it nearer.
+ */
+const levelDef = (c: ColorDef, level: number): ColorDef => (level === 0 ? c : { ...c, alpha: c.alpha + level * LEVEL_STEP });
 
 function write4(a: Float32Array, o: number, rgb: [number, number, number], alpha = 1) {
   a[o] = rgb[0];
@@ -106,6 +113,11 @@ export interface BatchContext {
   colorOf(code: number): ColorDef;
   /** Whether a copy (by key) is outside the submodel being edited, and drawn faded. */
   isGhost(key: string | undefined): boolean;
+  /**
+   * A copy's (by key) depth level: how much nearer it is drawn where it
+   * shares a plane with others (see DEPTH_BIAS in materials.ts). 0 for most.
+   */
+  depthLevel(key: string | undefined): number;
   /** true: realistic renderer (rounded-edge geometry, physical materials) */
   readonly realistic: boolean;
   /** Per-copy colour variation of opaque parts, 0 = exact colours (realistic renderer only). */
@@ -394,7 +406,8 @@ class TransparentLayer {
   /** Material for a copy drawn as its own mesh: its colour, ghosted when outside the submodel being edited. */
   private materialFor(p: Placement): Material {
     const c = this.ctx.colorOf(p.color);
-    return this.ctx.transparentMaterial(this.ctx.isGhost(p.key ?? p.owner) ? ghostDef(c) : c);
+    const def = this.ctx.isGhost(p.key ?? p.owner) ? ghostDef(c) : c;
+    return this.ctx.transparentMaterial(levelDef(def, this.ctx.depthLevel(p.key ?? p.owner)));
   }
 
   /** Rewrites colours (which copies are ghosted changed). */
@@ -480,8 +493,9 @@ class TransparentLayer {
       mat.set(p.matrix.elements, d * 16);
       const c = this.ctx.colorOf(p.color);
       const ghost = this.ctx.isGhost(p.key ?? p.owner);
-      if (ghost) write4(col, d * 4, ghostOf(c.rgb), c.alpha * 0.5);
-      else write4(col, d * 4, c.rgb, c.alpha);
+      const front = this.ctx.depthLevel(p.key ?? p.owner) * LEVEL_STEP;
+      if (ghost) write4(col, d * 4, ghostOf(c.rgb), c.alpha * 0.5 + front);
+      else write4(col, d * 4, c.rgb, c.alpha + front);
       write2(fin, d * 2, ghost ? GHOST_FINISH : finishOf(c));
       newCenters[d * 3] = cs[s * 3];
       newCenters[d * 3 + 1] = cs[s * 3 + 1];
@@ -795,6 +809,7 @@ export class PartBatch {
       const p = this.placements[i];
       const c = this.ctx.colorOf(p.color);
       const ghost = this.ctx.isGhost(p.key ?? p.owner);
+      const front = this.ctx.depthLevel(p.key ?? p.owner) * LEVEL_STEP;
       if (isOpaque[i] && l.mesh) {
         const o = l.slots.length;
         l.mesh.setMatrixAt(o, p.matrix);
@@ -802,13 +817,14 @@ export class PartBatch {
           write4(l.icol.array as Float32Array, o * 4, c.rgb, 2); // alpha 2: the shader fades it, own-colour faces too
         else if (vary > 0) writeVaried(l.icol.array as Float32Array, o * 4, c.rgb, p.seed, vary);
         else write4(l.icol.array as Float32Array, o * 4, c.rgb);
+        (l.icol.array as Float32Array)[o * 4 + 3] += front;
         write2(l.ifin.array as Float32Array, o * 2, finishOf(c));
         l.slots.push(i);
       }
       if (!(code & 4)) {
         const k = l.lineCount++;
         (l.iMatrix.array as Float32Array).set(p.matrix.elements, k * 16);
-        write4(l.iMain.array as Float32Array, k * 4, ghost ? ghostOf(c.rgb) : c.rgb);
+        write4(l.iMain.array as Float32Array, k * 4, ghost ? ghostOf(c.rgb) : c.rgb, 1 + front);
         write4(l.iEdge.array as Float32Array, k * 4, ghost ? ghostOf(c.edge) : c.edge);
       }
     }

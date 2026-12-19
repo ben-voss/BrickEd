@@ -23,6 +23,9 @@ and [links](https://example.com) in them.
   used, and puts the parts they stand for in place of the ones you choose. Opening a model that uses any offers to.
 - In the Model Tree, a row's show and hide button is the right-most, and a narrow panel cuts long names short rather
   than pushing the buttons out of sight. Steps and submodels are marked with icons, to leave more room for names.
+- No more flicker where two parts share a face: a transparent part shows cleanly over the brick it stands on, and
+  the selected part shows over any part it overlaps, so a part being placed never flickers. Where two unselected
+  parts overlap, one of them always shows, the same one every frame.
 - The realistic renderer's colour variation starts at half what it was, for less mottled models. Settings you have
   saved keep yours: **Reset to defaults**, in the Render panel, takes the new one.
 

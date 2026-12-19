@@ -31,6 +31,7 @@ import { EDITOR_SUN, REALISTIC_LOOK, REALISTIC_SUN } from "./StudioEnvironment";
 import { SkyOcclusion } from "./SkyOcclusion";
 import { renderHub } from "./RenderHub";
 import { resolveColor } from "@core/ldraw/colors";
+import { depthLevels, type Bounds } from "./depthLevels";
 import type { ColorDef, PartGeometryData } from "@core/types";
 import {
   createConditionalLineMaterial,
@@ -43,6 +44,7 @@ import {
   createTransparentMaterial,
   lineUniforms,
   realisticUniforms,
+  TIE_LEVELS,
   withNeutralGBuffer,
 } from "./materials";
 import { ModelView, START_DIRECTIONS, type ViewStart } from "./ModelView";
@@ -141,6 +143,8 @@ const IMAGE_SETTLE_FRAMES = 40;
 const SKY_SETTLE = 150;
 /** While the sky turns with the view: the rough sky is drawn at most this often (ms), and in at most a quarter of the time. */
 const SKY_ROUGH_EVERY = 100;
+/** How long the model must stay unchanged (ms) before overlapping copies get their tie levels. */
+const TIE_DELAY = 150;
 /** How far the sky's overhead must turn (radians) before the sky occlusion is drawn again. */
 const SKY_TURN_STEP = (0.5 * Math.PI) / 180;
 const WORLD_UP = new Vector3(0, 1, 0);
@@ -252,6 +256,12 @@ export class Viewer {
   /** Placement key -> where it is drawn; rebuilt lazily after changes. */
   private keyIndex: Map<string, { batch: PartBatch; index: number }> | null = null;
   private selectedKeys: string[] = [];
+  /** The selected copies' keys: drawn in front where they share a plane with others (see DEPTH_BIAS in materials.ts). */
+  private frontKeys = new Set<string>();
+  /** Tie levels of copies that overlap others (see depthLevels.ts), by key; 0 if absent. */
+  private tieLevels = new Map<string, number>();
+  /** Pending overlap pass (see scheduleTieLevels). */
+  private tieTimer: ReturnType<typeof setTimeout> | null = null;
   /** Instanced studs of all parts (see Studs.ts). */
   private studs: Studs | null = null;
   /** The model's part batches and stud batches. */
@@ -285,10 +295,11 @@ export class Viewer {
   private readonly condMaterial = createConditionalLineMaterial();
   private readonly transparentInstancedMaterial = createTransparentInstancedMaterial();
   private readonly toView = new Matrix4();
-  private readonly transparentMaterials = new Map<number, Material>();
+  /** Transparent materials by colour code and alpha (which carries a depth level, see PartBatch's levelDef). */
+  private readonly transparentMaterials = new Map<string, Material>();
   private readonly realisticOpaque = createRealisticOpaqueMaterial();
   private readonly realisticTransparentInstanced = createRealisticTransparentInstancedMaterial();
-  private readonly realisticTransparent = new Map<number, Material>();
+  private readonly realisticTransparent = new Map<string, Material>();
   private style: RenderStyle = "editor";
   /** Tuning knobs of the realistic materials (bevel radius, subsurface, transmission...), for experiments. */
   readonly realisticUniforms = realisticUniforms;
@@ -308,6 +319,8 @@ export class Viewer {
       colorOf: (code: number) => v.colorOf(code),
       isGhost: (key: string | undefined) =>
         key !== undefined && ((v.contextPrefix !== null && !key.startsWith(v.contextPrefix)) || (v.faded?.(key) ?? false)),
+      depthLevel: (key: string | undefined) =>
+        key === undefined ? 0 : (v.tieLevels.get(key) ?? 0) + (v.frontKeys.has(key) ? TIE_LEVELS : 0),
       get realistic() {
         return v.style === "realistic";
       },
@@ -857,10 +870,11 @@ export class Viewer {
   private transparentMaterial(c: ColorDef): Material {
     const realistic = this.style === "realistic";
     const cache = realistic ? this.realisticTransparent : this.transparentMaterials;
-    let m = cache.get(c.code);
+    const key = `${c.code}@${c.alpha}`;
+    let m = cache.get(key);
     if (!m) {
       m = realistic ? createRealisticTransparentMaterial(c) : createTransparentMaterial(c);
-      cache.set(c.code, m);
+      cache.set(key, m);
     }
     return m;
   }
@@ -1094,6 +1108,7 @@ export class Viewer {
     }
     this.keyIndex = null;
     this.setSelection(this.selectedKeys);
+    this.scheduleTieLevels();
     this.applyGround();
     this.resetHistory();
     return performance.now() - t0;
@@ -1991,6 +2006,7 @@ export class Viewer {
 
   setSelection(keys: readonly string[]) {
     this.selectedKeys = [...keys];
+    this.setFront(keys);
     const box = this.selectionBox.box.makeEmpty();
     const tmp = new Box3();
     for (const k of keys) {
@@ -2000,6 +2016,61 @@ export class Viewer {
     this.selectionBox.visible = !box.isEmpty();
     if (!box.isEmpty()) box.expandByScalar(1);
     this.invalidate();
+  }
+
+  /**
+   * Draws these copies in front where they share a plane with others (see
+   * DEPTH_BIAS in materials.ts), rewriting only the batches whose copies
+   * (or the studs on them) come in or out of it.
+   */
+  private setFront(keys: readonly string[]) {
+    const next = new Set(keys);
+    const changed = new Set<string>();
+    for (const k of next) if (!this.frontKeys.has(k)) changed.add(k);
+    for (const k of this.frontKeys) if (!next.has(k)) changed.add(k);
+    this.frontKeys = next;
+    this.refreshKeys(changed);
+  }
+
+  /** Rewrites the colours (and depth levels) of the batches holding these copies, or the studs on them. */
+  private refreshKeys(changed: ReadonlySet<string>) {
+    if (changed.size === 0) return;
+    for (const b of this.modelBatches) if (b.placements.some((p) => changed.has((p.key ?? p.owner)!))) b.refreshColours();
+    this.invalidate();
+  }
+
+  /**
+   * Works out the copies' tie levels (see depthLevels.ts) once the model has
+   * stopped changing for a moment: not on every step of a drag, where the
+   * dragged copy is selected and in front anyway.
+   */
+  private scheduleTieLevels() {
+    if (this.tieTimer !== null) clearTimeout(this.tieTimer);
+    this.tieTimer = setTimeout(() => {
+      this.tieTimer = null;
+      this.updateTieLevels();
+    }, TIE_DELAY);
+  }
+
+  /** Works out the copies' tie levels now, and redraws those whose level changed. */
+  updateTieLevels() {
+    const boxes = new Map<string, Bounds>();
+    const tmp = new Box3();
+    for (const b of this.batches) {
+      if (b.geometry.boundingBox!.isEmpty()) continue;
+      for (let i = 0; i < b.placements.length; i++) {
+        const key = b.placements[i].key;
+        if (key === undefined) continue;
+        const { min, max } = b.placementBox(i, tmp);
+        boxes.set(key, [min.x, min.y, min.z, max.x, max.y, max.z]);
+      }
+    }
+    const next = depthLevels(boxes, this.tieLevels, TIE_LEVELS);
+    const changed = new Set<string>();
+    for (const [k, l] of next) if (this.tieLevels.get(k) !== l) changed.add(k);
+    for (const k of this.tieLevels.keys()) if (!next.has(k)) changed.add(k);
+    this.tieLevels = next;
+    this.refreshKeys(changed);
   }
 
   /** LDraw-space bounds of these placements (empty if none are drawn). */
@@ -2049,6 +2120,7 @@ export class Viewer {
   dispose() {
     renderHub.remove(this);
     this.clear();
+    if (this.tieTimer !== null) clearTimeout(this.tieTimer);
     for (const id of [...this.views.keys()]) this.removeView(id);
     this.indicatorStage?.dispose();
     this.gizmo.dispose();

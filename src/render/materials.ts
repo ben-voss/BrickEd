@@ -85,6 +85,46 @@ export function withNeutralGBuffer<T extends Material>(m: T): T {
   return m;
 }
 
+/**
+ * Depth bias: where two faces lie in the same plane (a transparent part
+ * standing on a brick, two bricks overlapping), nothing decides which is in
+ * front, and rounding picks a different one from pixel to pixel and frame to
+ * frame: they flicker. So some copies are drawn a little nearer the camera,
+ * in units of the depth buffer's resolution (2^-23 in clip space, like
+ * polygonOffset's units), more for a face seen at a glancing angle (where
+ * rounding moves depth most):
+ *
+ *   tie          per tie level (0..TIE_LEVELS-1): copies that overlap get
+ *                different levels (Viewer's overlap pass), so one of them
+ *                always wins, the same one every frame;
+ *   transparent  every transparent face, so it shows over the brick it sits
+ *                on, whatever its level;
+ *   selected     selected copies (their faces and lines), over everything they
+ *                share a plane with, so a part being placed never flickers.
+ *
+ * Far too little to show anywhere else. PartBatch writes a copy's depth level
+ * (tie level, plus TIE_LEVELS if selected) into its instance alpha (icol.a),
+ * as LEVEL_STEP times the level added (ghosting uses alpha 2, below a step).
+ */
+export const DEPTH_BIAS = { tie: 3, transparent: 12, selected: 24 };
+export const TIE_LEVELS = 4;
+export const LEVEL_STEP = 4;
+const DEPTH_UNIT = 2 ** -23;
+/** A face seen this nearly edge on, or more, gets the most bias (1 / this times as much). */
+const MIN_FACING = 0.1;
+
+/** GLSL: the depth bias (units) of depth level `n` (see DEPTH_BIAS). */
+const LEVEL_BIAS_GLSL = /* glsl */ `
+float levelBias(float n) {
+  float selected = step(${(TIE_LEVELS - 0.5).toFixed(1)}, n);
+  return selected * ${DEPTH_BIAS.selected.toFixed(1)} + (n - selected * ${TIE_LEVELS.toFixed(1)}) * ${DEPTH_BIAS.tie.toFixed(1)};
+}
+// The depth level carried in an instance alpha (see DEPTH_BIAS).
+float levelOf(float a) {
+  return floor((a + 1.0) / ${LEVEL_STEP.toFixed(1)});
+}
+`;
+
 /** three.js's normal_fragment_begin, with faceDirection turned for a mirrored copy (see injectBrick). */
 const MIRRORED_NORMAL_BEGIN = (() => {
   const from = "float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;";
@@ -131,7 +171,8 @@ attribute vec2 vfin;
 ${instanced ? "attribute vec4 icol;\nattribute vec2 ifin;" : "uniform vec4 uIcol;\nuniform vec2 uIfin;\n#define icol uIcol\n#define ifin uIfin"}
 varying vec4 vRgba;
 varying vec2 vFinish;
-varying float vMirror;`,
+varying float vMirror;
+${LEVEL_BIAS_GLSL}`,
       )
       .replace(
         "#include <begin_vertex>",
@@ -141,14 +182,31 @@ vMirror = determinant(mat3(instanceMatrix)) < 0.0 ? -1.0 : 1.0;
 #else
 vMirror = 1.0;
 #endif
-vRgba = vcol.a < 0.0 ? icol : vcol;
+// The copy's depth level, carried in its alpha (see DEPTH_BIAS).
+vec4 iRgba = icol;
+float level = levelOf(iRgba.a);
+iRgba.a -= level * ${LEVEL_STEP.toFixed(1)};
+vRgba = vcol.a < 0.0 ? iRgba : vcol;
 vFinish = vfin.x < 0.0 ? ifin : vfin;
 // Instance alpha 2 marks an opaque copy outside the submodel being edited
 // (PartBatch): faded, faces with their own colour included, and plain
 // plastic (GHOST_FINISH), so chrome and metal fade too.
-if (icol.a > 1.5) {
+if (iRgba.a > 1.5) {
   vRgba = vec4(mix(vRgba.rgb, vec3(${GHOST.toFixed(3)}), ${GHOST_MIX.toFixed(3)}), vcol.a < 0.0 ? 1.0 : vRgba.a);
   vFinish = vec2(${GHOST_FINISH[0].toFixed(3)}, ${GHOST_FINISH[1].toFixed(3)});
+}`,
+      )
+      .replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+{
+  // Nearer the camera, for faces that share a plane with others (see DEPTH_BIAS).
+  float bias = levelBias(level)${material.transparent ? ` + ${DEPTH_BIAS.transparent.toFixed(1)}` : ""};
+  if (bias > 0.0) {
+    vec3 toEye = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(-mvPosition.xyz);
+    float facing = max(abs(dot(normalize(transformedNormal), toEye)), ${MIN_FACING.toFixed(2)});
+    gl_Position.z -= bias / facing * ${DEPTH_UNIT.toExponential(6)} * gl_Position.w;
+  }
 }`,
       );
     shader.fragmentShader = shader.fragmentShader
@@ -800,6 +858,12 @@ varying float vFade;
 vec4 pickColour() {
   return vcol.a < -1.5 ? iedge : (vcol.a < 0.0 ? icol : vcol);
 }
+${LEVEL_BIAS_GLSL}
+// A copy's lines (its depth level in icol's alpha) come nearer as far as its
+// faces can (see DEPTH_BIAS), so they stay in front of them.
+float frontBias() {
+  return levelBias(levelOf(icol.a)) / ${MIN_FACING.toFixed(2)} * ${DEPTH_UNIT.toExponential(6)};
+}
 // Opacity from how many pixels one stud (20 LDU) covers at this depth.
 float edgeFade(vec4 clip) {
   if (uFade < 0.5) return 1.0;
@@ -833,6 +897,7 @@ void main() {
   vRgba = pickColour();
   vHide = 0.0;
   gl_Position = projectionMatrix * modelViewMatrix * iMatrix * vec4(position, 1.0);
+  gl_Position.z -= frontBias() * gl_Position.w;
   vFade = edgeFade(gl_Position);
 }`);
 }
@@ -862,6 +927,7 @@ void main() {
   vHide = a * b > 0.0 ? 0.0 : 1.0;
   vRgba = pickColour();
   gl_Position = p1;
+  gl_Position.z -= frontBias() * gl_Position.w;
   vFade = edgeFade(p1);
 }`);
 }
