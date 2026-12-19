@@ -19,8 +19,8 @@ and [links](https://example.com) in them.
 - Typing in the Parts panel's category list puts the first match at the top, with its groups below it.
 - Substitute parts (moved and alias parts, which stand for another part) are hidden in the Parts panel until its
   Substitutes toggle shows them.
-- **Model › Replace Substitute Parts** puts the parts they stand for in their place, and opening a model that uses
-  any offers to.
+- **Model › Replace Substitute Parts…** lists the substitutes a model uses, what each becomes and how often it is
+  used, and puts the parts they stand for in place of the ones you choose. Opening a model that uses any offers to.
 
 ## 0.2.0-beta
 

@@ -27,7 +27,7 @@ const offerText = computed(() => {
   if (!o) return "";
   const kinds = [o.moved && `${o.moved} moved`, o.alias && `${o.alias} alias`].filter(Boolean).join(" and ");
   const n = o.moved + o.alias;
-  return `This model uses ${kinds} part${n === 1 ? "" : "s"}. Replace ${n === 1 ? "it with the part it stands" : "them with the parts they stand"} for?`;
+  return `This model uses ${kinds} part${n === 1 ? "" : "s"}, which stand${n === 1 ? "s" : ""} in for other parts.`;
 });
 
 onMounted(() => {
@@ -179,7 +179,7 @@ async function onDrop(e: DragEvent) {
       aria-label="Substitute parts"
     >
       <span>{{ offerText }}</span>
-      <button class="primary" @click="store.replaceSubstitutes()">Replace</button>
+      <button class="primary" @click="store.reviewSubstitutes()">Review…</button>
       <button @click="store.substituteOffer = null">Not Now</button>
     </div>
     <div v-if="docShown && store.notice && !store.error" class="notice" @click="store.notice = null">{{ store.notice }}</div>

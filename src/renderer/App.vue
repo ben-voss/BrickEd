@@ -11,6 +11,7 @@ import Toolbar from "./components/Toolbar.vue";
 import SettingsDialog, { type SettingsTab } from "./components/SettingsDialog.vue";
 import HelpDialog, { type HelpTab } from "./components/HelpDialog.vue";
 import ExportImageDialog from "./components/ExportImageDialog.vue";
+import SubstitutesDialog from "./components/SubstitutesDialog.vue";
 import ContextMenu from "./components/ContextMenu.vue";
 import DocumentsPanel from "./panels/DocumentsPanel.vue";
 import ModelTreePanel from "./panels/ModelTreePanel.vue";
@@ -212,6 +213,7 @@ onBeforeUnmount(() => {
     <SettingsDialog v-model:tab="settingsTab" :open="settingsOpen" @close="settingsOpen = false" />
     <HelpDialog v-model:tab="helpTab" :open="helpOpen" @close="helpOpen = false" />
     <ExportImageDialog :open="exportImageOpen" @close="exportImageOpen = false" />
+    <SubstitutesDialog />
     <ContextMenu />
     <div class="dock">
       <DockviewVue style="height: 100%" :theme="themeDark" @ready="onReady">

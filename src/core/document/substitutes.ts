@@ -108,17 +108,55 @@ export interface RefChange {
   m: Mat;
 }
 
-/** The references of `doc` to substitutes, and what each becomes (by reference id). */
-export function substituteChanges(doc: LdrDocument, subs: ReadonlyMap<string, Substitute>): Map<number, RefChange> {
+/**
+ * The references of `doc` to substitutes, and what each becomes (by
+ * reference id). With `only` (normalised substitute names), just those.
+ */
+export function substituteChanges(
+  doc: LdrDocument,
+  subs: ReadonlyMap<string, Substitute>,
+  only?: ReadonlySet<string>,
+): Map<number, RefChange> {
   const out = new Map<number, RefChange>();
   const own = new Set(doc.files.map((f) => f.key));
   for (const f of doc.files)
     for (const r of refsOf(f)) {
       const key = normaliseName(r.file);
-      const s = own.has(key) ? undefined : subs.get(key);
+      const s = own.has(key) || (only && !only.has(key)) ? undefined : subs.get(key);
       if (s) out.set(r.id, { file: s.file, color: s.color === 16 ? r.color : s.color, m: compose(r.m, s.m) });
     }
   return out;
+}
+
+/** One substitute part a document uses, and what it would become. */
+export interface SubstituteUse {
+  /** Normalised name ("3062.dat"). */
+  key: string;
+  /** As the model first writes it ("3062.DAT"). */
+  name: string;
+  kind: SubstituteKind;
+  /** The part it stands for, as the substitute writes it. */
+  to: string;
+  /** How many references use it. */
+  count: number;
+  /** The colour of its first use (and of its replacement there). */
+  color: number;
+}
+
+/** The substitutes `doc` uses, one entry each, in the order the model first uses them. */
+export function substituteUses(doc: LdrDocument, subs: ReadonlyMap<string, Substitute>): SubstituteUse[] {
+  const out = new Map<string, SubstituteUse>();
+  const own = new Set(doc.files.map((f) => f.key));
+  for (const f of doc.files)
+    for (const r of refsOf(f)) {
+      const key = normaliseName(r.file);
+      const s = own.has(key) ? undefined : subs.get(key);
+      if (!s) continue;
+      const use = out.get(key);
+      if (use) use.count++;
+      else out.set(key, { key, name: r.file, kind: s.kind, to: s.file, count: 1, color: s.color === 16 ? r.color : s.color });
+    }
+  return [...out.values()];
 }
 
 /** How many references of `doc` are to substitutes, of each kind. */

@@ -1809,11 +1809,12 @@ export class Editor {
   /**
    * Points every reference to a substitute part (moved or alias, see
    * core/document/substitutes) at the part it stands for, placed and
-   * coloured so the model looks the same: one undo step. Resolves to how
-   * many were replaced.
+   * coloured so the model looks the same: one undo step. With `only`
+   * (normalised substitute names), just those. Resolves to how many were
+   * replaced.
    */
-  replaceSubstitutes(subs: ReadonlyMap<string, Substitute>): number {
-    const changes = substituteChanges(this.doc, subs);
+  replaceSubstitutes(subs: ReadonlyMap<string, Substitute>, only?: ReadonlySet<string>): number {
+    const changes = substituteChanges(this.doc, subs, only);
     if (changes.size === 0) return 0;
     this.apply(new ReplaceRefs(changes.size === 1 ? "Replace Substitute Part" : "Replace Substitute Parts", changes));
     return changes.size;

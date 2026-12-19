@@ -14,7 +14,7 @@ import { TOOL_PANELS, panelCommand, panelOf, type ToolPanelId } from "@shared/pa
 import { useLibraryStore } from "./library";
 import { colorName } from "../colors";
 import { host, libraryHas, libraryTexts } from "../host";
-import { countByKind, findSubstitutes, type Substitute } from "@core/document/substitutes";
+import { countByKind, findSubstitutes, substituteUses, type Substitute, type SubstituteUse } from "@core/document/substitutes";
 import { loadSetting, saveSetting } from "../settings";
 import type { ViewStart } from "@render/ModelView";
 import { fingerprint, treeKey } from "@core/document/viewState";
@@ -185,19 +185,30 @@ export const useEditorStore = defineStore("editor", () => {
     }
   }
 
-  /** Model > Replace Substitute Parts (and the offer's Replace). */
-  const replaceSubstitutes = () =>
+  /** The Replace Substitute Parts dialog: the substitutes a document uses, to choose which to replace. */
+  const substituteReview = ref<{ docId: string; subs: Map<string, Substitute>; uses: SubstituteUse[] } | null>(null);
+
+  /** Model > Replace Substitute Parts (and the offer's Review): opens the dialog, or says there are none. */
+  const reviewSubstitutes = () =>
     run(async () => {
-      const e = editor.value;
-      if (!e) return;
+      const d = activeDoc.value;
+      if (!d) return;
       substituteOffer.value = null;
-      const n = e.replaceSubstitutes(await substitutesOf(e));
-      showNotice(
-        n
-          ? `Replaced ${n} moved or alias part${n === 1 ? "" : "s"} with the part${n === 1 ? "" : "s"} they stand for.`
-          : "This model uses no moved or alias parts.",
-      );
+      const subs = await substitutesOf(d.editor);
+      const uses = substituteUses(d.editor.doc, subs);
+      if (!uses.length) return showNotice("This model uses no moved or alias parts.");
+      if (docs.value.includes(d)) substituteReview.value = { docId: d.id, subs, uses };
     });
+
+  /** The dialog's Replace: replaces the chosen substitutes (by normalised name) in its document. */
+  function replaceSubstitutes(keys: Iterable<string>) {
+    const r = substituteReview.value;
+    substituteReview.value = null;
+    const e = r && docById(r.docId)?.editor;
+    if (!e) return;
+    const n = e.replaceSubstitutes(r.subs, new Set(keys));
+    if (n) showNotice(`Replaced ${n} moved or alias part${n === 1 ? "" : "s"} with the part${n === 1 ? "" : "s"} they stand for.`);
+  }
 
   const read = <T>(f: (e: Editor) => T, fallback: T) =>
     computed(() => {
@@ -832,6 +843,7 @@ export const useEditorStore = defineStore("editor", () => {
     }
     keepViewState(d);
     if (substituteOffer.value?.docId === d.id) substituteOffer.value = null;
+    if (substituteReview.value?.docId === d.id) substituteReview.value = null;
     // Its picture as it was left (not with changes thrown away).
     if (!d.editor.dirty) await keepThumbnail(d);
     const i = docs.value.indexOf(d);
@@ -985,7 +997,7 @@ export const useEditorStore = defineStore("editor", () => {
       case "submodel-inline":
         return void e?.inlineSelection();
       case "replace-substitutes":
-        return void replaceSubstitutes();
+        return void reviewSubstitutes();
       case "steps-all":
         return e?.setStep(e.currentStep === null ? e.stepCount : null);
       case "step-first":
@@ -1113,6 +1125,8 @@ export const useEditorStore = defineStore("editor", () => {
     error,
     notice,
     substituteOffer,
+    substituteReview,
+    reviewSubstitutes,
     replaceSubstitutes,
     currentColor,
     title,

@@ -108,7 +108,7 @@ const menus = computed<{ label: string; items: Entry[] }[]>(() => {
         c("Move Selection to New Submodel", "submodel-from-selection", key("G")),
         c("Inline Submodel", "submodel-inline", key("G", true)),
         "-",
-        c("Replace Substitute Parts", "replace-substitutes"),
+        c("Replace Substitute Parts…", "replace-substitutes"),
       ],
     },
     {

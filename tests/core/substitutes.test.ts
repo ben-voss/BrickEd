@@ -5,7 +5,15 @@
 import { describe, expect, it } from "vitest";
 import { parseDocument, writeDocument } from "@core/document/io";
 import { History } from "@core/document/history";
-import { countByKind, findSubstitutes, ReplaceRefs, substituteChanges, substituteIn, substituteKind } from "@core/document/substitutes";
+import {
+  countByKind,
+  findSubstitutes,
+  ReplaceRefs,
+  substituteChanges,
+  substituteIn,
+  substituteKind,
+  substituteUses,
+} from "@core/document/substitutes";
 
 const MOVED = ["0 ~Moved to 10a", "0 Name: 10.dat", "0 BFC CERTIFY CCW", "1 16 0 0 0 1 0 0 0 1 0 0 0 1 10a.dat", ""].join("\r\n");
 const ALIAS = ["0 =Brick 2 x 4 Alias", "0 Name: 9999.dat", "1 16 0 -24 0 -1 0 0 0 1 0 0 0 -1 3001.dat", ""].join("\n");
@@ -86,5 +94,20 @@ describe("substitute parts", () => {
     expect(text).toContain("Sub.ldr");
     history.undo();
     expect(writeDocument(doc)).toBe(MODEL);
+  });
+
+  it("lists each substitute once, with what it becomes and how often it is used; replaces only the chosen ones", async () => {
+    const doc = parseDocument(MODEL + MODEL.replace(/main\.ldr/g, "more.ldr").replace(/Sub\.ldr/g, "Sub2.ldr"), "main.ldr");
+    const subs = await findSubstitutes(doc, CANDIDATES, read);
+    const uses = substituteUses(doc, subs);
+    expect(uses.map((u) => [u.name, u.kind, u.to, u.count, u.color])).toEqual([
+      ["10.dat", "moved", "10a.dat", 2, 4],
+      ["9999.DAT", "alias", "3001.dat", 2, 2],
+      ["tyre-alias.dat", "alias", "tyre.dat", 2, 0],
+      ["11.dat", "moved", "10a.dat", 2, 3],
+    ]);
+    const changes = substituteChanges(doc, subs, new Set(["9999.dat"]));
+    expect(changes.size).toBe(2);
+    expect([...changes.values()].every((c) => c.file === "3001.dat")).toBe(true);
   });
 });

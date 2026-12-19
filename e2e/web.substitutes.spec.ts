@@ -30,38 +30,64 @@ const text = (page: Page) =>
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   page.evaluate(() => (window as any).brickedStore.editor.text as string);
 
-test("a model with moved and alias parts offers to replace them; Model > Replace Substitute Parts does, as one undo step", async ({
+test("a model with moved and alias parts offers to review them; the dialog replaces the chosen ones, as one undo step", async ({
   page,
 }) => {
   const errors = await openModel(page, "pyramid4");
   const offer = page.getByRole("alertdialog", { name: "Substitute parts" });
+  const dialog = page.getByRole("dialog", { name: "Replace Substitute Parts" });
+  const row = (name: string) => dialog.getByRole("row", { name });
 
   // Opening it offers; Not Now leaves it as it is.
   await openText(page, "subs.ldr", MODEL);
-  await expect(offer).toContainText("This model uses 1 moved and 1 alias parts. Replace them with the parts they stand for?");
+  await expect(offer).toContainText("This model uses 1 moved and 1 alias parts, which stand in for other parts.");
   await offer.getByRole("button", { name: "Not Now" }).click();
   await expect(offer).toBeHidden();
   expect(await text(page)).toContain("3062.dat");
 
-  // The Model menu's command replaces them where they are, as drawn.
+  // The Model menu's command lists them, each with what it becomes, all chosen.
   await page.getByRole("menubar").getByRole("menuitem", { name: "Model", exact: true }).click();
-  await page.getByRole("menu", { name: "Model" }).locator(".item", { hasText: "Replace Substitute Parts" }).click();
-  await expect.poll(() => text(page)).toContain("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3062b.dat");
+  await page.getByRole("menu", { name: "Model" }).locator(".item", { hasText: "Replace Substitute Parts…" }).click();
+  await expect(dialog).toBeVisible();
+  await expect(row("3062")).toContainText("3062b");
+  await expect(row("3062")).toContainText("Moved");
+  await expect(row("31459")).toContainText("3011");
+  await expect(row("31459")).toContainText("Alias");
+  await expect(row("31459")).toContainText("× 1");
+  await expect(dialog.getByRole("button", { name: "Replace 2 Parts" })).toBeEnabled();
+
+  // None chosen: nothing to replace. Cancel changes nothing.
+  await dialog.getByRole("checkbox", { name: "Replace all" }).uncheck();
+  await expect(dialog.getByRole("button", { name: "Replace 0 Parts" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(await text(page)).toBe(MODEL);
+
+  // Only the alias: it is replaced where it is, as drawn; the moved part stays.
+  await command(page, "replace-substitutes");
+  await expect(dialog).toBeVisible();
+  await row("3062").getByRole("checkbox").uncheck();
+  await dialog.getByRole("button", { name: "Replace 1 Part" }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => text(page)).toContain("1 1 60 0 0 1 0 0 0 1 0 0 0 1 3011.dat");
   const replaced = await text(page);
-  expect(replaced).toContain("1 1 60 0 0 1 0 0 0 1 0 0 0 1 3011.dat");
+  expect(replaced).toContain("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3062.dat");
   expect(replaced).toContain("1 14 -60 0 0 1 0 0 0 1 0 0 0 1 3001.dat");
-  await expect(page.locator(".notice")).toContainText("Replaced 2 moved or alias parts");
+  await expect(page.locator(".notice")).toContainText("Replaced 1 moved or alias part");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  expect(await page.evaluate(() => (window as any).brickedStore.undoLabel)).toBe("Replace Substitute Parts");
+  expect(await page.evaluate(() => (window as any).brickedStore.undoLabel)).toBe("Replace Substitute Part");
   await command(page, "undo");
   await expect.poll(() => text(page)).toBe(MODEL);
 
-  // Opened again, in another tab: the offer's Replace does the same.
+  // Opened again, in another tab: the offer's Review opens the dialog; all of them are replaced.
   await openText(page, "subs2.ldr", MODEL);
-  await offer.getByRole("button", { name: "Replace" }).click();
+  await offer.getByRole("button", { name: "Review…" }).click();
   await expect(offer).toBeHidden();
+  await dialog.getByRole("button", { name: "Replace 2 Parts" }).click();
   await expect.poll(() => text(page)).toContain("3062b.dat");
   expect(await text(page)).not.toMatch(/\b3062\.dat|31459\.dat/);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).brickedStore.undoLabel)).toBe("Replace Substitute Parts");
 
   // A model without any isn't offered, and the command says so.
   await openText(page, "plain.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n");
@@ -69,6 +95,7 @@ test("a model with moved and alias parts offers to replace them; Model > Replace
   await expect(offer).toBeHidden();
   await command(page, "replace-substitutes");
   await expect(page.locator(".notice")).toContainText("This model uses no moved or alias parts.");
+  await expect(dialog).toBeHidden();
   expect(errors).toEqual([]);
 });
 
