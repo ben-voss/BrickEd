@@ -85,7 +85,7 @@ export const DEFAULTS: Readonly<Settings> = {
     lightFollowsView: true,
     bloom: true,
     bloomStrength: 1,
-    variation: 1,
+    variation: 0.5,
     depthOfField: true,
     dofStrength: 0.1,
     dofTilt: 0,
