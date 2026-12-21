@@ -654,7 +654,8 @@ vec4 volumeTrace(vec3 P, vec3 N, vec3 R, float spread, out float hitT) {
     left *= 1.0 - taken;
     t += max(width * 0.5, minStep);
   }
-  if (tGround > 0.0 && tGround <= tOut + 1e-3 && left > 0.02) {
+  // (Past the grid's box nothing is in the way: only the ground, however far.)
+  if (tGround > 0.0 && left > 0.02) {
     // The rest lands on the ground: as seen on screen there, if it is in view.
     vec3 G = (inverse(uSolidWorldToModel * uViewToWorld) * vec4(p + d * tGround, 1.0)).xyz;
     vec4 c = uProj * vec4(G, 1.0);
@@ -755,7 +756,9 @@ void main() {
       ivec2 hitPixel;
       float hitT;
       int status = hiZTrace(start, R, uMaxDistance, uSkin, uThickness, hitPixel, hitT);
-      if (status == HIZ_UNSURE && uSolid > 0.5) {
+      // A ray down that runs out of reach in front of everything on screen still meets the ground.
+      bool toGround = status == HIZ_MISS && uSolidGround > 0.5 && (mat3(uViewToWorld) * R).y < -1e-3;
+      if ((status == HIZ_UNSURE || toGround) && uSolid > 0.5) {
         // Not on screen: through the brick grid instead. The cone widens with roughness.
         float t;
         vec4 v = volumeTrace(P, N, R, 2.0 * rough * rough, t);
