@@ -341,7 +341,7 @@ export class Viewer {
   private readonly transparentMaterials = new Map<string, Material>();
   private readonly realisticOpaque = createRealisticOpaqueMaterial();
   private readonly realisticTransparentInstanced = createRealisticTransparentInstancedMaterial();
-  private readonly realisticTransparent = new Map<string, Material>();
+  private readonly realisticTransparent = new Map<string, Material[]>();
   private style: RenderStyle = "editor";
   /** Tuning knobs of the realistic materials (bevel radius, subsurface, transmission...), for experiments. */
   readonly realisticUniforms = realisticUniforms;
@@ -1219,15 +1219,15 @@ export class Viewer {
     return resolveColor(this.colors, code);
   }
 
-  private transparentMaterial(c: ColorDef): Material {
-    const realistic = this.style === "realistic";
-    const cache = realistic ? this.realisticTransparent : this.transparentMaterials;
+  private transparentMaterial(c: ColorDef): Material | Material[] {
     const key = `${c.code}@${c.alpha}`;
-    let m = cache.get(key);
-    if (!m) {
-      m = realistic ? createRealisticTransparentMaterial(c) : createTransparentMaterial(c);
-      cache.set(key, m);
+    if (this.style === "realistic") {
+      let pair = this.realisticTransparent.get(key);
+      if (!pair) this.realisticTransparent.set(key, (pair = createRealisticTransparentMaterial(c)));
+      return pair;
     }
+    let m = this.transparentMaterials.get(key);
+    if (!m) this.transparentMaterials.set(key, (m = createTransparentMaterial(c)));
     return m;
   }
 

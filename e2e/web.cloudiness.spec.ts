@@ -5,11 +5,12 @@
 import { expect, test } from "@playwright/test";
 import { openModel } from "./helpers.ts";
 
-// A clear 2 x 4 brick on its own (realistic): with no haze it is barely there against the
-// background; cloudy plastic scatters a little light, so it stands out from what is behind it.
+// A clear 2 x 4 brick on its own (realistic). Cloudy plastic scatters some of the light passing
+// through it, lit as the plastic is: the cloudier it is, the milkier, so lighter where it is lit
+// (and letting less of what is behind it through).
 const MODEL = ["0 FILE main.ldr", "1 47 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat", "0 NOFILE", ""].join("\n");
 
-test("cloudier transparent plastic stands out more from what is behind it", async ({ page }) => {
+test("cloudier transparent plastic is milkier", async ({ page }) => {
   const errors = await openModel(page, "pyramid4", "realistic");
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("menuitem", { name: "File" }).click();
@@ -20,8 +21,8 @@ test("cloudier transparent plastic stands out more from what is behind it", asyn
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await page.waitForFunction(() => ((window as any).brickedStore.editor.viewer.probeInfo()?.traced ?? 0) > 0, null, { timeout: 60000 });
 
-  /** How far the picture's pixels are, on average, from its corner (the background), at a cloudiness. */
-  const contrast = (cloudiness: number) =>
+  /** How much lighter than the background (its corner) the picture is, summed over the pixels lighter than it, at a cloudiness. */
+  const lightness = (cloudiness: number) =>
     page.evaluate(async (c) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const v = (window as any).brickedStore.editor.viewer;
@@ -38,12 +39,12 @@ test("cloudier transparent plastic stands out more from what is behind it", asyn
       const d = g.getImageData(0, 0, src.width, src.height).data;
       const bg = [d[0], d[1], d[2]];
       let sum = 0;
-      for (let i = 0; i < d.length; i += 4) sum += Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]);
+      for (let i = 0; i < d.length; i += 4) sum += Math.max(0, d[i] - bg[0] + d[i + 1] - bg[1] + d[i + 2] - bg[2]);
       return sum / (d.length / 4);
     }, cloudiness);
 
-  const clear = await contrast(0);
-  const cloudy = await contrast(0.5);
-  expect(cloudy).toBeGreaterThan(clear * 1.1);
+  const clear = await lightness(0);
+  const cloudy = await lightness(0.5);
+  expect(cloudy).toBeGreaterThan(clear + 3);
   expect(errors).toEqual([]);
 });

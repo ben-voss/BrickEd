@@ -125,9 +125,9 @@ export interface BatchContext {
   readonly colorVariation: number;
   opaqueMaterial: Material;
   /** for transparent copies drawn as individual meshes */
-  transparentMaterial(color: ColorDef): Material;
+  transparentMaterial(color: ColorDef): Material | Material[];
   /** for transparent copies drawn as one sorted InstancedMesh */
-  transparentInstancedMaterial: Material;
+  transparentInstancedMaterial: Material | Material[];
   lineMaterial: Material;
   condMaterial: Material;
 }
@@ -417,7 +417,7 @@ class TransparentLayer {
   }
 
   /** Material for a copy drawn as its own mesh: its colour, ghosted when outside the submodel being edited. */
-  private materialFor(p: Placement): Material {
+  private materialFor(p: Placement): Material | Material[] {
     const c = this.ctx.colorOf(p.color);
     const def = this.ctx.isGhost(p.key ?? p.owner) ? ghostDef(c) : c;
     return this.ctx.transparentMaterial(levelDef(def, this.ctx.depthLevel(p.key ?? p.owner)));

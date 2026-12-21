@@ -84,6 +84,11 @@ export class TriangleOrder {
     this.index = new BufferAttribute(triangles.slice(), 1).setUsage(DynamicDrawUsage);
     geometry.setIndex(this.index);
     geometry.setDrawRange(0, n);
+    // Two groups over the same triangles, for a transparent material that draws in two
+    // passes (createRealisticTransparentMaterial); a single material ignores them.
+    geometry.clearGroups();
+    geometry.addGroup(0, n, 0);
+    geometry.addGroup(0, n, 1);
     if (geometry.boundingSphere) this.centre.copy(geometry.boundingSphere.center);
   }
 

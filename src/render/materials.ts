@@ -10,6 +10,7 @@ import {
   MeshStandardMaterial,
   OneFactor,
   OneMinusSrcAlphaFactor,
+  SrcColorFactor,
   ShaderChunk,
   ShaderMaterial,
   SrcAlphaFactor,
@@ -278,7 +279,8 @@ gAlbedo = vec4(diffuseColor.rgb, 1.0);
         );
     }
   };
-  const key = `brick-${instanced ? "instanced" : "single"}-${material.transparent ? "blend" : "solid"}${realistic ? "-real" : ""}`;
+  const pass = material.defines?.TRANSPARENT_PASS ?? "";
+  const key = `brick-${instanced ? "instanced" : "single"}-${material.transparent ? "blend" : "solid"}${realistic ? "-real" : ""}${pass}`;
   material.customProgramCacheKey = () => key;
 }
 
@@ -816,16 +818,42 @@ void RE_Direct_Brick(const in IncidentLight directLight, const in vec3 geometryP
   sssAmount = uSubsurface * smoothstep(0.12, 0.6, luma) * (1.0 - metalnessFactor)
             * (1.0 - smoothstep(0.6, 0.85, roughnessFactor)) * step(0.99, diffuseColor.a);
   sssNormal = normalize(mix(normal, nonPerturbedNormal, 0.5));
-}
-{
-  // Cloudiness: transparent ABS isn't perfectly clear. It scatters a little of the light
-  // passing through it, more the longer its path through the wall: 1 / cos of the angle
-  // it's seen at, so walls seen aslant, and the edges, are milkier. What lets less light
-  // through shows more of the plastic's own (lit) colour. Opaque colours are unchanged.
-  vec3 toEye = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(-vViewPosition);
-  float through = exp(-uCloudiness / max(abs(dot(normal, toEye)), 0.2));
-  diffuseColor.a = 1.0 - (1.0 - diffuseColor.a) * through;
 }`,
+    )
+    .replace(
+      "#include <opaque_fragment>",
+      `#ifdef TRANSPARENT_PASS
+{
+  // Transparent plastic (see createRealisticTransparentMaterial), as two passes:
+  // what a surface lets through of what is behind it, and the light it adds.
+  float cosV = abs(dot(normal, geometryViewDir));
+  // Cloudiness: it scatters a little of the light passing through it, more the longer its
+  // path through the wall: 1 / cos of the angle it's seen at, so walls seen aslant, and the
+  // edges, are milkier. A quarter of the cloudiness per surface: looking into a brick crosses
+  // ten surfaces or so (walls, tubes), and its haze builds up over all of them.
+  float haze = 1.0 - exp(-0.25 * uCloudiness / max(cosV, 0.2));
+  // Reflected at the surface (Schlick, ABS's F0): lost to what passes through.
+  float reflected = 0.045 + 0.955 * pow(1.0 - cosV, 5.0);
+  // Absorbed on the way through: the plastic's colour, deeper along a longer path. Through
+  // a wall (two surfaces) face on, light comes out in the colour itself at the usual alpha
+  // (0.5): the alpha is the plastic's density.
+  vec3 tint = pow(max(diffuseColor.rgb, vec3(1e-4)), vec3(vRgba.a / max(cosV, 0.2)));
+#if TRANSPARENT_PASS == 1
+  // What it lets through: multiplies what is behind it (the reflected environment light
+  // in the G-buffer too, which the composite takes back out where the sky is hidden).
+  vec3 through = (1.0 - reflected) * (1.0 - haze) * tint;
+  gl_FragColor = vec4(through, 1.0 - dot(through, vec3(1.0 / 3.0)));
+  gInfo = vec4(1.0, 1.0, 1.0, 0.0);
+  gAlbedo = vec4(1.0, 1.0, 1.0, 0.0);
+  gEnvSpec = vec4(through, 0.0);
+#else
+  // What it adds: its reflections, and the light its haze scatters (lit as the plastic is).
+  gl_FragColor = vec4(totalSpecular + totalDiffuse * haze, 0.0);
+#endif
+}
+#else
+#include <opaque_fragment>
+#endif`,
     );
 }
 
@@ -856,16 +884,66 @@ export function createRealisticOpaqueMaterial(occlusion?: PartOcclusionUniforms)
   return m;
 }
 
-export function createRealisticTransparentMaterial(c: ColorDef): MeshPhysicalMaterial {
-  const m = realisticMaterial(true);
-  injectBrick(m, false, { colour: new Vector4(c.rgb[0], c.rgb[1], c.rgb[2], c.alpha), finish: new Vector2(...finishOf(c)) }, true);
-  return m;
+/**
+ * Transparent plastic, realistic: two materials, drawn one after the other
+ * over the same triangles (the geometry's two groups, see triangleOrder.ts).
+ *
+ *   1  what each surface lets through of what is behind it: multiplies it
+ *      (blending dst * src), by what isn't reflected at the surface,
+ *      scattered by its haze, or absorbed by its colour;
+ *   2  what it adds: its reflections, and the light its haze scatters
+ *      (blending dst + src).
+ *
+ * Not the usual blend of the surface's lit colour over what is behind by its
+ * alpha: that let a lit transparent surface lighten whatever was behind it, by
+ * half, however clear the plastic: a clear brick's pin seen across the brick's
+ * shaded rim made the rim lighter, where light passing through more plastic
+ * comes out darker. Multiplying and adding don't depend on the order they are
+ * drawn in, so the surfaces of a part, and the parts, cover each other
+ * correctly in any order (except that light added by a far surface isn't
+ * dimmed by the nearer ones drawn before it: little, in nearly clear plastic).
+ *
+ * The G-buffer outputs are neutral in each: 1 and alpha 0 when multiplying
+ * (gEnvSpec, the reflected environment light, is let through like the
+ * colour), 0 when adding.
+ */
+function transparentPair(make: () => MeshPhysicalMaterial): MeshPhysicalMaterial[] {
+  const through = make();
+  through.defines = { ...through.defines, TRANSPARENT_PASS: 1 };
+  Object.assign(through, {
+    blending: CustomBlending,
+    blendSrc: ZeroFactor,
+    blendDst: SrcColorFactor,
+    // Coverage, for a transparent export: alpha over alpha.
+    blendSrcAlpha: OneFactor,
+    blendDstAlpha: OneMinusSrcAlphaFactor,
+  });
+  const adds = make();
+  adds.defines = { ...adds.defines, TRANSPARENT_PASS: 2 };
+  Object.assign(adds, {
+    blending: CustomBlending,
+    blendSrc: OneFactor,
+    blendDst: OneFactor,
+    blendSrcAlpha: ZeroFactor,
+    blendDstAlpha: OneFactor,
+  });
+  return [through, adds];
 }
 
-export function createRealisticTransparentInstancedMaterial(): MeshPhysicalMaterial {
-  const m = realisticMaterial(true);
-  injectBrick(m, true, undefined, true);
-  return m;
+export function createRealisticTransparentMaterial(c: ColorDef): MeshPhysicalMaterial[] {
+  return transparentPair(() => {
+    const m = realisticMaterial(true);
+    injectBrick(m, false, { colour: new Vector4(c.rgb[0], c.rgb[1], c.rgb[2], c.alpha), finish: new Vector2(...finishOf(c)) }, true);
+    return m;
+  });
+}
+
+export function createRealisticTransparentInstancedMaterial(): MeshPhysicalMaterial[] {
+  return transparentPair(() => {
+    const m = realisticMaterial(true);
+    injectBrick(m, true, undefined, true);
+    return m;
+  });
 }
 
 /**
