@@ -59,6 +59,8 @@ const SCENES: Scene[] = [
 ];
 
 const chosen = process.env.REFERENCE_SCENES?.split(",");
+/** Where the sky occlusion comes from (the viewer's default when not given): to compare the two. */
+const SKY = process.env.REFERENCE_SKY;
 
 async function load(page: Page, scene: Scene) {
   const library = "library" in scene.model ? scene.model.library : "pyramid4";
@@ -71,9 +73,10 @@ async function load(page: Page, scene: Scene) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await expect.poll(() => page.evaluate(() => (window as any).brickedStore.editor.name)).toBe(`${scene.name}.ldr`);
   }
-  await page.evaluate(async () => {
+  await page.evaluate(async (sky) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const editor = (window as any).brickedStore.editor;
+    if (sky) editor.viewer.setSkySource(sky);
     // A real ground under the model (grey baseplates), drawn by both: the real-time renderer's
     // shadow-catching ground has no physical counterpart to path trace. This editor's only: no
     // setting changes.
@@ -85,7 +88,7 @@ async function load(page: Page, scene: Scene) {
     v.setColorVariation(0);
     v.setAxisIndicator("off");
     v.frameModel();
-  });
+  }, SKY);
   await page.waitForTimeout(2000);
   return errors;
 }

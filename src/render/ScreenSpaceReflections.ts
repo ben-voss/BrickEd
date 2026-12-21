@@ -25,6 +25,7 @@ import {
   type IUniform,
 } from "three";
 import { SKY_GLSL, skyUniforms } from "./SkyOcclusion";
+import { PROBE_SKY_GLSL, probeUniforms } from "./volume/SkyProbes";
 
 /**
  * Screen-space reflections with temporal accumulation.
@@ -95,6 +96,8 @@ export class ScreenSpaceReflections {
   aoRadius = 12;
   /** How much the model's sky occlusion (SkyOcclusion, drawn by the caller) darkens: 0 = off. */
   skyStrength = 0;
+  /** Whether the sky occlusion comes from the brick-grid probes (SkyProbes, bound by the caller) rather than SkyOcclusion. */
+  skyProbes = false;
   /**
    * Depth of field. Sharp up to a plane through `focus` (world space), blurred beyond it; tilted
    * by `tilt` radians about the screen's horizontal axis, like a tilt-shift
@@ -177,6 +180,8 @@ export class ScreenSpaceReflections {
       uGroundNormal: { value: new Vector3(0, 1, 0) },
       uResolution: { value: new Vector2(1, 1) },
       ...skyUniforms,
+      ...probeUniforms,
+      uSkyProbes: { value: 0 },
       uSky: { value: 0 },
       uViewToWorld: { value: new Matrix4() },
     });
@@ -204,6 +209,8 @@ export class ScreenSpaceReflections {
       uConeScale: { value: 1.0 },
       uAOStrength: { value: 0 },
       ...skyUniforms,
+      ...probeUniforms,
+      uSkyProbes: { value: 0 },
       uSkyStrength: { value: 0 },
       uViewToWorld: { value: new Matrix4() },
     });
@@ -326,7 +333,8 @@ export class ScreenSpaceReflections {
     // The ground is level: its normal is world up, in view space.
     t.uGroundNormal.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
     this.compositeMaterial.uniforms.uAOStrength.value = this.aoStrength;
-    const sky = this.skyStrength > 0 && skyUniforms.tSkyDepth.value !== null;
+    const sky = this.skyStrength > 0 && (this.skyProbes ? probeUniforms.tProbePX.value : skyUniforms.tSkyDepth.value) !== null;
+    t.uSkyProbes.value = this.compositeMaterial.uniforms.uSkyProbes.value = this.skyProbes ? 1 : 0;
     t.uSky.value = sky ? 1 : 0;
     t.uViewToWorld.value.copy(cam.matrixWorld);
     this.compositeMaterial.uniforms.uSkyStrength.value = sky ? this.skyStrength : 0;
@@ -496,6 +504,11 @@ uniform vec2 uResolution;
 uniform float uSky;
 uniform mat4 uViewToWorld;
 ${SKY_GLSL}
+${PROBE_SKY_GLSL}
+uniform float uSkyProbes;
+vec2 skySeen(vec3 W, vec3 N) {
+  return uSkyProbes > 0.5 ? skyVisibilityProbes(W, N) : skyVisibility(W, N);
+}
 
 #define STEPS 48
 #define AO_SAMPLES 12
@@ -634,7 +647,7 @@ void main() {
           // The hit's diffuse environment light is shaded from the sky too
           // (gEnvSpec.a is its share of the colour): a hollow's walls,
           // reflected in its floor, would otherwise be lit as in the open.
-          vec2 sv = skyVisibility((uViewToWorld * vec4(b, 1.0)).xyz, normalize(mat3(uViewToWorld) * hn));
+          vec2 sv = skySeen((uViewToWorld * vec4(b, 1.0)).xyz, normalize(mat3(uViewToWorld) * hn));
           float visible = sv.y > 1e-4 ? sv.x / sv.y : 1.0;
           hc *= 1.0 - texture2D(tEnvSpec, huv).a * (1.0 - visible);
         }
@@ -714,6 +727,11 @@ uniform sampler2D tEnvSpec;
 uniform float uSkyStrength;
 uniform mat4 uViewToWorld;
 ${SKY_GLSL}
+${PROBE_SKY_GLSL}
+uniform float uSkyProbes;
+vec2 skySeen(vec3 W, vec3 N) {
+  return uSkyProbes > 0.5 ? skyVisibilityProbes(W, N) : skyVisibility(W, N);
+}
 
 // Light that gets into a hollow bounces around inside before it leaves, more
 // so the lighter the surface: the open share of the sky, raised for that
@@ -828,7 +846,7 @@ void main() {
     vec3 N = octDecode(info.rg);
     vec3 P = viewPosition(uInvProj, vUv, depth);
     if (dot(N, viewDir(P)) > 0.0) N = -N;
-    vec2 sv = skyVisibility((uViewToWorld * vec4(P, 1.0)).xyz, normalize(mat3(uViewToWorld) * N));
+    vec2 sv = skySeen((uViewToWorld * vec4(P, 1.0)).xyz, normalize(mat3(uViewToWorld) * N));
     float sky = mix(1.0, sv.y > 1e-4 ? clamp(sv.x / sv.y, 0.0, 1.0) : 1.0, uSkyStrength);
     // Only the diffuse environment light (its share of the colour is gEnvSpec.a) comes from the sky.
     color *= 1.0 - texture2D(tEnvSpec, vUv).a * (1.0 - multiBounce(sky, texture2D(tAlbedo, vUv).rgb));

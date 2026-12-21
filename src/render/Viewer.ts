@@ -35,6 +35,7 @@ import { depthLevels, type Bounds } from "./depthLevels";
 import { BrickVolume } from "./volume/BrickVolume";
 import { voxelizePart, type PartGrid } from "./volume/partGrid";
 import { VolumeView } from "./volume/VolumeView";
+import { SkyProbes, probeUniforms, skyIrradianceTable } from "./volume/SkyProbes";
 import type { ColorDef, PartGeometryData } from "@core/types";
 import {
   createConditionalLineMaterial,
@@ -292,6 +293,13 @@ export class Viewer {
   volumeMs = 0;
   /** Whether the volume is shown in place of the model (setVolumeView). */
   private volumeShown = false;
+  /** Where the realistic renderer's sky occlusion comes from: the brick-grid probes, or the model drawn from the sky. */
+  private skySource: "probes" | "atlas" = "probes";
+  /** The sky probes (see SkyProbes), traced again when the volume changes. */
+  private probes: SkyProbes | null = null;
+  private probesDirty = true;
+  /** The sky's light by the height of a normal (see skyIrradianceTable), worked out once. */
+  private readonly skyTable = skyIrradianceTable(skyRadiance);
   /** The model's part batches and stud batches. */
   private get modelBatches(): PartBatch[] {
     return this.studs ? [...this.batches, ...this.studs.batches] : this.batches;
@@ -843,7 +851,8 @@ export class Viewer {
     ssr.bloom.strength = this.pipeline.bloomStrength;
     ssr.maxDistance = this.pipeline.maxDistance;
     ssr.aoStrength = this.pipeline.aoStrength;
-    ssr.skyStrength = this.updateSky() ? 1 : 0;
+    ssr.skyProbes = this.skySource === "probes";
+    ssr.skyStrength = (ssr.skyProbes ? this.updateProbes() : this.updateSky()) ? 1 : 0;
     if (this.screenSpace) ssr.render(r, this.scene, cam);
     else r.render(this.scene, cam);
   }
@@ -879,6 +888,47 @@ export class Viewer {
       this.invalidate(); // keep drawing until it is redrawn
     }
     return this.sky !== null;
+  }
+
+  /**
+   * Brings the sky probes up to date with the volume (realistic style
+   * only), in this frame: there is no settling afterwards. Whether sky
+   * occlusion is on.
+   */
+  private updateProbes(): boolean {
+    if (this.style !== "realistic" || !this.skyShading) return false;
+    const view = this.volume?.view;
+    if (!view) return false;
+    if (this.probes?.view !== view) {
+      this.probes?.dispose();
+      this.probes = new SkyProbes(this.renderer, view);
+      this.probesDirty = true;
+    }
+    if (this.probesDirty) {
+      this.probes.update(this.renderer, this.probeWait);
+      this.probesDirty = false;
+    }
+    this.modelRoot.updateMatrixWorld();
+    this.probes.bind(this.modelRoot.matrixWorld, this.skyUp);
+    probeUniforms.uSkyTable.value = this.skyTable;
+    return true;
+  }
+
+  /** Wait for the GPU when tracing the probes, so probeInfo's time is the whole of it (for measuring). */
+  private probeWait = false;
+
+  /** Where the sky occlusion comes from (for development: to compare the two). */
+  setSkySource(source: "probes" | "atlas") {
+    this.skySource = source;
+    this.skyDirty = true;
+    this.resetHistory();
+  }
+
+  /** The sky probes' grid and the time they last took (for development); `wait`: time the GPU's whole work from now on. */
+  probeInfo(wait?: boolean) {
+    if (wait !== undefined) this.probeWait = wait;
+    const p = this.probes;
+    return p ? { dims: [...p.dims], stride: p.stride, ms: p.ms, traced: p.traced } : null;
   }
 
   /** The axis indicator's brick, in the view's top-right corner, turned as the view's camera is. */
@@ -1228,6 +1278,11 @@ export class Viewer {
           if (p.key === undefined || !data) continue;
           seen.add(p.key);
           const was = stamped.get(p.key);
+          if (!this.blocksLight(p)) {
+            if (was) v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1);
+            stamped.delete(p.key);
+            continue;
+          }
           const m = p.matrix.elements;
           if (was && was.part === name && sameMatrix(was.m, m)) continue;
           if (was) v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1);
@@ -1242,7 +1297,7 @@ export class Viewer {
         }
       }
       if (v.overflowed) this.rebuildVolume();
-      else view.update();
+      else if (view.update()) this.probesDirty = true;
     }
     this.volumeMs = performance.now() - t0;
   }
@@ -1263,13 +1318,21 @@ export class Viewer {
       const name = b.data.name;
       const grid = this.partGrid(name, b.data);
       for (const p of b.placements) {
-        if (p.key === undefined) continue;
+        if (p.key === undefined || !this.blocksLight(p)) continue;
         v.stamp(name, grid, p.matrix.elements, 1);
         stamped.set(p.key, { part: name, m: Float32Array.from(p.matrix.elements) });
       }
     }
     this.volume = { view: new VolumeView(v), stamped };
     if (this.volumeShown) this.modelRoot.add(this.volume.view.mesh);
+  }
+
+  /**
+   * Whether a copy goes into the volume: opaque ones only, for now (light
+   * through transparent parts, coloured by them, is to come).
+   */
+  private blocksLight(p: Placement): boolean {
+    return this.colorOf(p.color).alpha >= 1;
   }
 
   /** The brick-grid volume's size, for development: cells, cell size (LDU) and fine cells per part. */
@@ -2294,6 +2357,7 @@ export class Viewer {
     this.indicatorStage?.dispose();
     this.gizmo.dispose();
     this.sky?.dispose();
+    this.probes?.dispose();
   }
 }
 

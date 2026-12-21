@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openModel } from "./helpers.ts";
 
-// Sky occlusion (SkyOcclusion.ts): the environment map lights every surface as if the sky were
+// Sky occlusion (volume/SkyProbes.ts, or SkyOcclusion.ts): the environment map lights every surface as if the sky were
 // open, so a hollow under an overhang was lit like an open face. duck.ldr's feet are upside-down
 // plates under the body: their hollows face up, into the duck. With the model's sky occlusion
 // they must come out darker than without it, while a face with open sky above stays as it was.
@@ -74,7 +74,8 @@ test("a hollow under the model is shaded from the sky; an open face is not", asy
   await page.evaluate(async () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const v = (window as any).brickedStore.editor.viewer;
-    v.updateSky = () => false; // the same view without sky occlusion
+    // The same view without sky occlusion (from either source: the probes or the model drawn from the sky).
+    v.updateSky = v.updateProbes = () => false;
     v.invalidate();
     await new Promise((r) => setTimeout(r, 3000));
   });

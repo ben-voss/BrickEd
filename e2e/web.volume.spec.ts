@@ -21,7 +21,8 @@ test("the brick-grid volume follows the model, and can be shown in its place", a
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const info = await page.evaluate(() => (window as any).brickedStore.editor.viewer.volumeInfo());
   expect(info.cell).toEqual([10, 4, 10]);
-  expect(info.copies).toBe(30);
+  // 30 bricks, one of them transparent (left out: light passes through it).
+  expect(info.copies).toBe(29);
   const before = await page.evaluate(plastic);
   expect(before).toBeGreaterThan(0);
 
@@ -75,5 +76,25 @@ test("the brick-grid volume follows the model, and can be shown in its place", a
   expect(volume / model).toBeLessThan(1.25);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await page.evaluate(() => (window as any).brickedStore.editor.viewer.setVolumeView(false));
+  expect(errors).toEqual([]);
+});
+
+test("the sky probes are traced again in the first frame after an edit", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4", "realistic");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const info = () => page.evaluate(() => (window as any).brickedStore.editor.viewer.probeInfo());
+  await expect.poll(async () => (await info())?.traced ?? 0).toBeGreaterThan(0);
+  const before = await info();
+  expect(before.stride).toBe(1);
+  const after = await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    const ref = e.doc.files[0].lines.find((l: { kind: string }) => l.kind === "ref");
+    e.setHidden(String(ref.id), true);
+    await e.sync.idle();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return e.viewer.probeInfo();
+  });
+  expect(after.traced).toBe(before.traced + 1);
   expect(errors).toEqual([]);
 });
