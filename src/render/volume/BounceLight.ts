@@ -173,6 +173,14 @@ export class BounceLight {
     this.quad.frustumCulled = false;
   }
 
+  /**
+   * The cells' light (3D, mipmapped, model space as the volume): rgb the light the plastic in a
+   * cell sends out (radiance, before light bounced onto it) times a, the share of the cell it fills.
+   */
+  get radianceTexture(): Texture {
+    return this.radiance.texture;
+  }
+
   /** The six sides' textures (+x, -x, +y, -y, +z, -z). */
   get textures(): Texture[] {
     const a = this.gathered.textures;

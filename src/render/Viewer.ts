@@ -57,7 +57,7 @@ import {
   withNeutralGBuffer,
 } from "./materials";
 import { ModelView, START_DIRECTIONS, type ViewStart } from "./ModelView";
-import { ScreenSpaceReflections } from "./ScreenSpaceReflections";
+import { ScreenSpaceReflections, solidUniforms } from "./ScreenSpaceReflections";
 import { UNMIX_GREY, unmix } from "./imageAlpha";
 import { INDICATOR_MARGIN, INDICATOR_SIZE, type IndicatorMode } from "./AxisIndicator";
 import { PartStage } from "./parts/PartStage";
@@ -618,8 +618,9 @@ export class Viewer {
 
   /**
    * Draws the views that need it. A view draws only after its camera or the
-   * scene changes (every change to what's drawn calls invalidate()), and then
-   * for a few more frames while the reflections settle. Its own canvas keeps
+   * scene changes (every change to what's drawn calls invalidate()), and then,
+   * if anything settles over frames (ambient occlusion in the editor style), for
+   * a few more frames while it does. Its own canvas keeps
    * the picture in between, so an untouched view costs nothing.
    */
   /** After the GPU context was lost and restored: the environments again, and the sky and reflection history redrawn. */
@@ -644,11 +645,17 @@ export class Viewer {
       drew = true;
       v.pending--;
       this.drawView(v);
+      // Nothing to settle: the first frame is the last (the sky drawn from the atlas has its own wait).
+      if (!v.ssr.settles && (this.skySource === "probes" || !this.skyDirty)) v.pending = 0;
     }
+    if (drew) this.framesDrawn++;
     if (drew && this.drewLast) this.frameMs = this.frameMs * 0.9 + (now - this.lastFrame) * 0.1;
     this.drewLast = drew;
     this.lastFrame = now;
   }
+
+  /** Frames that drew anything, since the start (a redraw of a still view may be one frame). */
+  framesDrawn = 0;
 
   /** Whether the last frame drew anything (false when every view is still). */
   get drawing(): boolean {
@@ -799,7 +806,10 @@ export class Viewer {
       ssr.setSize(width, height);
       if (background) bg.copy(background);
       const frames = this.screenSpace && settle ? IMAGE_SETTLE_FRAMES : 1;
-      for (let i = 0; i < frames; i++) this.renderScene(cam, ssr, width, height, height);
+      for (let i = 0; i < frames; i++) {
+        this.renderScene(cam, ssr, width, height, height);
+        if (!ssr.settles) break;
+      }
       const c = r.domElement;
       ctx.drawImage(c, 0, c.height - height, width, height, 0, 0, width, height);
     } finally {
@@ -869,6 +879,7 @@ export class Viewer {
     ssr.skyProbes = this.skySource === "probes";
     ssr.bounce = this.bounceOn;
     ssr.skyStrength = (ssr.skyProbes ? this.updateProbes() : this.updateSky()) ? 1 : 0;
+    this.updateSolid();
     if (this.screenSpace) ssr.render(r, this.scene, cam);
     else r.render(this.scene, cam);
   }
@@ -992,6 +1003,28 @@ export class Viewer {
   /** The bounce passes' last time, ms (with probeInfo(true), the GPU's whole time). */
   bounceInfo() {
     return this.bounce ? { ms: this.bounce.light.ms } : null;
+  }
+
+  /**
+   * Points the reflections at the model's light in the brick grid (realistic style, with
+   * bounced light: BounceLight's), for what the screen can't show them.
+   */
+  private updateSolid() {
+    const u = solidUniforms;
+    const v = this.volume?.view;
+    const light = this.style === "realistic" && this.bounceOn ? this.bounce?.light : undefined;
+    u.uSolid.value = v && light ? 1 : 0;
+    if (!v || !light) return;
+    const vol = v.volume;
+    u.tSolid.value = light.radianceTexture;
+    u.uSolidOrigin.value.set(...vol.origin);
+    u.uSolidInvExtent.value.set(1 / (vol.dims[0] * vol.cell[0]), 1 / (vol.dims[1] * vol.cell[1]), 1 / (vol.dims[2] * vol.cell[2]));
+    u.uSolidCell.value.set(...vol.cell);
+    this.modelRoot.updateMatrixWorld();
+    u.uSolidWorldToModel.value.copy(this.modelRoot.matrixWorld).invert();
+    const plate = this.groundShown ? this.groundBatches[0]?.placements[0] : undefined;
+    u.uSolidGround.value = plate ? 1 : 0;
+    u.uSolidGroundY.value = plate?.matrix.elements[13] ?? 0;
   }
 
   /**

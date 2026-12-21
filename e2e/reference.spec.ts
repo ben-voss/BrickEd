@@ -54,6 +54,21 @@ const SCENES: Scene[] = [
       ]),
     },
   },
+  {
+    name: "reflections",
+    about: "Close up: a chrome brick with coloured bricks beside and on it, a pearl gold brick: what shiny parts reflect",
+    model: {
+      text: ldr([
+        ["3001.dat", 383, 0, 0, -40],
+        ["3004.dat", 1, -20, -24, -40],
+        ["3003.dat", 4, -20, 0, 0],
+        ["3003.dat", 15, 20, 0, 0],
+        ["3003.dat", 14, 60, 0, -40],
+        ["3003.dat", 14, 60, -24, -40],
+        ["3003.dat", 297, -60, 0, -40],
+      ]),
+    },
+  },
   { name: "pyramid4", about: "A small stepped pyramid of bricks", model: { library: "pyramid4" } },
   { name: "train", about: "A train: many parts, colours and finishes", model: { library: "train" } },
 ];

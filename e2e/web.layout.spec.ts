@@ -89,6 +89,10 @@ test("views draw only when something changes", async ({ page }) => {
     page.evaluate(
       () => (window as unknown as { brickedStore: { editor: { viewer: { drawing: boolean } } } }).brickedStore.editor.viewer.drawing,
     );
+  const drawn = () =>
+    page.evaluate(
+      () => (window as unknown as { brickedStore: { editor: { viewer: { framesDrawn: number } } } }).brickedStore.editor.viewer.framesDrawn,
+    );
   const picture = () => page.locator('.viewport-host[data-view="view-side"]').screenshot();
   await expect.poll(drawing, { timeout: 5000 }).toBe(false); // settled: nothing draws
   const before = await picture();
@@ -98,8 +102,9 @@ test("views draw only when something changes", async ({ page }) => {
   // A change to the model redraws every view, then they settle again.
   const main = (await page.locator('.viewport-host[data-view="viewport"] canvas').boundingBox())!;
   await page.mouse.click(main.x + main.width / 2, main.y + main.height / 2);
+  const frames = await drawn();
   await page.keyboard.press("ArrowUp");
-  await expect.poll(drawing, { timeout: 2000, intervals: [10] }).toBe(true);
+  await expect.poll(drawn, { timeout: 2000, intervals: [10] }).toBeGreaterThan(frames);
   await expect.poll(drawing, { timeout: 5000 }).toBe(false);
   expect((await picture()).equals(before)).toBe(false);
 });

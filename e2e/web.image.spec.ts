@@ -53,6 +53,9 @@ for (const style of ["editor", "realistic"] as const) {
     const middle = pixel(opaque, 320, 200);
     expect(middle.slice(0, 3)).not.toEqual(corner.slice(0, 3));
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const drawn = () => page.evaluate(() => (window as any).brickedStore.editor.viewer.framesDrawn as number);
+    const before = await drawn();
     const clear = await exportImage(page, 640, 400, true);
     expect([clear.width, clear.height]).toEqual([640, 400]);
     // The background is gone (the realistic ground keeps a trace of ambient occlusion, too faint to see).
@@ -71,7 +74,7 @@ for (const style of ["editor", "realistic"] as const) {
     expect(clear.data.some((v, i) => i % 4 === 3 && v > 0 && v < 255)).toBe(true);
 
     // The views draw again afterwards.
-    await expect.poll(() => page.evaluate(() => (window as any).brickedStore.editor.viewer.drawing)).toBe(true); // eslint-disable-line @typescript-eslint/no-explicit-any
+    await expect.poll(drawn).toBeGreaterThan(before);
     expect(errors).toEqual([]);
   });
 }

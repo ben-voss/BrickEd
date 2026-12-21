@@ -25,8 +25,9 @@ export const START_DIRECTIONS: Record<ViewStart, Vector3> = {
 };
 
 /**
- * Frames drawn after a change, so the reflections' temporal accumulation
- * settles (it reaches its final 1/32 running average after about 28 frames).
+ * Most frames drawn after a change: while something averaged over frames
+ * settles (ambient occlusion in the editor style reaches its final 1/32
+ * running average after about 28 frames). Otherwise the Viewer stops after one.
  */
 const SETTLE_FRAMES = 60;
 /** The perspective camera's vertical field of view, in degrees. */

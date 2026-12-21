@@ -19,6 +19,7 @@ import {
   Scene,
   Vector3,
   ShaderMaterial,
+  Texture,
   Vector2,
   WebGLRenderer,
   WebGLRenderTarget,
@@ -27,30 +28,50 @@ import {
 import { SKY_GLSL, skyUniforms } from "./SkyOcclusion";
 import { PROBE_SKY_GLSL, probeUniforms } from "./volume/SkyProbes";
 import { BOUNCE_GLSL, bounceUniforms } from "./volume/BounceLight";
+import { HIZ_TRACE_GLSL, HiZ } from "./hiZ";
 
 /**
- * Screen-space reflections with temporal accumulation.
+ * The model's light in the brick grid (BounceLight's radiance: each cell's
+ * light, times how full it is), where the screen can't tell what a
+ * reflected ray meets: whether a ray behind a surface on screen is inside
+ * the plastic there, and what a ray that leaves the screen or passes behind
+ * something meets. Set by the Viewer; uSolid 0: none (a surface is then
+ * taken as uThickness deep, and what the screen can't tell, as open).
+ */
+export const solidUniforms = {
+  tSolid: { value: null as Texture | null },
+  uSolidOrigin: { value: new Vector3() },
+  uSolidInvExtent: { value: new Vector3(1, 1, 1) },
+  uSolidCell: { value: new Vector3(10, 4, 10) },
+  uSolidWorldToModel: { value: new Matrix4() },
+  uSolid: { value: 0 },
+  /** 1: a ground at model y = uSolidGroundY (it isn't in the grid). */
+  uSolidGround: { value: 0 },
+  uSolidGroundY: { value: 0 },
+};
+
+/**
+ * Screen-space reflections, the same every frame.
  *
  * 1. G-buffer: the scene renders once into 4 targets (4x MSAA) + depth:
  *      [0] lit colour (linear HDR)   [1] normal (oct), metalness, roughness
  *      [2] base colour               [3] reflected environment light (part of [0])
  *    The brick shaders write these themselves (materials.ts, GBUFFER_GLSL).
  *
- * 2. Trace: ray-march reflections with a per-pixel jitter that changes every
- *    frame. Output is the reflection *term* (rgb to add, a = how much of the
- *    reflected environment light it replaces: where a ray hits the model,
- *    the model is what's reflected, not the sky), so it can be averaged
- *    over frames.
+ * 2. Trace: each reflected ray crosses the screen against a depth pyramid
+ *    (HiZ), pixel by pixel where it passes close to surfaces and in big
+ *    cells elsewhere, with no random steps. Where the screen can't tell what
+ *    it meets (it leaves the screen, or passes behind a surface), and in the
+ *    realistic style, it goes on through the brick grid instead: the cells
+ *    lit as for bounced light (solidUniforms). Output is the reflection
+ *    *term* (rgb to add, a = how much of the reflected environment light it
+ *    replaces: where a ray hits the model, the model is what's reflected,
+ *    not the sky).
  *
- * 3. Accumulate: reproject last frame's term onto the same surface point
- *    using depth and the previous camera matrices (the scene is static, so
- *    camera motion is the only motion), reject it if the depth doesn't match
- *    (disocclusion), and blend in the new trace. While the camera moves the
- *    blend is fast (little lag); once it stops it converges to a clean
- *    average over ~32 frames.
- *
- *    The same pass computes ambient occlusion (contact shadows between bricks
- *    and on the ground), accumulated over frames in the hit buffer's z.
+ * 3. Accumulate: only for screen-space ambient occlusion (contact shadows,
+ *    in the trace's hit buffer's z), which is jittered: reproject last
+ *    frame's onto the same surface point and blend in the new. Without it a
+ *    frame is final as drawn, and the Viewer draws a still view once.
  *
  * 4. Composite: blur the reflection term by roughness (edge-aware, so it
  *    doesn't bleed across bricks). Darken the diffuse environment light
@@ -73,6 +94,8 @@ import { BOUNCE_GLSL, bounceUniforms } from "./volume/BounceLight";
 export class ScreenSpaceReflections {
   readonly target: WebGLRenderTarget;
   private readonly traceTarget: WebGLRenderTarget;
+  /** The depth pyramid reflections are traced against. */
+  private readonly hiZ = new HiZ();
   /** ping-pong: [0] accumulated reflection term, [1] view-space z, [2] hit distance */
   private history: [WebGLRenderTarget, WebGLRenderTarget];
 
@@ -176,8 +199,13 @@ export class ScreenSpaceReflections {
       ...gbuffer,
       ...camera,
       uMaxDistance: { value: 400 },
+      tHiZ: { value: this.hiZ.texture },
+      uHiZLevels: { value: 1 },
+      ...solidUniforms,
       // Bricks are solid: a ray that goes up to a brick deep behind a surface is blocked by it.
       uThickness: { value: 24 },
+      // Within this (LDU) behind a surface, a ray has hit it whatever the volume says (a cell is coarse).
+      uSkin: { value: 4 },
       uPlastic: { value: 1 },
       uMaxHit: { value: 2 },
       uFrame: { value: 0 },
@@ -249,7 +277,6 @@ export class ScreenSpaceReflections {
       uFocusNormal: { value: new Vector3(0, 0, 1) },
       uAperture: { value: 0 },
       uMaxBlur: { value: 1 },
-      uFrame: { value: 0 },
     });
     this.dofMaterial.depthFunc = AlwaysDepth;
     this.dofMaterial.depthWrite = true;
@@ -293,6 +320,8 @@ export class ScreenSpaceReflections {
   setSize(width: number, height: number) {
     this.target.setSize(width, height);
     this.traceTarget.setSize(width, height);
+    this.hiZ.setSize(width, height);
+    this.traceMaterial.uniforms.uHiZLevels.value = this.hiZ.levelCount;
     this.bounceTarget.setSize(width, height);
     this.history[0].setSize(width, height);
     this.history[1].setSize(width, height);
@@ -310,6 +339,15 @@ export class ScreenSpaceReflections {
     }
     this.bloomFinal.uniforms.uBloomTexel.value.set(1 / this.bloomMips[0].width, 1 / this.bloomMips[0].height);
     this.resetHistory();
+  }
+
+  /**
+   * Whether later frames of a still view differ from the first: only while ambient
+   * occlusion is shown (it is jittered, and averaged over frames). Reflections are traced
+   * the same way every frame, so the first frame is final.
+   */
+  get settles(): boolean {
+    return this.aoStrength > 0;
   }
 
   /** Call when the scene changes (edit, load) so stale reflections aren't kept. */
@@ -339,7 +377,9 @@ export class ScreenSpaceReflections {
     this.staticFrames = moved ? 0 : Math.min(this.staticFrames + 1, 1000);
     this.frame = (this.frame + 1) % 1024;
 
-    // 2. Trace
+    // 2. Trace (against the depth pyramid)
+    const ortho = (cam as OrthographicCamera).isOrthographicCamera === true;
+    if (this.reflections) this.hiZ.update(renderer, this.target.depthTexture!, cam.near, cam.far, ortho);
     const t = this.traceMaterial.uniforms;
     t.uProj.value.copy(cam.projectionMatrix);
     t.uInvProj.value.copy(cam.projectionMatrixInverse);
@@ -349,7 +389,9 @@ export class ScreenSpaceReflections {
     t.uMaxDistance.value = this.maxDistance;
     t.uFrame.value = this.frame;
     t.uReflect.value = this.reflections ? 1 : 0;
-    t.uAO.value = 1;
+    // Ambient occlusion is jittered and has to settle over frames: only when it is shown.
+    const ao = this.aoStrength > 0;
+    t.uAO.value = ao ? 1 : 0;
     t.uAORadius.value = this.aoRadius;
     // The ground is level: its normal is world up, in view space.
     t.uGroundNormal.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
@@ -363,23 +405,30 @@ export class ScreenSpaceReflections {
     this.compositeMaterial.uniforms.uViewToWorld.value.copy(cam.matrixWorld);
     this.draw(renderer, this.traceMaterial, this.traceTarget);
 
-    // 3. Accumulate into the other history buffer
-    const [read, write] = this.history;
-    const a = this.temporalMaterial.uniforms;
-    a.tHistory.value = read.textures[0];
-    a.tHistoryZ.value = read.textures[1];
-    a.tHistoryHit.value = read.textures[2];
-    a.uCamWorld.value.copy(cam.matrixWorld);
-    a.uPrevViewProj.value.copy(this.prevViewProj);
-    a.uPrevView.value.copy(this.prevView);
-    a.uHistoryValid.value = this.historyValid ? 1 : 0;
-    // Moving: fast blend, little lag. Still: running average, capped at 1/32.
-    a.uAlpha.value = moved ? 0.25 : Math.max(1 / (this.staticFrames + 4), 1 / 32);
-    this.draw(renderer, this.temporalMaterial, write);
-    this.history = [write, read];
-    this.historyValid = true;
-    this.prevView.copy(cam.matrixWorldInverse);
-    this.prevViewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    // 3. Accumulate into the other history buffer: for the ambient occlusion only (the
+    //    reflections are the same every frame, so a frame is final as drawn).
+    let reflect = this.traceTarget.textures[0];
+    let hits = this.traceTarget.textures[1];
+    if (ao) {
+      const [read, write] = this.history;
+      const a = this.temporalMaterial.uniforms;
+      a.tHistory.value = read.textures[0];
+      a.tHistoryZ.value = read.textures[1];
+      a.tHistoryHit.value = read.textures[2];
+      a.uCamWorld.value.copy(cam.matrixWorld);
+      a.uPrevViewProj.value.copy(this.prevViewProj);
+      a.uPrevView.value.copy(this.prevView);
+      a.uHistoryValid.value = this.historyValid ? 1 : 0;
+      // Moving: fast blend, little lag. Still: running average, capped at 1/32.
+      a.uAlpha.value = moved ? 0.25 : Math.max(1 / (this.staticFrames + 4), 1 / 32);
+      this.draw(renderer, this.temporalMaterial, write);
+      this.history = [write, read];
+      this.historyValid = true;
+      this.prevView.copy(cam.matrixWorldInverse);
+      this.prevViewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      reflect = write.textures[0];
+      hits = write.textures[2];
+    } else this.historyValid = false;
 
     // 4. Composite to the canvas (or, with depth of field, to an HDR target)
     if (this.compositeMaterial.uniforms.uBounce.value > 0) {
@@ -388,8 +437,8 @@ export class ScreenSpaceReflections {
       this.draw(renderer, this.bounceMaterial, this.bounceTarget);
       this.compositeMaterial.uniforms.tBounceLight.value = this.bounceTarget.texture;
     }
-    this.compositeMaterial.uniforms.tReflect.value = write.textures[0];
-    this.compositeMaterial.uniforms.tHit.value = write.textures[2];
+    this.compositeMaterial.uniforms.tReflect.value = reflect;
+    this.compositeMaterial.uniforms.tHit.value = hits;
     const bloom = this.bloom.enabled && this.bloom.strength > 0;
     this.draw(renderer, this.compositeMaterial, this.dof.enabled || bloom ? this.dofSource : null);
 
@@ -403,7 +452,6 @@ export class ScreenSpaceReflections {
       const h = this.dofSource.height;
       d.uAperture.value = this.dof.strength * 0.06 * h;
       d.uMaxBlur.value = Math.max(this.dof.strength * 0.018 * h, 1);
-      d.uFrame.value = this.frame;
       this.draw(renderer, this.dofMaterial, bloom ? this.dofOutput : null);
     }
 
@@ -443,6 +491,7 @@ export class ScreenSpaceReflections {
   dispose() {
     this.target.dispose();
     this.traceTarget.dispose();
+    this.hiZ.dispose();
     this.bounceTarget.dispose();
     this.bounceMaterial.dispose();
     this.history.forEach((h) => h.dispose());
@@ -523,6 +572,7 @@ uniform float uNear;
 uniform float uFar;
 uniform float uMaxDistance;
 uniform float uThickness;
+uniform float uSkin;
 uniform float uPlastic;
 uniform float uMaxHit;
 uniform float uFrame;
@@ -535,25 +585,96 @@ uniform float uSky;
 uniform mat4 uViewToWorld;
 ${SKY_GLSL}
 ${PROBE_SKY_GLSL}
+uniform highp sampler3D tSolid;
+uniform vec3 uSolidOrigin;
+uniform vec3 uSolidInvExtent;
+uniform vec3 uSolidCell;
+uniform mat4 uSolidWorldToModel;
+uniform float uSolid;
+uniform float uSolidGround;
+uniform float uSolidGroundY;
+
+vec3 toModel(vec3 P) {
+  return (uSolidWorldToModel * (uViewToWorld * vec4(P, 1.0))).xyz;
+}
+
+// Whether P (view space) is inside a part: more than half its brick-grid cell is plastic.
+bool hiZSolid(vec3 P) {
+  if (uSolid < 0.5) return true;
+  vec3 uvw = (toModel(P) - uSolidOrigin) * uSolidInvExtent;
+  if (any(lessThan(uvw, vec3(0.0))) || any(greaterThan(uvw, vec3(1.0)))) return false;
+  return textureLod(tSolid, uvw, 0.0).a > 0.5;
+}
+
+// What a reflected ray from P (surface normal N, all view space) meets, as a
+// cone 'spread' wide a unit along it, through the brick grid: rgb the light
+// it brings back, a the share of the cone the plastic (or the ground) takes;
+// 'hitT' the average distance to it. The same cells, lit the same way, as the
+// light bounced between parts.
+vec4 volumeTrace(vec3 P, vec3 N, vec3 R, float spread, out float hitT) {
+  mat3 rot = mat3(uSolidWorldToModel) * mat3(uViewToWorld);
+  vec3 p = toModel(P);
+  vec3 n = normalize(rot * N);
+  vec3 d = normalize(rot * R);
+  // Out of the cells of the surface's own part.
+  p += n * 0.5 * uSolidCell;
+  vec3 lo = uSolidOrigin;
+  vec3 hi = uSolidOrigin + 1.0 / uSolidInvExtent;
+  vec3 inv = 1.0 / d;
+  vec3 a = min((lo - p) * inv, (hi - p) * inv);
+  vec3 b = max((lo - p) * inv, (hi - p) * inv);
+  float tIn = max(max(a.x, a.y), a.z);
+  float tOut = min(min(b.x, b.y), b.z);
+  // The ground (model y grows downwards), if the ray goes down to it.
+  float tGround = uSolidGround > 0.5 && d.y > 1e-4 ? (uSolidGroundY - p.y) / d.y : -1.0;
+  float end = tGround > 0.0 ? min(tOut, tGround) : tOut;
+  float minStep = min(uSolidCell.x, uSolidCell.y) * 0.5;
+  float t = max(minStep, tIn);
+  float left = 1.0;
+  vec3 light = vec3(0.0);
+  float tSum = 0.0;
+  for (int i = 0; i < 48; i++) {
+    if (t > end || left < 0.02) break;
+    float width = max(t * spread, minStep);
+    vec3 q = p + d * t;
+    vec3 inBox = clamp(min(q + 0.5 * width, hi) - max(q - 0.5 * width, lo), 0.0, width) / width;
+    vec4 s = textureLod(tSolid, (q - lo) * uSolidInvExtent, max(log2(width / uSolidCell.x), 0.0));
+    float f = s.a * inBox.x * inBox.y * inBox.z;
+    // Half a width a step: what the plastic takes of the cone, and sends back.
+    float taken = 1.0 - sqrt(max(1.0 - f, 0.0));
+    if (s.a > 1e-4) light += left * taken * s.rgb / s.a;
+    tSum += left * taken * t;
+    left *= 1.0 - taken;
+    t += max(width * 0.5, minStep);
+  }
+  if (tGround > 0.0 && tGround <= tOut + 1e-3 && left > 0.02) {
+    // The rest lands on the ground: as seen on screen there, if it is in view.
+    vec3 G = (inverse(uSolidWorldToModel * uViewToWorld) * vec4(p + d * tGround, 1.0)).xyz;
+    vec4 c = uProj * vec4(G, 1.0);
+    vec2 guv = c.xy / c.w * 0.5 + 0.5;
+    if (c.w > 0.0 && all(greaterThan(guv, vec2(0.0))) && all(lessThan(guv, vec2(1.0)))) {
+      float seen = -depthToViewZ(texture2D(tDepth, guv).x, uNear, uFar);
+      if (abs(seen + G.z) < 0.02 * seen + 2.0) {
+        vec3 gc = max(texture2D(tColor, guv).rgb - texture2D(tEnvSpec, guv).rgb, 0.0);
+        light += left * gc;
+        tSum += left * tGround;
+        left = 0.0;
+      }
+    }
+  }
+  float blocked = 1.0 - left;
+  hitT = blocked > 1e-3 ? tSum / blocked : 0.0;
+  return vec4(light, blocked);
+}
+${HIZ_TRACE_GLSL}
 uniform float uSkyProbes;
 vec2 skySeen(vec3 W, vec3 N) {
   return uSkyProbes > 0.5 ? skyVisibilityProbes(W, N) : skyVisibility(W, N);
 }
 
-#define STEPS 48
 #define AO_SAMPLES 12
 #define AO_MIN_PIXELS 2.0
-#define REFINE 6
 layout(location = 1) out highp vec4 outHit;
-
-float sceneViewZ(vec2 uv) {
-  return depthToViewZ(texture2D(tDepth, uv).x, uNear, uFar);
-}
-
-vec2 project(vec3 p) {
-  vec4 c = uProj * vec4(p, 1.0);
-  return c.xy / c.w * 0.5 + 0.5;
-}
 
 // Interleaved gradient noise, offset every frame so the jitter averages out.
 float ign(vec2 p) {
@@ -623,45 +744,26 @@ void main() {
 
     if (strength > 0.01) {
       vec3 R = normalize(reflect(V, N));
-      // Steps grow quadratically: fine close to the surface, where bricks'
-      // insides (tubes, walls a few LDU apart) need them, coarse far away.
       vec3 start = P + N * (0.002 * depthScale(P.z));
-      float jitter = ign(gl_FragCoord.xy);
-      vec3 pos = start;
-      vec3 prev = pos;
-      bool hit = false;
-      int hitStep = 0;
-      for (int i = 0; i < STEPS; i++) {
-        prev = pos;
-        float f = (float(i) + jitter) / float(STEPS);
-        float f2 = (float(i) + 1.0 + jitter) / float(STEPS);
-        pos = start + R * (uMaxDistance * f2 * f2);
-        float thickness = max(uThickness, uMaxDistance * (f2 * f2 - f * f) * 1.5);
-        if (pos.z > -uNear) break;
-        vec2 uv = project(pos);
-        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
-        float dz = sceneViewZ(uv) - pos.z; // > 0: ray is behind the visible surface
-        if (dz > 0.0 && dz < thickness) {
-          hit = true;
-          hitStep = i;
-          break;
-        }
-      }
-
-      if (hit) {
-        vec3 a = prev, b = pos;
-        for (int j = 0; j < REFINE; j++) {
-          vec3 m = (a + b) * 0.5;
-          if (sceneViewZ(project(m)) - m.z > 0.0) b = m; else a = m;
-        }
-        vec2 huv = project(b);
+      ivec2 hitPixel;
+      float hitT;
+      int status = hiZTrace(start, R, uMaxDistance, uSkin, uThickness, hitPixel, hitT);
+      if (status == HIZ_UNSURE && uSolid > 0.5) {
+        // Not on screen: through the brick grid instead. The cone widens with roughness.
+        float t;
+        vec4 v = volumeTrace(P, N, R, 2.0 * rough * rough, t);
+        result = vec4(v.rgb * F * gloss * (metal + (1.0 - metal) * uPlastic), v.a);
+        if (v.a > 1e-3) outHit.xy = vec2(t, 1.0);
+      } else if (status == HIZ_HIT) {
+        vec2 huv = (vec2(hitPixel) + 0.5) / uResolution;
+        vec3 b = start + R * hitT;
         vec3 hn = octDecode(texture2D(tInfo, huv).rg);
         float facing = smoothstep(0.0, 0.2, -dot(hn, R)); // reject back-facing hits
         vec2 edge = smoothstep(vec2(0.0), vec2(0.08), huv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - huv);
         // How sure the hit is: the environment is blocked there, however far away.
         float blocked = edge.x * edge.y * facing;
         // The reflection itself fades out towards the end of the ray (no hard cut-off).
-        float w = blocked * (1.0 - float(hitStep) / float(STEPS)) * gloss;
+        float w = blocked * (1.0 - sqrt(clamp(hitT / uMaxDistance, 0.0, 1.0))) * gloss;
         // What the hit surface reflects of the environment is aimed at the
         // camera, not at this point: leave it out (its diffuse light is the same
         // from any side).
@@ -961,7 +1063,6 @@ uniform vec3 uFocus;
 uniform vec3 uFocusNormal;
 uniform float uAperture;
 uniform float uMaxBlur;
-uniform float uFrame;
 
 #define TAPS 48
 
@@ -980,8 +1081,8 @@ void main() {
   float centreSize = coc(P);
   vec3 color = texture2D(tColor, vUv).rgb;
   float total = 1.0;
-  // Rotate the spiral per pixel and frame; reads as fine grain, not rings.
-  float rotation = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(uFrame, 64.0), vec2(0.06711056, 0.00583715)))) * 6.2831853;
+  // Rotate the spiral per pixel (the same every frame); reads as fine grain, not rings.
+  float rotation = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
   float spacing = uMaxBlur / sqrt(float(TAPS));
   for (int i = 0; i < TAPS; i++) {
     float r = uMaxBlur * sqrt((float(i) + 0.5) / float(TAPS));
