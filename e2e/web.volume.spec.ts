@@ -1,0 +1,79 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+// The brick-grid volume (src/render/volume): built with the model, kept in step with edits, and
+// drawn in place of the model when asked.
+import { expect, test } from "@playwright/test";
+import { openModel } from "./helpers.ts";
+
+/** Plastic in the volume, in fine cells (the sum over its cells). */
+const plastic = () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const v = (window as any).brickedStore.editor.viewer.volume.view.volume;
+  let n = 0;
+  for (const s of v.sum) n += s;
+  return n;
+};
+
+test("the brick-grid volume follows the model, and can be shown in its place", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4", "editor");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const info = await page.evaluate(() => (window as any).brickedStore.editor.viewer.volumeInfo());
+  expect(info.cell).toEqual([10, 4, 10]);
+  expect(info.copies).toBe(30);
+  const before = await page.evaluate(plastic);
+  expect(before).toBeGreaterThan(0);
+
+  // Hiding a brick takes its plastic out; showing it again puts it back, exactly.
+  const key = await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    const ref = e.doc.files[0].lines.find((l: { kind: string }) => l.kind === "ref");
+    e.setHidden(String(ref.id), true);
+    await e.sync.idle();
+    return String(ref.id);
+  });
+  const hidden = await page.evaluate(plastic);
+  expect(hidden).toBeLessThan(before);
+  await page.evaluate(async (k) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    e.setHidden(k, false);
+    await e.sync.idle();
+  }, key);
+  expect(await page.evaluate(plastic)).toBe(before);
+
+  // Shown in place of the model, the volume covers about as much of the view as the model.
+  const view = page.locator(".viewport-host").filter({ visible: true });
+  const covered = async () => {
+    const png = await view.screenshot();
+    return page.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const c = document.createElement("canvas");
+      [c.width, c.height] = [img.width, img.height];
+      const g = c.getContext("2d")!;
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      const [r0, g0, b0] = [d[0], d[1], d[2]];
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - r0) + Math.abs(d[i + 1] - g0) + Math.abs(d[i + 2] - b0) > 24) n++;
+      return n;
+    }, png.toString("base64"));
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await page.evaluate(() => (window as any).brickedStore.editor.viewer.setAxisIndicator("off"));
+  await page.waitForTimeout(800);
+  const model = await covered();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await page.evaluate(() => (window as any).brickedStore.editor.viewer.setVolumeView(true));
+  await page.waitForTimeout(800);
+  const volume = await covered();
+  expect(volume / model).toBeGreaterThan(0.8);
+  expect(volume / model).toBeLessThan(1.25);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await page.evaluate(() => (window as any).brickedStore.editor.viewer.setVolumeView(false));
+  expect(errors).toEqual([]);
+});

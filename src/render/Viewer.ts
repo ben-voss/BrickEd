@@ -32,6 +32,9 @@ import { SkyOcclusion } from "./SkyOcclusion";
 import { renderHub } from "./RenderHub";
 import { resolveColor } from "@core/ldraw/colors";
 import { depthLevels, type Bounds } from "./depthLevels";
+import { BrickVolume } from "./volume/BrickVolume";
+import { voxelizePart, type PartGrid } from "./volume/partGrid";
+import { VolumeView } from "./volume/VolumeView";
 import type { ColorDef, PartGeometryData } from "@core/types";
 import {
   createConditionalLineMaterial,
@@ -278,6 +281,17 @@ export class Viewer {
   private tieTimer: ReturnType<typeof setTimeout> | null = null;
   /** Instanced studs of all parts (see Studs.ts). */
   private studs: Studs | null = null;
+  /**
+   * The brick-grid volume (see BrickVolume), kept up to date as parts
+   * change: each copy (by key) stamped with its part and matrix, and each
+   * part's fine cells, made once.
+   */
+  private volume: { view: VolumeView; stamped: Map<string, { part: string; m: Float32Array }> } | null = null;
+  private readonly partGrids = new Map<string, PartGrid>();
+  /** Time the volume last took to update, ms (for development). */
+  volumeMs = 0;
+  /** Whether the volume is shown in place of the model (setVolumeView). */
+  private volumeShown = false;
   /** The model's part batches and stud batches. */
   private get modelBatches(): PartBatch[] {
     return this.studs ? [...this.batches, ...this.studs.batches] : this.batches;
@@ -1069,6 +1083,7 @@ export class Viewer {
     this.clear();
     this.partData.clear();
     this.studKinds.length = 0;
+    this.partGrids.clear();
     this.kindBoxes.length = 0;
   }
 
@@ -1171,6 +1186,8 @@ export class Viewer {
     this.setSelection(this.selectedKeys);
     this.scheduleTieLevels();
     this.applyGround();
+    this.updateVolume(changes);
+    if (this.volumeShown) for (const b of this.modelBatches) b.group.visible = false;
     this.resetHistory();
     return performance.now() - t0;
   }
@@ -1183,6 +1200,97 @@ export class Viewer {
     }
     this.studs = new Studs(this.studKinds, this.batches, this.ctx, spare);
     for (const b of this.studs.batches) this.modelRoot.add(b.group);
+  }
+
+  /** A part's fine cells, studs included (see partGrid.ts), made the first time they are asked for. */
+  private partGrid(name: string, data: PartGeometryData): PartGrid {
+    let g = this.partGrids.get(name);
+    if (!g) this.partGrids.set(name, (g = voxelizePart(data, data.studs, this.studKinds)));
+    return g;
+  }
+
+  /**
+   * Brings the brick-grid volume up to date with `changes` (part -> its
+   * copies now): copies whose matrix changed are taken out and stamped
+   * again, gone ones taken out. Made anew if there is none yet or the model
+   * has outgrown it.
+   */
+  private updateVolume(changes: Map<string, Placement[]>) {
+    const t0 = performance.now();
+    if (!this.volume || this.volume.view.volume.overflowed) this.rebuildVolume();
+    else {
+      const { view, stamped } = this.volume;
+      const v = view.volume;
+      for (const [name, list] of changes) {
+        const data = this.partData.get(name);
+        const seen = new Set<string>();
+        for (const p of list) {
+          if (p.key === undefined || !data) continue;
+          seen.add(p.key);
+          const was = stamped.get(p.key);
+          const m = p.matrix.elements;
+          if (was && was.part === name && sameMatrix(was.m, m)) continue;
+          if (was) v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1);
+          const grid = this.partGrid(name, data);
+          v.stamp(name, grid, m, 1);
+          stamped.set(p.key, { part: name, m: Float32Array.from(m) });
+        }
+        for (const [key, was] of stamped) {
+          if (was.part !== name || seen.has(key)) continue;
+          v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1);
+          stamped.delete(key);
+        }
+      }
+      if (v.overflowed) this.rebuildVolume();
+      else view.update();
+    }
+    this.volumeMs = performance.now() - t0;
+  }
+
+  /** A new volume around the model, every copy stamped in. */
+  private rebuildVolume() {
+    const old = this.volume;
+    if (old) {
+      old.view.mesh.removeFromParent();
+      old.view.dispose();
+    }
+    this.volume = null;
+    const box = this.localBounds(this.batches);
+    if (box.isEmpty()) return;
+    const v = BrickVolume.around(box.min.toArray(), box.max.toArray());
+    const stamped = new Map<string, { part: string; m: Float32Array }>();
+    for (const b of this.batches) {
+      const name = b.data.name;
+      const grid = this.partGrid(name, b.data);
+      for (const p of b.placements) {
+        if (p.key === undefined) continue;
+        v.stamp(name, grid, p.matrix.elements, 1);
+        stamped.set(p.key, { part: name, m: Float32Array.from(p.matrix.elements) });
+      }
+    }
+    this.volume = { view: new VolumeView(v), stamped };
+    if (this.volumeShown) this.modelRoot.add(this.volume.view.mesh);
+  }
+
+  /** The brick-grid volume's size, for development: cells, cell size (LDU) and fine cells per part. */
+  volumeInfo() {
+    const v = this.volume?.view.volume;
+    return v ? { dims: [...v.dims], cell: [...v.cell], copies: this.volume!.stamped.size, ms: this.volumeMs } : null;
+  }
+
+  /**
+   * Shows the brick-grid volume in place of the model, each cell over half
+   * full as a cube (for development: to check the volume against the model).
+   */
+  setVolumeView(on: boolean) {
+    this.volumeShown = on;
+    for (const b of this.modelBatches) b.group.visible = !on;
+    const mesh = this.volume?.view.mesh;
+    if (mesh) {
+      if (on) this.modelRoot.add(mesh);
+      else mesh.removeFromParent();
+    }
+    this.resetHistory();
   }
 
   stats(): ModelStats {
@@ -2187,4 +2295,10 @@ export class Viewer {
     this.gizmo.dispose();
     this.sky?.dispose();
   }
+}
+
+/** Whether two column-major 4x4 matrices are the same (to float precision). */
+function sameMatrix(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
+  for (let i = 0; i < 16; i++) if (Math.abs(a[i] - b[i]) > 1e-4) return false;
+  return true;
 }
