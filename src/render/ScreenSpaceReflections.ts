@@ -840,7 +840,8 @@ void main() {
   // Reflected environment light: handled separately below.
   vec3 env = passThrough ? vec3(0.0) : min(texture2D(tEnvSpec, vUv).rgb, color);
   color -= env;
-  float ao = depth < 1.0 ? occlusion(viewZAt(vUv)) : 1.0;
+  // Screen-space AO only when it is used (it jitters from frame to frame, and has to settle).
+  float ao = uAOStrength > 0.0 && depth < 1.0 ? occlusion(viewZAt(vUv)) : 1.0;
   float skyOcclusion = 1.0;
   if (uSkyStrength > 0.0 && !passThrough) {
     vec3 N = octDecode(info.rg);

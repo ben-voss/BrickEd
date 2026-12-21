@@ -37,6 +37,7 @@ import { voxelizePart, type PartGrid } from "./volume/partGrid";
 import { VolumeView } from "./volume/VolumeView";
 import { SkyProbes, probeUniforms, skyIrradianceTable } from "./volume/SkyProbes";
 import { SUN_RADIUS, groundWithSoftSun, sunShadowUniforms } from "./volume/sunShadow";
+import { PartOcclusionBaker, partOcclusionUniforms, type PartOcclusion } from "./volume/partOcclusion";
 import type { ColorDef, PartGeometryData } from "@core/types";
 import {
   createConditionalLineMaterial,
@@ -861,6 +862,7 @@ export class Viewer {
     ssr.maxDistance = this.pipeline.maxDistance;
     ssr.aoStrength = this.pipeline.aoStrength;
     this.updateSunShadow();
+    this.ensurePartOcclusion();
     ssr.skyProbes = this.skySource === "probes";
     ssr.skyStrength = (ssr.skyProbes ? this.updateProbes() : this.updateSky()) ? 1 : 0;
     if (this.screenSpace) ssr.render(r, this.scene, cam);
@@ -943,6 +945,50 @@ export class Viewer {
     this.modelRoot.updateMatrixWorld();
     u.uSunWorldToModel.value.copy(this.modelRoot.matrixWorld).invert();
     u.uSunTan.value = Math.tan(SUN_RADIUS);
+  }
+
+  /** Each part's own occlusion field and the material that draws the part with it (realistic style). */
+  private readonly partOcclusion = new Map<string, { field: PartOcclusion | null; material: Material | null }>();
+  private occlusionBaker: PartOcclusionBaker | null = null;
+  /** Whether parts are shaded by their own occlusion (else by screen-space ambient occlusion). */
+  private partOcclusionOn = true;
+
+  /**
+   * Gives every part drawn (the model's and the ground's, not studs) its own
+   * occlusion, worked out the first time the part is drawn in the realistic
+   * style, before the frame: the first frame it is in is already right.
+   */
+  private ensurePartOcclusion() {
+    if (this.style !== "realistic" || !this.partOcclusionOn) return;
+    for (const b of [...this.batches, ...this.groundBatches]) {
+      if (b.hasOwnMaterial) continue;
+      const name = b.data.name;
+      let entry = this.partOcclusion.get(name);
+      if (!entry) {
+        this.occlusionBaker ??= new PartOcclusionBaker();
+        const field = this.occlusionBaker.bake(this.renderer, this.partGrid(name, b.data));
+        entry = { field, material: field ? createRealisticOpaqueMaterial(partOcclusionUniforms(field)) : null };
+        this.partOcclusion.set(name, entry);
+      }
+      if (entry.material) b.setOwnMaterial(entry.material);
+    }
+  }
+
+  private forgetPartOcclusion() {
+    for (const b of [...this.batches, ...this.groundBatches]) b.setOwnMaterial(null);
+    for (const { field, material } of this.partOcclusion.values()) {
+      field?.dispose();
+      material?.dispose();
+    }
+    this.partOcclusion.clear();
+  }
+
+  /** Shades parts by their own occlusion, or (off) by screen-space ambient occlusion: for development, to compare the two. */
+  setPartOcclusion(on: boolean) {
+    this.partOcclusionOn = on;
+    if (!on) for (const b of [...this.batches, ...this.groundBatches]) b.setOwnMaterial(null);
+    this.applyLighting();
+    this.resetHistory();
   }
 
   /** Whether the sun is a disc (soft shadows sized by it) rather than a point. */
@@ -1140,7 +1186,8 @@ export class Viewer {
     this.sun.shadow.normalBias = realistic ? 1.2 : 0.5;
     realisticUniforms.uShadowNormalBias.value = this.sun.shadow.normalBias;
     (this.ground.material as ShadowMaterial).opacity = realistic ? 0.3 : 0.18;
-    this.pipeline.aoStrength = realistic ? 1 : 0;
+    // The realistic style's occlusion is each part's own (see ensurePartOcclusion), not screen-space.
+    this.pipeline.aoStrength = realistic && !this.partOcclusionOn ? 1 : 0;
   }
 
   private applyLines() {
@@ -1174,6 +1221,7 @@ export class Viewer {
     this.partData.clear();
     this.studKinds.length = 0;
     this.partGrids.clear();
+    this.forgetPartOcclusion();
     this.kindBoxes.length = 0;
   }
 
@@ -2400,6 +2448,8 @@ export class Viewer {
     this.gizmo.dispose();
     this.sky?.dispose();
     this.probes?.dispose();
+    this.forgetPartOcclusion();
+    this.occlusionBaker?.dispose();
   }
 }
 

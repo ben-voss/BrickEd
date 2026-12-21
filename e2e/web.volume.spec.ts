@@ -98,3 +98,45 @@ test("the sky probes are traced again in the first frame after an edit", async (
   expect(after.traced).toBe(before.traced + 1);
   expect(errors).toEqual([]);
 });
+
+test("each part has its own occlusion in the realistic style, the same every time it is worked out", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4", "realistic");
+  const read = () =>
+    page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const v = (window as any).brickedStore.editor.viewer;
+      const entry = v.partOcclusion.get("3003.dat");
+      const t = entry.field.target;
+      const r = v.renderer;
+      const out: number[] = [];
+      for (let z = 0; z < t.depth; z++) {
+        r.setRenderTarget(t, z);
+        const buf = new Uint8Array(t.width * t.height * 4);
+        r.readRenderTargetPixels(t, 0, 0, t.width, t.height, buf);
+        out.push(...buf);
+      }
+      r.setRenderTarget(null);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const own = v.batches.every((b: any) => b.hasOwnMaterial);
+      return { own, values: out };
+    });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await expect.poll(() => page.evaluate(() => (window as any).brickedStore.editor.viewer.partOcclusion.size)).toBeGreaterThan(0);
+  const first = await read();
+  expect(first.own).toBe(true);
+  // Open sides (255) and sides the brick itself hides (its studs, its inside).
+  expect(Math.max(...first.values)).toBe(255);
+  expect(first.values.filter((x) => x < 128).length).toBeGreaterThan(0);
+
+  // Worked out again from scratch: exactly the same.
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const v = (window as any).brickedStore.editor.viewer;
+    v.forgetPartOcclusion();
+    v.invalidate();
+  });
+  await page.waitForTimeout(300);
+  const again = await read();
+  expect(again.values).toEqual(first.values);
+  expect(errors).toEqual([]);
+});

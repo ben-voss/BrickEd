@@ -20,6 +20,7 @@ import {
 import { finishOf } from "@core/ldraw/colors";
 import type { ColorDef } from "@core/types";
 import { sunShadowUniforms, withSoftSun } from "./volume/sunShadow";
+import { PART_OCCLUSION_GLSL, partOcclusionUniforms, type PartOcclusionUniforms } from "./volume/partOcclusion";
 
 /**
  * Copies outside the submodel being edited are drawn faded: their colour
@@ -158,6 +159,8 @@ function injectBrick(
   instanced: boolean,
   single: { colour: Vector4; finish: Vector2 } = { colour: new Vector4(), finish: new Vector2() },
   realistic = false,
+  /** The part's own occlusion (see partOcclusion.ts); by default none. */
+  occlusion: PartOcclusionUniforms = partOcclusionUniforms(),
 ) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uIcol = { value: single.colour };
@@ -248,8 +251,31 @@ gAlbedo = vec4(diffuseColor.rgb, 1.0);
       .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = vFinish.x;");
     if (realistic) {
       injectRealistic(shader);
-      Object.assign(shader.uniforms, sunShadowUniforms);
-      shader.fragmentShader = withSoftSun(shader.fragmentShader);
+      Object.assign(shader.uniforms, sunShadowUniforms, occlusion);
+      shader.fragmentShader = withSoftSun(shader.fragmentShader)
+        .replace("void main() {", `${PART_OCCLUSION_GLSL}\nvoid main() {`)
+        .replace(
+          "#include <aomap_fragment>",
+          `#include <aomap_fragment>
+{
+  // The part's own occlusion (see partOcclusion.ts). Where the part hides the light from around,
+  // the point sees the part itself instead: the same plastic, lit by the same light from around
+  // and by the sun, which falls on a surface turned any which way with a quarter of its strength
+  // on average (the mean of the clamped cosine over the sphere). So the hidden share is not dark
+  // but that surface's light: one bounce off the part, whose colour is known exactly.
+  float own = partOcclusion(normalize(vPartNormal));
+  vec3 albedo = diffuseColor.rgb;
+  vec3 around = reflectedLight.indirectDiffuse;
+#if NUM_DIR_LIGHTS > 0
+  vec3 sunAround = 0.25 * directionalLights[0].color;
+#else
+  vec3 sunAround = vec3(0.0);
+#endif
+  vec3 bounce = albedo * (around + albedo * RECIPROCAL_PI * sunAround);
+  reflectedLight.indirectDiffuse = around * own + bounce * (1.0 - own);
+  reflectedLight.indirectSpecular *= computeSpecularOcclusion(saturate(dot(geometryNormal, geometryViewDir)), own, material.roughness);
+}`,
+        );
     }
   };
   const key = `brick-${instanced ? "instanced" : "single"}-${material.transparent ? "blend" : "solid"}${realistic ? "-real" : ""}`;
@@ -542,6 +568,7 @@ varying vec4 vBevelS0;
 varying vec4 vBevelS1;
 varying vec2 vBevelA;
 varying vec3 vPartPos;
+varying vec3 vPartNormal;
 varying vec3 vSeed;`,
     )
     .replace(
@@ -555,6 +582,7 @@ vBevelS0 = bevelS0;
 vBevelS1 = bevelS1;
 vBevelA = bevelA;
 vPartPos = position;
+vPartNormal = objectNormal;
 #ifdef USE_INSTANCING
 vSeed = instanceMatrix[3].xyz * 0.0137;
 #else
@@ -576,6 +604,7 @@ varying vec4 vBevelS0;
 varying vec4 vBevelS1;
 varying vec2 vBevelA;
 varying vec3 vPartPos;
+varying vec3 vPartNormal;
 varying vec3 vSeed;
 
 float hash3(vec3 p) {
@@ -798,9 +827,10 @@ function realisticMaterial(transparent: boolean): MeshPhysicalMaterial {
   });
 }
 
-export function createRealisticOpaqueMaterial(): MeshPhysicalMaterial {
+/** `occlusion`: the part's own occlusion, for a material drawing one part (see partOcclusion.ts). */
+export function createRealisticOpaqueMaterial(occlusion?: PartOcclusionUniforms): MeshPhysicalMaterial {
   const m = realisticMaterial(false);
-  injectBrick(m, true, undefined, true);
+  injectBrick(m, true, undefined, true, occlusion);
   // Rounded silhouettes: the shader's coverage goes to the MSAA sample mask.
   m.defines = { ...m.defines, ROUND_SILHOUETTES: "" };
   m.alphaToCoverage = true;

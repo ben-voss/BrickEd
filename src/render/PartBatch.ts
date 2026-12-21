@@ -644,7 +644,7 @@ export class PartBatch {
     });
     let mesh: InstancedMesh | null = null;
     if (d.solidIndexCount > 0) {
-      mesh = new InstancedMesh(geometry.get(this.ctx.realistic), this.ctx.opaqueMaterial, n);
+      mesh = new InstancedMesh(geometry.get(this.ctx.realistic), this.opaqueMaterial, n);
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -879,12 +879,31 @@ export class PartBatch {
     this.glass?.refreshColours();
   }
 
+  /** The realistic material of this part alone (with its own occlusion: see partOcclusion.ts), if it has one. */
+  private ownMaterial: Material | null = null;
+
+  /** The opaque copies' material: the part's own in the realistic style, if it has one. */
+  private get opaqueMaterial(): Material {
+    return this.ctx.realistic && this.ownMaterial ? this.ownMaterial : this.ctx.opaqueMaterial;
+  }
+
+  /** Whether the part has a realistic material of its own yet. */
+  get hasOwnMaterial(): boolean {
+    return this.ownMaterial !== null;
+  }
+
+  /** Gives the part a realistic material of its own (null: back to the shared one). */
+  setOwnMaterial(m: Material | null) {
+    this.ownMaterial = m;
+    for (const l of this.levels) if (l.mesh) l.mesh.material = this.opaqueMaterial;
+  }
+
   /** Switches geometry and materials to the context's current renderer. */
   applyStyle() {
     for (const l of this.levels) {
       if (!l.mesh) continue;
       l.mesh.geometry = l.geometry.get(this.ctx.realistic);
-      l.mesh.material = this.ctx.opaqueMaterial;
+      l.mesh.material = this.opaqueMaterial;
     }
     this.whole?.applyStyle();
     this.glass?.applyStyle();
