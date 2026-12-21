@@ -21,6 +21,7 @@ import {
 import { finishOf } from "@core/ldraw/colors";
 import { GHOST, GHOST_FINISH, GHOST_MIX, LEVEL_STEP, lineUniforms } from "./materials";
 import { SKY_LAYER } from "./SkyOcclusion";
+import { TriangleOrder, eyeIn } from "./triangleOrder";
 import type { ColorDef, LodData, MeshData, PartGeometryData } from "@core/types";
 
 /** Attribute names of SharedAttributes.bevel (read in materials.ts). */
@@ -331,6 +332,9 @@ function rangeGeometry(a: SharedAttributes, start: number, count: number) {
   return g;
 }
 
+const instanceWorld = new Matrix4();
+const eye = new Vector3();
+
 /**
  * Transparent copies of one index range of a part, kept in back-to-front
  * order: individual meshes for few copies, one sorted InstancedMesh for many.
@@ -364,7 +368,8 @@ class TransparentLayer {
     private readonly ctx: BatchContext,
     private readonly group: Group,
   ) {
-    this.plain = new RangeGeometry(source, start, count);
+    // Each geometry draws its triangles back to front as seen (see triangleOrder.ts).
+    this.plain = new RangeGeometry(source, start, count, (g) => (g.userData.order = new TriangleOrder(g)));
     if (expectedCopies > MAX_INDIVIDUAL_TRANSPARENT) {
       const icol = new InstancedBufferAttribute(new Float32Array(expectedCopies * 4), 4).setUsage(DynamicDrawUsage);
       const ifin = new InstancedBufferAttribute(new Float32Array(expectedCopies * 2), 2).setUsage(DynamicDrawUsage);
@@ -373,10 +378,18 @@ class TransparentLayer {
       this.withColours = new RangeGeometry(source, start, count, (g) => {
         g.setAttribute("icol", icol);
         g.setAttribute("ifin", ifin);
+        g.userData.order = new TriangleOrder(g);
       });
       const m = new InstancedMesh(this.withColours.get(ctx.realistic), ctx.transparentInstancedMaterial, expectedCopies);
       m.instanceMatrix.setUsage(DynamicDrawUsage);
       m.userData.batch = batch;
+      // The copies' triangles in the order for the nearest copy (the last, back to front),
+      // which covers most of what is behind it. Copies turned differently share it.
+      m.onBeforeRender = (_r, _s, camera, geometry) => {
+        if (m.count === 0) return;
+        instanceWorld.fromArray(m.instanceMatrix.array, (m.count - 1) * 16).premultiply(m.matrixWorld);
+        (geometry.userData.order as TriangleOrder | undefined)?.seenFrom(eyeIn(instanceWorld, camera, eye));
+      };
       this.instanced = m;
       this.capacity = expectedCopies;
       group.add(m);
@@ -430,6 +443,8 @@ class TransparentLayer {
         mesh.matrixAutoUpdate = false;
         mesh.matrix.copy(p.matrix);
         mesh.userData = { batch: this.batch, index: i, studOf: p.parent ? true : undefined };
+        mesh.onBeforeRender = (_r, _s, camera, geometry) =>
+          (geometry.userData.order as TriangleOrder | undefined)?.seenFrom(eyeIn(mesh.matrixWorld, camera, eye));
         if (p.parent) {
           // Transparent surfaces don't write depth, so draw order decides what
           // covers what, and three.js orders meshes by their bounding-sphere

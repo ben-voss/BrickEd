@@ -31,6 +31,8 @@ export interface ViewSettings {
   shadows: boolean;
   reflections: boolean;
   subsurface: boolean;
+  /** How cloudy transparent plastic is (realistic only): 0 = perfectly clear. */
+  cloudiness: number;
   /** Sky shading (realistic only): hollows and overhangs darker for the sky they don't see. */
   skyShading: boolean;
   /** Baseplate colour code, or null for no ground (realistic only). */
@@ -82,6 +84,7 @@ export const DEFAULTS: Readonly<Settings> = {
     shadows: true,
     reflections: true,
     subsurface: true,
+    cloudiness: 0.2,
     skyShading: true,
     ground: null, // no ground (GROUND_COLOURS in stores/view.ts lists the baseplates)
     sunBrightness: 1.5,
@@ -146,6 +149,7 @@ const CHECKS: { [K in Key]: Settings[K] extends object ? Record<keyof Settings[K
     shadows: isBool,
     reflections: isBool,
     subsurface: isBool,
+    cloudiness: isNumber,
     skyShading: isBool,
     ground: (v) => v === null || isNumber(v),
     sunBrightness: isPositive,

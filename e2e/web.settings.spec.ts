@@ -37,6 +37,11 @@ test("Settings: renderer and its parameters", async ({ page }) => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   expect(await page.evaluate(() => (window as any).brickedStore.editor.viewer.sun.intensity)).toBeCloseTo(4.8);
 
+  // Cloudiness of transparent plastic.
+  await dialog.getByRole("slider", { name: "Cloudiness" }).fill("0.5");
+  await expect(dialog.locator("label", { hasText: "Cloudiness" }).locator("output")).toHaveText("0.50");
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem("bricked.view")))!).cloudiness).toBe(0.5);
+
   // The Render panel shows the same settings.
   // Reset goes back to the defaults (settings.ts): the realistic style.
   await dialog.getByRole("button", { name: "Reset to defaults" }).click();

@@ -78,6 +78,15 @@ const fixed = (v: number, digits = 2) => v.toFixed(digits);
         ><input v-model="s.subsurface" type="checkbox" /> Subsurface scattering
         <small v-if="detailed">Light glowing through light-coloured plastic</small></label
       >
+      <label class="row" title="How cloudy transparent plastic is: a little haze makes clear bricks easier to see">
+        Cloudiness
+        <span class="slider"
+          ><input v-model.number="s.cloudiness" type="range" min="0" max="1" step="0.05" aria-label="Cloudiness" /><output
+            v-if="detailed"
+            >{{ fixed(s.cloudiness) }}</output
+          ></span
+        >
+      </label>
       <label title="Hollows, undersides and the gaps between bricks darker, for the sky they don't see"
         ><input v-model="s.skyShading" type="checkbox" /> Sky shading
         <small v-if="detailed">Soft shade in hollows and under overhangs; settles a moment after the view stops turning</small></label

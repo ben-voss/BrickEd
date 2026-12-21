@@ -297,15 +297,18 @@ export function createOpaqueMaterial(): MeshStandardMaterial {
 }
 
 /**
- * Transparent parts: alpha-blended, no depth write, DoubleSide. three.js
- * draws a DoubleSide transparent object as two passes (back faces, then
- * front faces), and sorts transparent objects back-to-front each frame.
+ * Transparent parts: alpha-blended, no depth write, DoubleSide, in one pass
+ * with their triangles back to front (triangleOrder.ts). three.js sorts
+ * transparent objects back-to-front each frame.
  */
 export function createTransparentMaterial(c: ColorDef): MeshStandardMaterial {
   const m = new MeshStandardMaterial({
     roughness: 0.06,
     metalness: 0,
     side: DoubleSide,
+    // Both sides in one pass, in the part's triangle order, not back faces then front faces
+    // (three.js's way): a wall's inside, nearer than what is behind it, went under it.
+    forceSinglePass: true,
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
@@ -325,6 +328,9 @@ export function createTransparentInstancedMaterial(): MeshStandardMaterial {
     roughness: 0.06,
     metalness: 0,
     side: DoubleSide,
+    // Both sides in one pass, in the part's triangle order, not back faces then front faces
+    // (three.js's way): a wall's inside, nearer than what is behind it, went under it.
+    forceSinglePass: true,
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
@@ -348,6 +354,8 @@ export const realisticUniforms = {
   uSurface: { value: 1 },
   /** Strength of subsurface scattering in light-coloured plastic. */
   uSubsurface: { value: 1 },
+  /** How cloudy transparent plastic is: 0 = perfectly clear; its haze grows with the path through the wall. */
+  uCloudiness: { value: 0.2 },
   /** Strength of back-lit transmission through thin walls. */
   uTransmission: { value: 1 },
   /** Absorption per LDU inside light plastic (transmission falls off as exp(-sigma * thickness)). */
@@ -598,6 +606,7 @@ uniform float uBevelRadius;
 uniform float uRoundSilhouettes;
 uniform float uSurface;
 uniform float uSubsurface;
+uniform float uCloudiness;
 varying vec4 vBevelD0;
 varying vec4 vBevelD1;
 varying vec4 vBevelS0;
@@ -807,6 +816,15 @@ void RE_Direct_Brick(const in IncidentLight directLight, const in vec3 geometryP
   sssAmount = uSubsurface * smoothstep(0.12, 0.6, luma) * (1.0 - metalnessFactor)
             * (1.0 - smoothstep(0.6, 0.85, roughnessFactor)) * step(0.99, diffuseColor.a);
   sssNormal = normalize(mix(normal, nonPerturbedNormal, 0.5));
+}
+{
+  // Cloudiness: transparent ABS isn't perfectly clear. It scatters a little of the light
+  // passing through it, more the longer its path through the wall: 1 / cos of the angle
+  // it's seen at, so walls seen aslant, and the edges, are milkier. What lets less light
+  // through shows more of the plastic's own (lit) colour. Opaque colours are unchanged.
+  vec3 toEye = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(-vViewPosition);
+  float through = exp(-uCloudiness / max(abs(dot(normal, toEye)), 0.2));
+  diffuseColor.a = 1.0 - (1.0 - diffuseColor.a) * through;
 }`,
     );
 }
@@ -820,6 +838,7 @@ function realisticMaterial(transparent: boolean): MeshPhysicalMaterial {
     clearcoatRoughness: 0.08,
     side: DoubleSide,
     transparent,
+    forceSinglePass: transparent, // see createTransparentMaterial
     depthWrite: !transparent,
     polygonOffset: true,
     polygonOffsetFactor: 1,

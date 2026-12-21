@@ -1263,6 +1263,12 @@ export class Viewer {
     this.resetHistory();
   }
 
+  /** How cloudy transparent plastic is (realistic renderer): 0 = perfectly clear. */
+  setCloudiness(amount: number) {
+    realisticUniforms.uCloudiness.value = amount;
+    this.resetHistory();
+  }
+
   /** Back-lit transmission through thin walls (part of subsurface scattering; needs shadows). */
   setTransmission(on: boolean) {
     realisticUniforms.uTransmission.value = on ? 1 : 0;
