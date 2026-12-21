@@ -206,6 +206,8 @@ export class ScreenSpaceReflections {
       uThickness: { value: 24 },
       // Within this (LDU) behind a surface, a ray has hit it whatever the volume says (a cell is coarse).
       uSkin: { value: 4 },
+      tBounceLight: { value: null },
+      uBounce: { value: 0 },
       uPlastic: { value: 1 },
       uMaxHit: { value: 2 },
       uFrame: { value: 0 },
@@ -403,6 +405,14 @@ export class ScreenSpaceReflections {
     t.uViewToWorld.value.copy(cam.matrixWorld);
     this.compositeMaterial.uniforms.uSkyStrength.value = sky ? this.skyStrength : 0;
     this.compositeMaterial.uniforms.uViewToWorld.value.copy(cam.matrixWorld);
+    // Light bounced between parts, first: reflections show it too.
+    const bounce = this.compositeMaterial.uniforms.uBounce.value > 0;
+    if (bounce) {
+      this.bounceMaterial.uniforms.uViewToWorld.value.copy(cam.matrixWorld);
+      this.draw(renderer, this.bounceMaterial, this.bounceTarget);
+    }
+    this.compositeMaterial.uniforms.tBounceLight.value = t.tBounceLight.value = bounce ? this.bounceTarget.texture : null;
+    t.uBounce.value = bounce ? 1 : 0;
     this.draw(renderer, this.traceMaterial, this.traceTarget);
 
     // 3. Accumulate into the other history buffer: for the ambient occlusion only (the
@@ -431,12 +441,6 @@ export class ScreenSpaceReflections {
     } else this.historyValid = false;
 
     // 4. Composite to the canvas (or, with depth of field, to an HDR target)
-    if (this.compositeMaterial.uniforms.uBounce.value > 0) {
-      const b = this.bounceMaterial.uniforms;
-      b.uViewToWorld.value.copy(cam.matrixWorld);
-      this.draw(renderer, this.bounceMaterial, this.bounceTarget);
-      this.compositeMaterial.uniforms.tBounceLight.value = this.bounceTarget.texture;
-    }
     this.compositeMaterial.uniforms.tReflect.value = reflect;
     this.compositeMaterial.uniforms.tHit.value = hits;
     const bloom = this.bloom.enabled && this.bloom.strength > 0;
@@ -573,6 +577,9 @@ uniform float uFar;
 uniform float uMaxDistance;
 uniform float uThickness;
 uniform float uSkin;
+// Light bounced between parts, times each pixel's colour (the bounce pass).
+uniform sampler2D tBounceLight;
+uniform float uBounce;
 uniform float uPlastic;
 uniform float uMaxHit;
 uniform float uFrame;
@@ -762,12 +769,16 @@ void main() {
         vec2 edge = smoothstep(vec2(0.0), vec2(0.08), huv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - huv);
         // How sure the hit is: the environment is blocked there, however far away.
         float blocked = edge.x * edge.y * facing;
-        // The reflection itself fades out towards the end of the ray (no hard cut-off).
-        float w = blocked * (1.0 - sqrt(clamp(hitT / uMaxDistance, 0.0, 1.0))) * gloss;
-        // What the hit surface reflects of the environment is aimed at the
-        // camera, not at this point: leave it out (its diffuse light is the same
-        // from any side).
-        vec3 hc = max(texture2D(tColor, huv).rgb - texture2D(tEnvSpec, huv).rgb, 0.0);
+        // The reflection fades out over the last fifth of the ray's reach (no hard
+        // cut-off), and only there: a mirror shows what is near it at full strength.
+        float w = blocked * (1.0 - smoothstep(0.8, 1.0, hitT / uMaxDistance)) * gloss;
+        // What a plastic hit reflects of the environment is aimed at the camera,
+        // not at this point: leave it out (its diffuse light is the same from any
+        // side). A metal has no diffuse light: all it shows is what it reflects,
+        // and the reflection seen from here is closer to the one the camera sees
+        // than to none.
+        float hitMetal = clamp(texture2D(tInfo, huv).b, 0.0, 1.0);
+        vec3 hc = max(texture2D(tColor, huv).rgb - texture2D(tEnvSpec, huv).rgb * (1.0 - hitMetal), 0.0);
         // Only the hit's diffuse light is the same from every side: a lit
         // surface can't be brighter than its own base colour times the light
         // falling on it. Anything above that is a highlight aimed at the
@@ -783,6 +794,8 @@ void main() {
           float visible = sv.y > 1e-4 ? sv.x / sv.y : 1.0;
           hc *= 1.0 - texture2D(tEnvSpec, huv).a * (1.0 - visible);
         }
+        // And lit by the light bounced onto it, as the composite lights it.
+        if (uBounce > 0.5) hc += texture2D(tBounceLight, huv).rgb;
         // The hit replaces the environment reflection (a), on metal and plastic alike.
         result = vec4(hc * F * w * (metal + (1.0 - metal) * uPlastic), blocked);
         outHit.xy = vec2(length(b - P), 1.0);
