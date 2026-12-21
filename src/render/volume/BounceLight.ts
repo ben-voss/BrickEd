@@ -22,12 +22,17 @@
  *      studio's light (studioIrradiance) as far as the sky probes say the
  *      cell sees it. What it sends back out is its colour times that, over
  *      pi (a diffuse surface), stored with its share of plastic so the
- *      volume's mipmaps average light and plastic together.
+ *      mipmaps average the light over the surface. Buried cells send
+ *      nothing and don't count: a wide cone sees a thick part's surface,
+ *      not that light spread through its inside.
  *
  *   2. Gather at the probes. Each sky probe walks the same fixed cones
  *      through those lit cells (Crassin et al.'s voxel cone tracing, 2011):
- *      at each step the plastic there takes its share of what is left of
- *      the cone, and sends back its light. A cone that reaches the ground
+ *      at each step the plastic there (the volume's own mipmaps) takes its
+ *      share of what is left of the cone, and sends back its surface's
+ *      light. Faces turned to the sun also mirror it to the probes in
+ *      their path (mirroredSun): all of it off chrome, a few percent off
+ *      plastic. A cone that reaches the ground
  *      (the baseplates under the model) sees the ground lit by the sun and
  *      the studio. Each of the probe's six sides keeps the average light
  *      arriving on that side; plastic behind the surface a side shades
@@ -77,7 +82,7 @@ export interface BounceLighting {
 }
 
 export class BounceLight {
-  /** Each cell's light, times its share of plastic (rgb), and the share (a); mipmapped. */
+  /** Each surface cell's light, times its share of plastic (rgb), and the share (a); mipmapped. */
   private readonly radiance: WebGL3DRenderTarget;
   /** The probes' six sides: rgb light arriving (+x, +y, +z in the first, -x, -y, -z in the second, or six at once). */
   private readonly gathered: WebGL3DRenderTarget;
@@ -175,8 +180,9 @@ export class BounceLight {
   }
 
   /**
-   * The cells' light (3D, mipmapped, model space as the volume): rgb the light the plastic in a
-   * cell sends out (radiance, before light bounced onto it) times a, the share of the cell it fills.
+   * The cells' light (3D, mipmapped, model space as the volume): rgb the light the plastic at a
+   * cell's surface sends out (radiance, before light bounced onto it) times a, the share of the
+   * cell it fills; buried cells 0. What blocks light is the volume's own texture (VolumeView).
    */
   get radianceTexture(): Texture {
     return this.radiance.texture;
@@ -388,12 +394,14 @@ void main() {
                 occupancy(c + ivec3(0, 1, 0)) - occupancy(c - ivec3(0, 1, 0)),
                 occupancy(c + ivec3(0, 0, 1)) - occupancy(c - ivec3(0, 0, 1))) / uCell;
   if (dot(g, g) < 1e-8) {
-    // Buried: no surface to light (or a lone cell, lit from nowhere in particular).
-    outRadiance = vec4(0.0, 0.0, 0.0, f);
+    // Buried: no surface to light, nothing to send (or a lone cell, lit from nowhere in particular).
+    outRadiance = vec4(0.0);
     return;
   }
   vec3 n = -normalize(g);
-  vec3 p = uVolumeOrigin + (vec3(c) + 0.5) * uCell + n * 0.5 * uCell;
+  // Half a cell out of the surface: clear of the partly filled cells along it, which would
+  // otherwise shade the first steps towards the sun (most where it grazes the face).
+  vec3 p = uVolumeOrigin + (vec3(c) + 0.5) * uCell + n * uCell;
   vec4 colour = texelFetch(tColour, c, 0);
   outRadiance = vec4(litSurface(p, n, colour.rgb, colour.a) * f, f);
 }`;
@@ -444,8 +452,11 @@ mat3 cone(vec3 p, vec3 d, bool inside) {
     float lod = max(log2(width / uCell.x), 0.0);
     vec3 q = p + d * t;
     vec3 inBox = clamp(min(q + 0.5 * width, boxHi) - max(q - 0.5 * width, uVolumeOrigin), 0.0, width) / width;
-    vec4 s = textureLod(tRadiance, (q - uVolumeOrigin) * uVolumeInvExtent, lod);
-    float f = s.a * inBox.x * inBox.y * inBox.z;
+    vec3 uvw = (q - uVolumeOrigin) * uVolumeInvExtent;
+    // What blocks the cone is all the plastic there; what it sees is the surface's light alone
+    // (buried cells, dark, would otherwise dim a wide cone's view of a thick part).
+    vec4 s = textureLod(tRadiance, uvw, lod);
+    float f = textureLod(tVolume, uvw, lod).r * inBox.x * inBox.y * inBox.z;
     vec3 radiance = s.a > 1e-4 ? s.rgb / s.a : vec3(0.0);
     vec3 front = clamp((along * t + behind) / width + 0.5, 0.0, 1.0);
     for (int a = 0; a < 3; a++) {
@@ -465,11 +476,12 @@ mat3 cone(vec3 p, vec3 d, bool inside) {
   return light;
 }
 
-// Sunlight that metal faces (mirrors) send to p, added to its sides. A face of a
-// brick is square to the grid: for each of the (up to three) ways a face can turn
-// to the sun, look back along the path the sun takes off such a mirror to p; if
-// the first plastic there is metal facing that way, its reflection of the sun
-// arrives from there, as strong as the sun times the metal's colour.
+// Sunlight that faces mirror to p, added to its sides. A face of a brick is square
+// to the grid: for each of the (up to three) ways a face can turn to the sun, look
+// back along the path the sun takes off such a face to p; if the first plastic
+// there faces that way, its reflection of the sun arrives from there: the sun times
+// the metal's colour, or for plastic the few percent its gloss reflects (most where
+// the sun grazes it). Metal sends nothing else: see litSurface.
 void mirroredSun(vec3 p, inout vec4 side[6]) {
   float minStep = min(uCell.x, uCell.y) * 0.5;
   for (int k = 0; k < 6; k++) {
@@ -488,19 +500,20 @@ void mirroredSun(vec3 p, inout vec4 side[6]) {
       if (f >= 0.5) {
         ivec3 c = ivec3(floor((q - uVolumeOrigin) / uCell));
         vec4 colour = texelFetch(tColour, c, 0);
-        if (colour.a > 0.0) {
-          // Is it a face turned that way (the plastic falls off towards n)?
-          vec3 g = vec3(plastic(q + vec3(uCell.x, 0.0, 0.0), 0.0) - plastic(q - vec3(uCell.x, 0.0, 0.0), 0.0),
-                        plastic(q + vec3(0.0, uCell.y, 0.0), 0.0) - plastic(q - vec3(0.0, uCell.y, 0.0), 0.0),
-                        plastic(q + vec3(0.0, 0.0, uCell.z), 0.0) - plastic(q - vec3(0.0, 0.0, uCell.z), 0.0));
-          if (dot(g, g) > 1e-6 && dot(-normalize(g), n) > 0.5) {
-            vec3 surface = uVolumeOrigin + (vec3(c) + 0.5) * uCell + n * 0.5 * uCell;
-            vec3 beam = colour.a * colour.rgb * uSunColour * sunlight(surface) * clear;
-            // Arriving from 'back': a surface facing an axis takes it by its cosine (as irradiance / pi).
-            for (int a = 0; a < 3; a++) {
-              float cs = back[a];
-              side[2 * a + (cs < 0.0 ? 1 : 0)] += vec4(beam * abs(cs) * ${(1 / Math.PI).toFixed(6)}, 0.0);
-            }
+        // Is it a face turned that way (the plastic falls off towards n)?
+        vec3 g = vec3(plastic(q + vec3(uCell.x, 0.0, 0.0), 0.0) - plastic(q - vec3(uCell.x, 0.0, 0.0), 0.0),
+                      plastic(q + vec3(0.0, uCell.y, 0.0), 0.0) - plastic(q - vec3(0.0, uCell.y, 0.0), 0.0),
+                      plastic(q + vec3(0.0, 0.0, uCell.z), 0.0) - plastic(q - vec3(0.0, 0.0, uCell.z), 0.0));
+        if (dot(g, g) > 1e-6 && dot(-normalize(g), n) > 0.5) {
+          // (Half a cell out of the surface, as the cells are lit.)
+          vec3 surface = uVolumeOrigin + (vec3(c) + 0.5) * uCell + n * uCell;
+          // Metal reflects in its colour; plastic (ABS, n = 1.54) uncoloured, by Fresnel at the sun's angle.
+          vec3 mirror = mix(vec3(0.045 + 0.955 * pow(1.0 - ln, 5.0)), colour.rgb, colour.a);
+          vec3 beam = mirror * uSunColour * sunlight(surface) * clear;
+          // Arriving from 'back': a surface facing an axis takes it by its cosine (as irradiance / pi).
+          for (int a = 0; a < 3; a++) {
+            float cs = back[a];
+            side[2 * a + (cs < 0.0 ? 1 : 0)] += vec4(beam * abs(cs) * ${(1 / Math.PI).toFixed(6)}, 0.0);
           }
         }
         break;

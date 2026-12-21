@@ -31,8 +31,9 @@ import { BOUNCE_GLSL, bounceUniforms } from "./volume/BounceLight";
 import { HIZ_TRACE_GLSL, HiZ } from "./hiZ";
 
 /**
- * The model's light in the brick grid (BounceLight's radiance: each cell's
- * light, times how full it is), where the screen can't tell what a
+ * The model's light in the brick grid (BounceLight's radiance: each surface
+ * cell's light, times how full it is; and the share of each cell that is
+ * plastic, VolumeView's texture), where the screen can't tell what a
  * reflected ray meets: whether a ray behind a surface on screen is inside
  * the plastic there, and what a ray that leaves the screen or passes behind
  * something meets. Set by the Viewer; uSolid 0: none (a surface is then
@@ -40,6 +41,8 @@ import { HIZ_TRACE_GLSL, HiZ } from "./hiZ";
  */
 export const solidUniforms = {
   tSolid: { value: null as Texture | null },
+  /** The brick grid's share of plastic per cell (VolumeView.texture), mipmapped as tSolid. */
+  tSolidFill: { value: null as Texture | null },
   uSolidOrigin: { value: new Vector3() },
   uSolidInvExtent: { value: new Vector3(1, 1, 1) },
   uSolidCell: { value: new Vector3(10, 4, 10) },
@@ -218,10 +221,10 @@ export class ScreenSpaceReflections {
       uResolution: { value: new Vector2(1, 1) },
       ...skyUniforms,
       ...probeUniforms,
-      uSkyProbes: { value: 0 },
       uSky: { value: 0 },
       uViewToWorld: { value: new Matrix4() },
     });
+    this.traceMaterial.defines = {};
     this.temporalMaterial = pass(TEMPORAL, {
       tDepth: gbuffer.tDepth,
       ...camera,
@@ -399,7 +402,13 @@ export class ScreenSpaceReflections {
     t.uGroundNormal.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
     this.compositeMaterial.uniforms.uAOStrength.value = this.aoStrength;
     const sky = this.skyStrength > 0 && (this.skyProbes ? probeUniforms.tProbePX.value : skyUniforms.tSkyDepth.value) !== null;
-    t.uSkyProbes.value = this.compositeMaterial.uniforms.uSkyProbes.value = this.skyProbes ? 1 : 0;
+    this.compositeMaterial.uniforms.uSkyProbes.value = this.skyProbes ? 1 : 0;
+    const defines = this.traceMaterial.defines as Record<string, string>;
+    if ("SKY_PROBES" in defines !== this.skyProbes) {
+      if (this.skyProbes) defines.SKY_PROBES = "";
+      else delete defines.SKY_PROBES;
+      this.traceMaterial.needsUpdate = true;
+    }
     this.compositeMaterial.uniforms.uBounce.value = sky && this.skyProbes && this.bounce && bounceUniforms.tBouncePX.value ? 1 : 0;
     t.uSky.value = sky ? 1 : 0;
     t.uViewToWorld.value.copy(cam.matrixWorld);
@@ -593,6 +602,7 @@ uniform mat4 uViewToWorld;
 ${SKY_GLSL}
 ${PROBE_SKY_GLSL}
 uniform highp sampler3D tSolid;
+uniform highp sampler3D tSolidFill;
 uniform vec3 uSolidOrigin;
 uniform vec3 uSolidInvExtent;
 uniform vec3 uSolidCell;
@@ -610,7 +620,7 @@ bool hiZSolid(vec3 P) {
   if (uSolid < 0.5) return true;
   vec3 uvw = (toModel(P) - uSolidOrigin) * uSolidInvExtent;
   if (any(lessThan(uvw, vec3(0.0))) || any(greaterThan(uvw, vec3(1.0)))) return false;
-  return textureLod(tSolid, uvw, 0.0).a > 0.5;
+  return textureLod(tSolidFill, uvw, 0.0).r > 0.5;
 }
 
 // What a reflected ray from P (surface normal N, all view space) meets, as a
@@ -645,8 +655,11 @@ vec4 volumeTrace(vec3 P, vec3 N, vec3 R, float spread, out float hitT) {
     float width = max(t * spread, minStep);
     vec3 q = p + d * t;
     vec3 inBox = clamp(min(q + 0.5 * width, hi) - max(q - 0.5 * width, lo), 0.0, width) / width;
-    vec4 s = textureLod(tSolid, (q - lo) * uSolidInvExtent, max(log2(width / uSolidCell.x), 0.0));
-    float f = s.a * inBox.x * inBox.y * inBox.z;
+    vec3 uvw = (q - lo) * uSolidInvExtent;
+    float lod = max(log2(width / uSolidCell.x), 0.0);
+    // Blocked by all the plastic there; lit by its surface alone (BounceLight.radianceTexture).
+    vec4 s = textureLod(tSolid, uvw, lod);
+    float f = textureLod(tSolidFill, uvw, lod).r * inBox.x * inBox.y * inBox.z;
     // Half a width a step: what the plastic takes of the cone, and sends back.
     float taken = 1.0 - sqrt(max(1.0 - f, 0.0));
     if (s.a > 1e-4) light += left * taken * s.rgb / s.a;
@@ -675,9 +688,14 @@ vec4 volumeTrace(vec3 P, vec3 N, vec3 R, float spread, out float hitT) {
   return vec4(light, blocked);
 }
 ${HIZ_TRACE_GLSL}
-uniform float uSkyProbes;
+// One way of seeing the sky or the other, compiled in (SKY_PROBES): with both, the pass
+// would read more textures than a fragment shader may.
 vec2 skySeen(vec3 W, vec3 N) {
-  return uSkyProbes > 0.5 ? skyVisibilityProbes(W, N) : skyVisibility(W, N);
+#ifdef SKY_PROBES
+  return skyVisibilityProbes(W, N);
+#else
+  return skyVisibility(W, N);
+#endif
 }
 
 #define AO_SAMPLES 12

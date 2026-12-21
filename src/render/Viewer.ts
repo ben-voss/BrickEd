@@ -1017,6 +1017,7 @@ export class Viewer {
     if (!v || !light) return;
     const vol = v.volume;
     u.tSolid.value = light.radianceTexture;
+    u.tSolidFill.value = v.texture;
     u.uSolidOrigin.value.set(...vol.origin);
     u.uSolidInvExtent.value.set(1 / (vol.dims[0] * vol.cell[0]), 1 / (vol.dims[1] * vol.cell[1]), 1 / (vol.dims[2] * vol.cell[2]));
     u.uSolidCell.value.set(...vol.cell);
