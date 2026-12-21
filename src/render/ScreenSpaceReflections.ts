@@ -26,6 +26,7 @@ import {
 } from "three";
 import { SKY_GLSL, skyUniforms } from "./SkyOcclusion";
 import { PROBE_SKY_GLSL, probeUniforms } from "./volume/SkyProbes";
+import { BOUNCE_GLSL, bounceUniforms } from "./volume/BounceLight";
 
 /**
  * Screen-space reflections with temporal accumulation.
@@ -98,6 +99,8 @@ export class ScreenSpaceReflections {
   skyStrength = 0;
   /** Whether the sky occlusion comes from the brick-grid probes (SkyProbes, bound by the caller) rather than SkyOcclusion. */
   skyProbes = false;
+  /** Whether light bounced between parts (BounceLight, bound by the caller) is added: the probes' only. */
+  bounce = false;
   /**
    * Depth of field. Sharp up to a plane through `focus` (world space), blurred beyond it; tilted
    * by `tilt` radians about the screen's horizontal axis, like a tilt-shift
@@ -116,6 +119,9 @@ export class ScreenSpaceReflections {
   private readonly dofOutput: WebGLRenderTarget;
   /** Half, quarter, ... resolution: each level holds its downsample, then the upsampled sum. */
   private readonly bloomMips: WebGLRenderTarget[] = [];
+  /** Light bounced between parts, times each pixel's colour (see BounceLight). */
+  private readonly bounceTarget: WebGLRenderTarget;
+  private readonly bounceMaterial: ShaderMaterial;
   private readonly bloomDown: ShaderMaterial;
   private readonly bloomUp: ShaderMaterial;
   private readonly bloomFinal: ShaderMaterial;
@@ -144,6 +150,7 @@ export class ScreenSpaceReflections {
       return t;
     };
     this.history = [makeHistory(), makeHistory()];
+    this.bounceTarget = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
     this.dofSource = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
     this.dofOutput = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
     for (let i = 0; i < BLOOM_LEVELS; i++) {
@@ -210,8 +217,21 @@ export class ScreenSpaceReflections {
       uAOStrength: { value: 0 },
       ...skyUniforms,
       ...probeUniforms,
+      tBounceLight: { value: null },
+      uBounce: { value: 0 },
       uSkyProbes: { value: 0 },
       uSkyStrength: { value: 0 },
+      uViewToWorld: { value: new Matrix4() },
+    });
+    // Bounced light has a pass of its own: the composite has no room for six more textures.
+    this.bounceMaterial = pass(BOUNCE_PASS, {
+      tInfo: gbuffer.tInfo,
+      tAlbedo: gbuffer.tAlbedo,
+      tDepth: gbuffer.tDepth,
+      uInvProj: camera.uInvProj,
+      uOrtho: camera.uOrtho,
+      ...probeUniforms,
+      ...bounceUniforms,
       uViewToWorld: { value: new Matrix4() },
     });
     this.compositeMaterial.depthFunc = AlwaysDepth;
@@ -273,6 +293,7 @@ export class ScreenSpaceReflections {
   setSize(width: number, height: number) {
     this.target.setSize(width, height);
     this.traceTarget.setSize(width, height);
+    this.bounceTarget.setSize(width, height);
     this.history[0].setSize(width, height);
     this.history[1].setSize(width, height);
     this.compositeMaterial.uniforms.uResolution.value.set(width, height);
@@ -335,6 +356,7 @@ export class ScreenSpaceReflections {
     this.compositeMaterial.uniforms.uAOStrength.value = this.aoStrength;
     const sky = this.skyStrength > 0 && (this.skyProbes ? probeUniforms.tProbePX.value : skyUniforms.tSkyDepth.value) !== null;
     t.uSkyProbes.value = this.compositeMaterial.uniforms.uSkyProbes.value = this.skyProbes ? 1 : 0;
+    this.compositeMaterial.uniforms.uBounce.value = sky && this.skyProbes && this.bounce && bounceUniforms.tBouncePX.value ? 1 : 0;
     t.uSky.value = sky ? 1 : 0;
     t.uViewToWorld.value.copy(cam.matrixWorld);
     this.compositeMaterial.uniforms.uSkyStrength.value = sky ? this.skyStrength : 0;
@@ -360,6 +382,12 @@ export class ScreenSpaceReflections {
     this.prevViewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
 
     // 4. Composite to the canvas (or, with depth of field, to an HDR target)
+    if (this.compositeMaterial.uniforms.uBounce.value > 0) {
+      const b = this.bounceMaterial.uniforms;
+      b.uViewToWorld.value.copy(cam.matrixWorld);
+      this.draw(renderer, this.bounceMaterial, this.bounceTarget);
+      this.compositeMaterial.uniforms.tBounceLight.value = this.bounceTarget.texture;
+    }
     this.compositeMaterial.uniforms.tReflect.value = write.textures[0];
     this.compositeMaterial.uniforms.tHit.value = write.textures[2];
     const bloom = this.bloom.enabled && this.bloom.strength > 0;
@@ -415,6 +443,8 @@ export class ScreenSpaceReflections {
   dispose() {
     this.target.dispose();
     this.traceTarget.dispose();
+    this.bounceTarget.dispose();
+    this.bounceMaterial.dispose();
     this.history.forEach((h) => h.dispose());
     this.traceMaterial.dispose();
     this.temporalMaterial.dispose();
@@ -708,6 +738,30 @@ void main() {
   outHit = vec4(hit, 0.0);
 }`;
 
+/** The light bounced between parts arriving at each pixel, times its colour (BounceLight's probes). */
+const BOUNCE_PASS = /* glsl */ `
+${COMMON}
+uniform sampler2D tInfo;
+uniform sampler2D tAlbedo;
+uniform sampler2D tDepth;
+uniform mat4 uInvProj;
+uniform mat4 uViewToWorld;
+${PROBE_SKY_GLSL}
+${BOUNCE_GLSL}
+void main() {
+  float depth = texture2D(tDepth, vUv).x;
+  vec4 info = texture2D(tInfo, vUv);
+  if (depth >= 1.0 || info.a > 0.99) {
+    gl_FragColor = vec4(0.0);
+    return;
+  }
+  vec3 N = octDecode(info.rg);
+  vec3 P = viewPosition(uInvProj, vUv, depth);
+  if (dot(N, viewDir(P)) > 0.0) N = -N;
+  vec3 light = bounceLight((uViewToWorld * vec4(P, 1.0)).xyz, normalize(mat3(uViewToWorld) * N));
+  gl_FragColor = vec4(texture2D(tAlbedo, vUv).rgb * light, 1.0);
+}`;
+
 const COMPOSITE = /* glsl */ `
 ${COMMON}
 uniform sampler2D tColor;
@@ -732,6 +786,9 @@ uniform float uSkyProbes;
 vec2 skySeen(vec3 W, vec3 N) {
   return uSkyProbes > 0.5 ? skyVisibilityProbes(W, N) : skyVisibility(W, N);
 }
+uniform float uBounce;
+// Light bounced between parts, already times this pixel's colour (the bounce pass).
+uniform sampler2D tBounceLight;
 
 // Light that gets into a hollow bounces around inside before it leaves, more
 // so the lighter the surface: the open share of the sky, raised for that
@@ -850,9 +907,15 @@ void main() {
     vec2 sv = skySeen((uViewToWorld * vec4(P, 1.0)).xyz, normalize(mat3(uViewToWorld) * N));
     float sky = mix(1.0, sv.y > 1e-4 ? clamp(sv.x / sv.y, 0.0, 1.0) : 1.0, uSkyStrength);
     // Only the diffuse environment light (its share of the colour is gEnvSpec.a) comes from the sky.
-    color *= 1.0 - texture2D(tEnvSpec, vUv).a * (1.0 - multiBounce(sky, texture2D(tAlbedo, vUv).rgb));
+    // With bounced light worked out (below), the hidden sky isn't raised for light bouncing about
+    // inside the hollow: that light is the bounce.
+    vec3 albedo = texture2D(tAlbedo, vUv).rgb;
+    vec3 seen = uBounce > 0.5 ? vec3(sky) : multiBounce(sky, albedo);
+    color *= 1.0 - texture2D(tEnvSpec, vUv).a * (1.0 - seen);
     // Reflected sky is blocked by the same overhangs.
     skyOcclusion = sky;
+    // Light bounced off the parts and the ground nearby (BounceLight), sent back in this colour.
+    if (uBounce > 0.5) color += texture2D(tBounceLight, vUv).rgb;
   }
   if (uAOStrength > 0.0 && depth < 1.0) {
     // Light plastic scatters light into its own crevices: less occlusion (gAlbedo.a).

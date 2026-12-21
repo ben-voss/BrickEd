@@ -37,6 +37,10 @@ export const CELL_SIZES: readonly (readonly [number, number, number])[] = [
 ];
 /** Most cells a volume may have (its texture is a byte a cell). */
 export const MAX_CELLS = 16e6;
+/** Steps of each colour channel in `colour` (a full cell of the largest size, 400 fine cells, still fits 16 bits). */
+export const COLOUR_STEPS = 63;
+/** The colour of a copy stamped without one. */
+const GREY = [0.5, 0.5, 0.5];
 /** Empty cells kept round the model, so a copy moved a little beyond it still fits. */
 const MARGIN = 2;
 
@@ -56,6 +60,13 @@ export class BrickVolume {
   readonly sum: Uint16Array;
   /** Fine cells in one cell: a full cell's sum. */
   readonly full: number;
+  /**
+   * The plastic's colour per cell, summed as the fine cells are: red, green
+   * and blue each COLOUR_STEPS steps (linear), times the fine cells of that
+   * colour. Over `sum`, the cell's average colour (what light bounced off it
+   * takes on: see BounceLight).
+   */
+  readonly colour: Uint16Array;
   /** Cells changed since takeDirty(), as an inclusive box of cell indices, or null. */
   private dirty: { min: number[]; max: number[] } | null = null;
   /** A copy reached outside the volume (its cells there are dropped): time to make a bigger one. */
@@ -78,6 +89,7 @@ export class BrickVolume {
     this.origin = origin;
     this.dims = dims;
     this.sum = new Uint16Array(dims[0] * dims[1] * dims[2]);
+    this.colour = new Uint16Array(dims[0] * dims[1] * dims[2] * 3);
     this.full = (cell[0] / FINE) * (cell[1] / FINE) * (cell[2] / FINE);
   }
 
@@ -89,8 +101,12 @@ export class BrickVolume {
     return true;
   }
 
-  /** Adds (`sign` 1) or removes (-1) a copy of the part `grid`, placed by `m` (column-major 4x4). `part` names it for the block cache. */
-  stamp(part: string, grid: PartGrid, m: ArrayLike<number>, sign: 1 | -1) {
+  /**
+   * Adds (`sign` 1) or removes (-1) a copy of the part `grid`, placed by `m`
+   * (column-major 4x4), of colour `rgb` (linear, 0..1; removing takes the
+   * colour it was added with). `part` names it for the block cache.
+   */
+  stamp(part: string, grid: PartGrid, m: ArrayLike<number>, sign: 1 | -1, rgb: readonly number[] = GREY) {
     if (grid.count === 0) return;
     // The copy's anchor cell, and where in that cell its origin lies.
     const anchor = [0, 0, 0];
@@ -106,6 +122,8 @@ export class BrickVolume {
 
     const [nx, ny, nz] = this.dims;
     const e = block.entries;
+    const q = rgb.map((v) => Math.round(Math.min(1, Math.max(0, v)) * COLOUR_STEPS));
+    const col = this.colour;
     const lo = [Infinity, Infinity, Infinity];
     const hi = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < e.length; i += 4) {
@@ -118,6 +136,7 @@ export class BrickVolume {
       }
       const k = x + nx * (y + ny * z);
       this.sum[k] = Math.max(0, this.sum[k] + sign * e[i + 3]);
+      for (let a = 0; a < 3; a++) col[k * 3 + a] = Math.max(0, col[k * 3 + a] + sign * e[i + 3] * q[a]);
       if (x < lo[0]) lo[0] = x;
       if (y < lo[1]) lo[1] = y;
       if (z < lo[2]) lo[2] = z;
@@ -167,6 +186,20 @@ export class BrickVolume {
     const k = 255 / this.full;
     for (let i = 0; i < this.sum.length; i++) out[i] = Math.min(255, Math.round(this.sum[i] * k));
     return out;
+  }
+
+  /** The cells' average colours as bytes (r, g, b, 255: linear, 0..255), x fastest: the GPU's colour texture. */
+  colourBytes(out: Uint8Array = new Uint8Array(this.sum.length * 4)): Uint8Array {
+    for (let i = 0; i < this.sum.length; i++) this.colourByte(i, out);
+    return out;
+  }
+
+  /** Writes cell i's average colour into `out` (4 bytes a cell). */
+  colourByte(i: number, out: Uint8Array) {
+    const n = this.sum[i];
+    const k = n > 0 ? 255 / (n * COLOUR_STEPS) : 0;
+    for (let a = 0; a < 3; a++) out[i * 4 + a] = Math.min(255, Math.round(this.colour[i * 3 + a] * k));
+    out[i * 4 + 3] = 255;
   }
 
   /** The cells changed since the last call (inclusive box of cell indices), or null; and forgets them. */

@@ -64,6 +64,8 @@ const SKY = process.env.REFERENCE_SKY;
 /** REFERENCE_SOFT_SUN=0: the real-time renderer's sun drawn as a point (the reference's is always a disc). */
 const SOFT_SUN = process.env.REFERENCE_SOFT_SUN !== "0";
 // REFERENCE_PART_OCCLUSION=0: parts shaded by screen-space ambient occlusion instead of their own.
+// REFERENCE_BOUNCE=0: no light bounced between parts. REFERENCE_BOUNCES=n: the reference path traced
+// with at most n bounces.
 
 async function load(page: Page, scene: Scene) {
   const library = "library" in scene.model ? scene.model.library : "pyramid4";
@@ -77,12 +79,13 @@ async function load(page: Page, scene: Scene) {
     await expect.poll(() => page.evaluate(() => (window as any).brickedStore.editor.name)).toBe(`${scene.name}.ldr`);
   }
   await page.evaluate(
-    async ({ sky, softSun, partOcclusion }) => {
+    async ({ sky, softSun, partOcclusion, bounce }) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const editor = (window as any).brickedStore.editor;
       if (sky) editor.viewer.setSkySource(sky);
       editor.viewer.setSoftSun(softSun);
       if (partOcclusion !== undefined) editor.viewer.setPartOcclusion(partOcclusion);
+      if (bounce !== undefined) editor.viewer.setBounceLight(bounce);
       // A real ground under the model (grey baseplates), drawn by both: the real-time renderer's
       // shadow-catching ground has no physical counterpart to path trace. This editor's only: no
       // setting changes.
@@ -99,6 +102,7 @@ async function load(page: Page, scene: Scene) {
       sky: SKY,
       softSun: SOFT_SUN,
       partOcclusion: process.env.REFERENCE_PART_OCCLUSION === undefined ? undefined : process.env.REFERENCE_PART_OCCLUSION !== "0",
+      bounce: process.env.REFERENCE_BOUNCE === undefined ? undefined : process.env.REFERENCE_BOUNCE !== "0",
     },
   );
   await page.waitForTimeout(2000);

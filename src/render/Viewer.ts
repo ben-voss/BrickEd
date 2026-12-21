@@ -10,6 +10,7 @@ import {
   DirectionalLight,
   Group,
   Material,
+  Matrix3,
   Matrix4,
   Mesh,
   type Object3D,
@@ -36,6 +37,8 @@ import { BrickVolume } from "./volume/BrickVolume";
 import { voxelizePart, type PartGrid } from "./volume/partGrid";
 import { VolumeView } from "./volume/VolumeView";
 import { SkyProbes, probeUniforms, skyIrradianceTable } from "./volume/SkyProbes";
+import { BounceLight, type BounceLighting } from "./volume/BounceLight";
+import { studioIrradiance } from "./studioLight";
 import { SUN_RADIUS, groundWithSoftSun, sunShadowUniforms } from "./volume/sunShadow";
 import { PartOcclusionBaker, partOcclusionUniforms, type PartOcclusion } from "./volume/partOcclusion";
 import type { ColorDef, PartGeometryData } from "@core/types";
@@ -290,7 +293,7 @@ export class Viewer {
    * change: each copy (by key) stamped with its part and matrix, and each
    * part's fine cells, made once.
    */
-  private volume: { view: VolumeView; stamped: Map<string, { part: string; m: Float32Array }> } | null = null;
+  private volume: { view: VolumeView; stamped: Map<string, Stamped> } | null = null;
   private readonly partGrids = new Map<string, PartGrid>();
   /** Time the volume last took to update, ms (for development). */
   volumeMs = 0;
@@ -864,6 +867,7 @@ export class Viewer {
     this.updateSunShadow();
     this.ensurePartOcclusion();
     ssr.skyProbes = this.skySource === "probes";
+    ssr.bounce = this.bounceOn;
     ssr.skyStrength = (ssr.skyProbes ? this.updateProbes() : this.updateSky()) ? 1 : 0;
     if (this.screenSpace) ssr.render(r, this.scene, cam);
     else r.render(this.scene, cam);
@@ -923,7 +927,71 @@ export class Viewer {
     this.modelRoot.updateMatrixWorld();
     this.probes.bind(this.modelRoot.matrixWorld, this.skyUp);
     probeUniforms.uSkyTable.value = this.skyTable;
+    this.updateBounce(this.probes);
     return true;
+  }
+
+  /** Light bounced between parts (see BounceLight): worked out again when the model or the light changes. */
+  private bounce: { light: BounceLight; key: string } | null = null;
+  private bounceOn = true;
+  /** The studio's irradiance (studioIrradiance), worked out the first time it is needed. */
+  private studioSh: Float32Array | null = null;
+
+  private updateBounce(probes: SkyProbes) {
+    if (!this.bounceOn) return;
+    if (this.bounce?.light.probes !== probes) {
+      this.bounce?.light.dispose();
+      this.bounce = { light: new BounceLight(this.renderer, probes), key: "" };
+    }
+    const lighting = this.bounceLighting();
+    const key = [
+      probes.traced,
+      ...lighting.sunDirection.toArray(),
+      ...lighting.sunColour.toArray(),
+      lighting.sunTan,
+      ...lighting.modelToStudio.elements,
+      lighting.ground?.y ?? "-",
+      ...(lighting.ground?.colour.toArray() ?? []),
+      this.scene.environmentIntensity,
+    ]
+      .map((v) => (typeof v === "number" ? v.toFixed(5) : v))
+      .join(",");
+    if (key !== this.bounce.key) {
+      this.bounce.light.update(this.renderer, lighting, this.probeWait);
+      this.bounce.key = key;
+    }
+    this.bounce.light.bind();
+  }
+
+  /** The scene's light, in model space, for BounceLight. */
+  private bounceLighting(): BounceLighting {
+    const toModel = this.modelRoot.matrixWorld.clone().invert();
+    const sunDirection = this.sun.position.clone().sub(this.sun.target.position).normalize().transformDirection(toModel);
+    const c = this.sun.color;
+    const sunColour = new Vector3(c.r, c.g, c.b).multiplyScalar(this.sun.intensity);
+    this.studioSh ??= studioIrradiance(REALISTIC_LOOK);
+    const studio = this.studioSh.map((v) => v * this.scene.environmentIntensity);
+    // Studio space is world space turned back by the light's turn (the environment's rotation).
+    const toStudio = new Matrix4().makeRotationFromQuaternion(this.lightTurn.clone().invert()).multiply(this.modelRoot.matrixWorld);
+    const modelToStudio = new Matrix3().setFromMatrix4(toStudio);
+    let ground: BounceLighting["ground"] = null;
+    const plate = this.groundShown ? this.groundBatches[0]?.placements[0] : undefined;
+    if (plate) {
+      const rgb = this.colorOf(plate.color).rgb;
+      ground = { y: plate.matrix.elements[13], colour: new Vector3(...rgb) };
+    }
+    return { sunDirection, sunColour, sunTan: Math.tan(SUN_RADIUS), studio, modelToStudio, ground };
+  }
+
+  /** Adds light bounced between parts, or not (for development: to compare). */
+  setBounceLight(on: boolean) {
+    this.bounceOn = on;
+    this.resetHistory();
+  }
+
+  /** The bounce passes' last time, ms (with probeInfo(true), the GPU's whole time). */
+  bounceInfo() {
+    return this.bounce ? { ms: this.bounce.light.ms } : null;
   }
 
   /**
@@ -1367,20 +1435,21 @@ export class Viewer {
           seen.add(p.key);
           const was = stamped.get(p.key);
           if (!this.blocksLight(p)) {
-            if (was) v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1);
+            if (was) v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1, was.rgb);
             stamped.delete(p.key);
             continue;
           }
           const m = p.matrix.elements;
-          if (was && was.part === name && sameMatrix(was.m, m)) continue;
-          if (was) v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1);
+          const rgb = this.colorOf(p.color).rgb;
+          if (was && was.part === name && sameMatrix(was.m, m) && sameRgb(was.rgb, rgb)) continue;
+          if (was) v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1, was.rgb);
           const grid = this.partGrid(name, data);
-          v.stamp(name, grid, m, 1);
-          stamped.set(p.key, { part: name, m: Float32Array.from(m) });
+          v.stamp(name, grid, m, 1, rgb);
+          stamped.set(p.key, { part: name, m: Float32Array.from(m), rgb: [...rgb] });
         }
         for (const [key, was] of stamped) {
           if (was.part !== name || seen.has(key)) continue;
-          v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1);
+          v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1, was.rgb);
           stamped.delete(key);
         }
       }
@@ -1401,14 +1470,15 @@ export class Viewer {
     const box = this.localBounds(this.batches);
     if (box.isEmpty()) return;
     const v = BrickVolume.around(box.min.toArray(), box.max.toArray());
-    const stamped = new Map<string, { part: string; m: Float32Array }>();
+    const stamped = new Map<string, Stamped>();
     for (const b of this.batches) {
       const name = b.data.name;
       const grid = this.partGrid(name, b.data);
       for (const p of b.placements) {
         if (p.key === undefined || !this.blocksLight(p)) continue;
-        v.stamp(name, grid, p.matrix.elements, 1);
-        stamped.set(p.key, { part: name, m: Float32Array.from(p.matrix.elements) });
+        const rgb = this.colorOf(p.color).rgb;
+        v.stamp(name, grid, p.matrix.elements, 1, rgb);
+        stamped.set(p.key, { part: name, m: Float32Array.from(p.matrix.elements), rgb: [...rgb] });
       }
     }
     this.volume = { view: new VolumeView(v), stamped };
@@ -2450,6 +2520,7 @@ export class Viewer {
     this.probes?.dispose();
     this.forgetPartOcclusion();
     this.occlusionBaker?.dispose();
+    this.bounce?.light.dispose();
   }
 }
 
@@ -2457,4 +2528,15 @@ export class Viewer {
 function sameMatrix(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
   for (let i = 0; i < 16; i++) if (Math.abs(a[i] - b[i]) > 1e-4) return false;
   return true;
+}
+
+/** A copy as it was stamped into the volume: its part, matrix and colour (to take it out again exactly). */
+interface Stamped {
+  part: string;
+  m: Float32Array;
+  rgb: number[];
+}
+
+function sameRgb(a: readonly number[], b: readonly number[]): boolean {
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 }

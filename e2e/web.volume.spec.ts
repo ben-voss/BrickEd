@@ -140,3 +140,56 @@ test("each part has its own occlusion in the realistic style, the same every tim
   expect(again.values).toEqual(first.values);
   expect(errors).toEqual([]);
 });
+
+test("light bounced between parts is worked out, the same every time, and again after an edit", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4", "realistic");
+  // The +x side's gathered light at every probe (half floats), and how often the probes were traced.
+  const read = () =>
+    page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const v = (window as any).brickedStore.editor.viewer;
+      const light = v.bounce?.light;
+      if (!light) return null;
+      const t = light.gathered;
+      const r = v.renderer;
+      const out: number[] = [];
+      for (let z = 0; z < t.depth; z++) {
+        r.setRenderTarget(t, z);
+        const buf = new Uint16Array(t.width * t.height * 4);
+        r.readRenderTargetPixels(t, 0, 0, t.width, t.height, buf);
+        out.push(...buf);
+      }
+      r.setRenderTarget(null);
+      return { traced: v.probeInfo().traced, values: out };
+    });
+  await expect.poll(async () => (await read())?.values.length ?? 0).toBeGreaterThan(0);
+  const first = (await read())!;
+  // Some probes see lit parts or ground (a half float's bits are nonzero exactly when it is).
+  expect(first.values.some((x, i) => i % 4 !== 3 && x !== 0)).toBe(true);
+
+  // Worked out again with nothing changed: exactly the same.
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const v = (window as any).brickedStore.editor.viewer;
+    v.bounce.key = "";
+    v.probesDirty = true;
+    v.invalidate();
+  });
+  await expect.poll(async () => (await read())!.traced).toBeGreaterThan(first.traced);
+  expect((await read())!.values).toEqual(first.values);
+
+  // A part hidden: different light, in the first frame after the edit.
+  const traced = (await read())!.traced;
+  await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    const ref = e.doc.files[0].lines.find((l: { kind: string }) => l.kind === "ref");
+    e.setHidden(String(ref.id), true);
+    await e.sync.idle();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+  const edited = (await read())!;
+  expect(edited.traced).toBe(traced + 1);
+  expect(edited.values).not.toEqual(first.values);
+  expect(errors).toEqual([]);
+});

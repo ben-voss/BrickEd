@@ -35,10 +35,8 @@ import {
   Group,
   InstancedMesh,
   LinearFilter,
-  MeshBasicMaterial,
   MeshPhysicalMaterial,
   NoToneMapping,
-  Raycaster,
   RenderTarget,
   RGBAFormat,
   Scene,
@@ -49,7 +47,8 @@ import {
 import { WebGPUPathTracer } from "three-gpu-pathtracer/webgpu";
 import { finishOf } from "@core/ldraw/colors";
 import type { ColorDef, MeshData } from "@core/types";
-import { EDITOR_LOOK, REALISTIC_LOOK, StudioEnvironment, type EnvironmentLook } from "../StudioEnvironment";
+import { EDITOR_LOOK, REALISTIC_LOOK, type EnvironmentLook } from "../StudioEnvironment";
+import { studioRadiance } from "../studioLight";
 import type { ReferenceSnapshot } from "../Viewer";
 
 /** Refractive index of ABS, the opaque bricks' plastic. */
@@ -256,14 +255,10 @@ function glassColour(mesh: MeshData, colorOf: (code: number) => ColorDef): Color
  * StudioEnvironment colours it, and its panels found by casting a ray at them.
  */
 export function skyMap(look: EnvironmentLook): DataTexture {
-  const studio = new StudioEnvironment(look);
-  const panels = studio.children.slice(1) as Mesh[]; // [0] is the dome
-  studio.updateMatrixWorld(true);
+  const radiance = studioRadiance(look);
   const w = SKY_WIDTH;
   const h = w / 2;
   const data = new Float32Array(w * h * 4);
-  const ray = new Raycaster();
-  const origin = new Vector3();
   const dir = new Vector3();
   const c = new Color();
   for (let j = 0; j < h; j++) {
@@ -271,10 +266,7 @@ export function skyMap(look: EnvironmentLook): DataTexture {
     for (let i = 0; i < w; i++) {
       const phi = ((i + 0.5) / w - 0.5) * 2 * Math.PI;
       dir.set(Math.cos(phi) * Math.cos(lat), Math.sin(lat), Math.sin(phi) * Math.cos(lat));
-      ray.set(origin, dir);
-      const hit = ray.intersectObjects(panels, false)[0];
-      if (hit) c.copy((hit.object as Mesh<BufferGeometry, MeshBasicMaterial>).material.color);
-      else domeColour(look, dir.y, c);
+      radiance(dir, c);
       const o = (j * w + i) * 4;
       data[o] = c.r;
       data[o + 1] = c.g;
@@ -287,12 +279,6 @@ export function skyMap(look: EnvironmentLook): DataTexture {
   t.magFilter = t.minFilter = LinearFilter;
   t.needsUpdate = true;
   return t;
-}
-
-/** The dome's colour at height y (-1..1), as StudioEnvironment colours its vertices. */
-function domeColour(look: EnvironmentLook, y: number, out: Color): Color {
-  if (y >= 0) return out.copy(look.horizon).lerp(look.top, Math.pow(y, 0.6));
-  return out.copy(look.horizon).lerp(look.floor, Math.min(1, -y * 2.5));
 }
 
 /** three.js's NeutralToneMapping (Khronos PBR Neutral), exposure 1, then sRGB: linear RGBA to 8-bit. */

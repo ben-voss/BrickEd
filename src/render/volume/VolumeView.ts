@@ -19,6 +19,8 @@ import {
   Mesh,
   LinearFilter,
   LinearMipmapLinearFilter,
+  NearestFilter,
+  RGBAFormat,
   RedFormat,
   ShaderMaterial,
   UnsignedByteType,
@@ -30,6 +32,9 @@ import type { BrickVolume } from "./BrickVolume";
 
 export class VolumeView {
   readonly texture: Data3DTexture;
+  /** Each cell's average colour (rgb, linear; see BrickVolume.colour). */
+  readonly colourTexture: Data3DTexture;
+  private readonly colourBytes: Uint8Array;
   /** Shows the volume (add it to the model's group: it is in model space). */
   readonly mesh: Mesh<BoxGeometry, ShaderMaterial>;
   private readonly bytes: Uint8Array;
@@ -46,6 +51,12 @@ export class VolumeView {
     this.texture.generateMipmaps = true;
     this.texture.unpackAlignment = 1;
     this.texture.needsUpdate = true;
+    this.colourBytes = volume.colourBytes();
+    this.colourTexture = new Data3DTexture(this.colourBytes, nx, ny, nz);
+    this.colourTexture.format = RGBAFormat;
+    this.colourTexture.type = UnsignedByteType;
+    this.colourTexture.minFilter = this.colourTexture.magFilter = NearestFilter;
+    this.colourTexture.needsUpdate = true;
     volume.takeDirty();
 
     // A unit cube from (0, 0, 0) to (1, 1, 1), stretched over the volume.
@@ -90,13 +101,16 @@ export class VolumeView {
         for (let x = d.min[0]; x <= d.max[0]; x++) {
           const i = x + nx * (y + ny * z);
           this.bytes[i] = Math.min(255, Math.round(sum[i] * k));
+          this.volume.colourByte(i, this.colourBytes);
         }
     this.texture.needsUpdate = true;
+    this.colourTexture.needsUpdate = true;
     return true;
   }
 
   dispose() {
     this.texture.dispose();
+    this.colourTexture.dispose();
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
   }

@@ -149,4 +149,23 @@ describe("BrickVolume", () => {
     expect(d.max.map((m, a) => m - d.min[a] + 1)).toEqual([2, 2, 2]);
     expect(v.takeDirty()).toBeNull();
   });
+
+  it("keeps each cell's average colour, and takes a copy's colour away with it", () => {
+    const v = BrickVolume.around([-40, -16, -40], [40, 16, 40]);
+    const red = [1, 0, 0];
+    const blue = [0, 0, 1];
+    // Moved half a cell: the plates share cells. Fine cells (2 LDU) the red plate's centres fall in:
+    // x = -9..9; the blue's -4..14. The cell from x = -10 to 0 holds 5 red columns and 2 blue (the
+    // blue at x = 0 falls in the next cell); the cell from 0 to 10 5 of each; the last cell blue only.
+    v.stamp("plate", plate, at(0, 0, 0), 1, red);
+    v.stamp("plate", plate, at(5, 0, 0), 1, blue);
+    const bytes = v.colourBytes(new Uint8Array(v.sum.length * 4));
+    const colours = new Set<string>();
+    for (let i = 0; i < v.sum.length; i++) if (v.sum[i] > 0) colours.add([...bytes.subarray(i * 4, i * 4 + 3)].join(","));
+    expect(colours).toEqual(new Set(["182,0,73", "128,0,128", "0,0,255"]));
+    v.stamp("plate", plate, at(5, 0, 0), -1, blue);
+    v.colourBytes(bytes);
+    for (let i = 0; i < v.sum.length; i++) if (v.sum[i] > 0) expect([...bytes.subarray(i * 4, i * 4 + 3)]).toEqual([255, 0, 0]);
+    expect(v.colour.every((c, i) => v.sum[Math.floor(i / 3)] > 0 || c === 0)).toBe(true);
+  });
 });
