@@ -63,7 +63,7 @@ import {
   type WebGLRenderer,
 } from "three";
 import { SH_IRRADIANCE_GLSL } from "../studioLight";
-import { CONES, PROBE_SKY_GLSL, coneDirections, probeUniforms, type SkyProbes } from "./SkyProbes";
+import { CONES, CONE_WIDTH_GLSL, PROBE_SKY_GLSL, coneDirections, probeUniforms, type SkyProbes } from "./SkyProbes";
 
 /** Steps each cone takes at most. */
 const STEPS = 48;
@@ -422,6 +422,7 @@ uniform vec3 uProbeStep;
 uniform float uLayer;
 uniform float uHalf;
 uniform float uTan;
+${CONE_WIDTH_GLSL}
 uniform vec3 uDirections[${CONES}];
 
 // The light arriving at p along d, for the three sides d leans towards
@@ -448,7 +449,7 @@ mat3 cone(vec3 p, vec3 d, bool inside) {
   mat3 light = mat3(0.0);
   for (int i = 0; i < ${STEPS}; i++) {
     if (t > end || max(max(left.x, left.y), left.z) < 0.01) break;
-    float width = max(2.0 * t * uTan, minStep);
+    float width = coneWidth(t, uTan, minStep);
     float lod = max(log2(width / uCell.x), 0.0);
     vec3 q = p + d * t;
     vec3 inBox = clamp(min(q + 0.5 * width, boxHi) - max(q - 0.5 * width, uVolumeOrigin), 0.0, width) / width;

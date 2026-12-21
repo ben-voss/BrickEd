@@ -315,6 +315,18 @@ void main() {
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }`;
 
+/**
+ * coneWidth(t, tanHalf, minStep): a probe cone's width at t along it. Half as
+ * wide near the probe, widening to the full cone from 40 to 120 LDU: a wide
+ * cone reads coarse mipmaps, which average a nearby wall's face with the faces
+ * beside and behind it (lit otherwise, or hidden). Measured against the
+ * path-traced reference, narrow cones throughout were as good, at twice the time.
+ */
+export const CONE_WIDTH_GLSL = /* glsl */ `
+float coneWidth(float t, float tanHalf, float minStep) {
+  return max(2.0 * t * tanHalf * mix(0.5, 1.0, smoothstep(40.0, 120.0, t)), minStep);
+}`;
+
 /** The probe pass: `outputs` sides at once (6, or 3 with uHalf choosing + or -). */
 function probeFragment(outputs: number): string {
   const outs = Array.from({ length: outputs }, (_, i) => `layout(location = ${i}) out highp vec4 out${i};`).join("\n");
@@ -335,6 +347,7 @@ uniform vec3 uProbeStep;
 uniform float uLayer;
 uniform float uHalf;
 uniform float uTan;
+${CONE_WIDTH_GLSL}
 uniform vec3 uDirections[${CONES}];
 
 float plastic(vec3 q, float lod) {
@@ -372,7 +385,7 @@ vec3 cone(vec3 p, vec3 d, bool inside) {
   vec3 light = vec3(1.0);
   for (int i = 0; i < ${STEPS}; i++) {
     if (t > tOut || max(max(light.x, light.y), light.z) < 0.01) break;
-    float width = max(2.0 * t * uTan, minStep);
+    float width = coneWidth(t, uTan, minStep);
     float lod = max(log2(width / uCell.x), 0.0);
     vec3 q = p + d * t;
     // The mipmaps spread the plastic over the volume's box only: the part
