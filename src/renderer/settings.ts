@@ -5,6 +5,7 @@
 import { ref, watch, type Ref } from "vue";
 import type { RenderStyle } from "@render/Viewer";
 import type { IndicatorMode } from "@render/AxisIndicator";
+import type { BounceUpdates } from "@render/volume/BounceLight";
 import type { GridSettings, PivotMode } from "./editor/Editor";
 import type { LayoutPreset } from "./layouts";
 
@@ -38,6 +39,8 @@ export interface ViewSettings {
   sunBrightness: number;
   /** The light turns with the view, as if the model turned under it (else it stays put as the view goes round). */
   lightFollowsView: boolean;
+  /** How the light bounced between parts keeps up as the light turns (for comparing: see BounceUpdates). */
+  bounceUpdates: BounceUpdates;
   bloom: boolean;
   bloomStrength: number;
   variation: number;
@@ -83,6 +86,7 @@ export const DEFAULTS: Readonly<Settings> = {
     ground: null, // no ground (GROUND_COLOURS in stores/view.ts lists the baseplates)
     sunBrightness: 1.5,
     lightFollowsView: true,
+    bounceUpdates: "spread",
     bloom: true,
     bloomStrength: 1,
     variation: 0.5,
@@ -146,6 +150,7 @@ const CHECKS: { [K in Key]: Settings[K] extends object ? Record<keyof Settings[K
     ground: (v) => v === null || isNumber(v),
     sunBrightness: isPositive,
     lightFollowsView: isBool,
+    bounceUpdates: oneOf("full", "spread", "coarse"),
     bloom: isBool,
     bloomStrength: isNumber,
     variation: isNumber,

@@ -109,6 +109,14 @@ const fixed = (v: number, digits = 2) => v.toFixed(digits);
         ><input v-model="s.lightFollowsView" type="checkbox" /> Light follows view
         <small v-if="detailed">Turning the view turns the model under a fixed light, so the side you see stays lit</small></label
       >
+      <label class="row" title="How the light bounced between parts keeps up as the light turns with the view"
+        >Bounce light
+        <select v-model="s.bounceUpdates" aria-label="Bounce light updates">
+          <option value="spread">Spread over frames</option>
+          <option value="coarse">Coarser grid</option>
+          <option value="full">Full every frame</option>
+        </select></label
+      >
       <label title="Highlights brighter than white glow, as through a camera lens"
         ><input v-model="s.bloom" type="checkbox" /> Bloom
         <small v-if="detailed">Glow around the brightest highlights (a brighter sun makes more)</small></label

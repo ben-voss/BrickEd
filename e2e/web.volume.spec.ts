@@ -150,7 +150,7 @@ test("light bounced between parts is worked out, the same every time, and again 
       const v = (window as any).brickedStore.editor.viewer;
       const light = v.bounce?.light;
       if (!light) return null;
-      const t = light.gathered;
+      const t = light.current.gathered;
       const r = v.renderer;
       const out: number[] = [];
       for (let z = 0; z < t.depth; z++) {
@@ -191,5 +191,55 @@ test("light bounced between parts is worked out, the same every time, and again 
   const edited = (await read())!;
   expect(edited.traced).toBe(traced + 1);
   expect(edited.values).not.toEqual(first.values);
+  expect(errors).toEqual([]);
+});
+
+test("as the light turns with the view, bounced light is worked out over frames, and ends as if worked out at once", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4", "realistic");
+  await page.waitForFunction(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    () => ((window as any).brickedStore.editor.viewer.probeInfo()?.traced ?? 0) > 0,
+  );
+  const result = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const v = (window as any).brickedStore.editor.viewer;
+    const view = v.activeView;
+    v.setLightFollowsView(true);
+    v.setBounceUpdates("spread");
+    const draw = () => {
+      v.invalidate();
+      v.frame();
+    };
+    draw();
+    const worked = v.bounceInfo().ms;
+    // The view turns: the light with it.
+    const turn = () => {
+      view.camera.position.applyAxisAngle(view.camera.up, 0.1);
+      view.camera.lookAt(view.controls.target);
+      view.camera.updateMatrixWorld();
+      draw();
+    };
+    turn();
+    const spreading = v.bounce.light.spreading;
+    const notAtOnce = v.bounceInfo().ms === worked;
+    for (let i = 0; i < 5; i++) turn();
+    let frames = 0;
+    while ((v.bounce.light.spreading || v.bounce.light.blending) && frames < 200) {
+      v.frame();
+      frames++;
+    }
+    draw();
+    const spread = view.context.canvas.toDataURL();
+    // The same view, the bounced light worked out at once.
+    v.setBounceUpdates("full");
+    draw();
+    const full = view.context.canvas.toDataURL();
+    return { spreading, notAtOnce, frames, same: spread === full };
+  });
+  expect(result.spreading).toBe(true);
+  expect(result.notAtOnce).toBe(true);
+  expect(result.frames).toBeGreaterThan(0);
+  expect(result.frames).toBeLessThan(200);
+  expect(result.same).toBe(true);
   expect(errors).toEqual([]);
 });

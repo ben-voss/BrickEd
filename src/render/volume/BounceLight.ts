@@ -81,52 +81,90 @@ export interface BounceLighting {
   ground: { y: number; colour: Vector3 } | null;
 }
 
+/**
+ * How the bounced light keeps up when the light turns (as it does with the
+ * view: Viewer.setLightFollowsView), for comparing (the renderer settings):
+ *
+ *   full    worked out again in the frame the light turns, on the sky
+ *           probes' grid (tens of ms a frame on a large model, while it turns)
+ *   spread  worked out a share at a time over the frames that follow, into a
+ *           set of textures not shown; once complete, the light shown blends
+ *           over to it as the next is worked out. The bounced light follows
+ *           the turning light smoothly, half a second or so behind, and is
+ *           the same as 'full' once it has caught up
+ *   coarse  as 'full', on a grid half as fine each way (an eighth the probes)
+ *
+ * A change to the model is worked out at once, whichever.
+ */
+export type BounceUpdates = "full" | "spread" | "coarse";
+
+/** The probes' sides a working-out fills. */
+interface Sides {
+  gathered: WebGL3DRenderTarget;
+  /** The other three sides, where the GPU draws to fewer than six targets at once. */
+  second: WebGL3DRenderTarget | null;
+}
+
+/** One draw of a working-out, and roughly what it costs (in probes gathered). */
+interface Step {
+  run: (renderer: WebGLRenderer) => void;
+  cost: number;
+}
+
+/** Lighting a cell against gathering at a probe (GPU time, measured on the train model). */
+const CELL_COST = 0.08;
+/** The frames a working-out is spread over (its steps shared out by cost). */
+const SPREAD_FRAMES = 16;
+
 export class BounceLight {
-  /** Each surface cell's light, times its share of plastic (rgb), and the share (a); mipmapped. */
-  private readonly radiance: WebGL3DRenderTarget;
-  /** The probes' six sides: rgb light arriving (+x, +y, +z in the first, -x, -y, -z in the second, or six at once). */
-  private readonly gathered: WebGL3DRenderTarget;
-  private readonly second: WebGL3DRenderTarget | null = null;
+  /** The probe grid this gathers on: the sky probes', or (coarse) one half as fine each way. */
+  readonly dims: [number, number, number];
+  readonly origin: Vector3;
+  readonly step: Vector3;
+  readonly extent: Vector3;
+  /**
+   * The cells' light: shown (the reflections read it), and the one being worked out
+   * over frames. The probes' sides: the latest worked out (current), the one before
+   * (previous: what is shown blends from it to the current, over SPREAD_FRAMES), and
+   * the one being worked out.
+   */
+  private radiance: WebGL3DRenderTarget;
+  private nextRadiance: WebGL3DRenderTarget | null = null;
+  private current: Sides;
+  private previous: Sides | null = null;
+  private next: Sides | null = null;
+  /** Frames since the current sides were worked out (blended in fully at SPREAD_FRAMES). */
+  private blended = SPREAD_FRAMES;
+  private job: { steps: Step[]; next: number; budget: number } | null = null;
+  private readonly halves: boolean;
   private readonly inject: ShaderMaterial;
   private readonly gather: ShaderMaterial;
   private readonly quad: Mesh;
   private readonly camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  /** Time the last update took to send to the GPU, ms (for development). */
+  /** Time the last whole working-out took to send to the GPU, ms (for development). */
   ms = 0;
 
   constructor(
     renderer: WebGLRenderer,
     readonly probes: SkyProbes,
+    readonly coarse = false,
   ) {
     const view = probes.view;
     const v = view.volume;
     const [nx, ny, nz] = v.dims;
-    this.radiance = new WebGL3DRenderTarget(nx, ny, nz, {
-      type: HalfFloatType,
-      format: RGBAFormat,
-      minFilter: LinearMipmapLinearFilter,
-      magFilter: LinearFilter,
-      depthBuffer: false,
-    });
-    this.radiance.texture.wrapR = ClampToEdgeWrapping;
-
+    const scale = coarse ? 2 : 1;
+    this.dims = probes.dims.map((n) => Math.ceil(n / scale)) as [number, number, number];
+    this.step = new Vector3(...v.cell).multiplyScalar(probes.stride * scale);
+    this.extent = new Vector3(...this.dims).multiply(this.step);
+    // Where the grid ends at the bottom (larger model y), on the ground, as the sky probes':
+    // rounded up to whole probes, a coarse grid reaches past the top instead. (Reaching past
+    // the bottom, its lowest probes would sit on the ground, half seeing under it.)
+    this.origin = probes.origin.clone();
+    this.origin.y += probes.extent.y - this.extent.y;
     const gl = renderer.getContext() as WebGL2RenderingContext;
-    const halves = (gl.getParameter(gl.MAX_DRAW_BUFFERS) as number) < 6;
-    const [px, py, pz] = probes.dims;
-    const target = (count: number) => {
-      const t = new WebGL3DRenderTarget(px, py, pz, {
-        count,
-        type: HalfFloatType,
-        format: RGBAFormat,
-        minFilter: LinearFilter,
-        magFilter: LinearFilter,
-        depthBuffer: false,
-      });
-      for (const tex of t.textures) (tex as Texture & { wrapR: number }).wrapR = ClampToEdgeWrapping;
-      return t;
-    };
-    this.gathered = target(halves ? 3 : 6);
-    if (halves) this.second = target(3);
+    this.halves = (gl.getParameter(gl.MAX_DRAW_BUFFERS) as number) < 6;
+    this.radiance = this.radianceTarget();
+    this.current = this.sides();
 
     const size = new Vector3(nx * v.cell[0], ny * v.cell[1], nz * v.cell[2]);
     const volume = {
@@ -165,18 +203,48 @@ export class BounceLight {
         ...volume,
         ...sky,
         tRadiance: { value: this.radiance.texture },
-        uProbeStart: { value: probes.origin },
-        uProbeStep: { value: new Vector3(...v.cell).multiplyScalar(probes.stride) },
+        uProbeStart: { value: this.origin },
+        uProbeStep: { value: this.step },
         uLayer: { value: 0 },
         uHalf: { value: 0 },
         uTan: { value: Math.tan(halfAngle) },
         uDirections: { value: coneDirections(CONES) },
       },
       vertexShader: QUAD_VERTEX,
-      fragmentShader: gatherFragment(halves ? 3 : 6),
+      fragmentShader: gatherFragment(this.halves ? 3 : 6),
     });
     this.quad = new Mesh(new PlaneGeometry(2, 2), this.inject);
     this.quad.frustumCulled = false;
+  }
+
+  private radianceTarget(): WebGL3DRenderTarget {
+    const [nx, ny, nz] = this.probes.view.volume.dims;
+    const radiance = new WebGL3DRenderTarget(nx, ny, nz, {
+      type: HalfFloatType,
+      format: RGBAFormat,
+      minFilter: LinearMipmapLinearFilter,
+      magFilter: LinearFilter,
+      depthBuffer: false,
+    });
+    radiance.texture.wrapR = ClampToEdgeWrapping;
+    return radiance;
+  }
+
+  private sides(): Sides {
+    const [px, py, pz] = this.dims;
+    const target = (count: number) => {
+      const t = new WebGL3DRenderTarget(px, py, pz, {
+        count,
+        type: HalfFloatType,
+        format: RGBAFormat,
+        minFilter: LinearFilter,
+        magFilter: LinearFilter,
+        depthBuffer: false,
+      });
+      for (const tex of t.textures) (tex as Texture & { wrapR: number }).wrapR = ClampToEdgeWrapping;
+      return t;
+    };
+    return { gathered: target(this.halves ? 3 : 6), second: this.halves ? target(3) : null };
   }
 
   /**
@@ -188,17 +256,75 @@ export class BounceLight {
     return this.radiance.texture;
   }
 
-  /** The six sides' textures (+x, -x, +y, -y, +z, -z). */
+  /** The six sides' textures (+x, -x, +y, -y, +z, -z), as last worked out. */
   get textures(): Texture[] {
-    const a = this.gathered.textures;
-    if (!this.second) return [a[0], a[3], a[1], a[4], a[2], a[5]];
-    const b = this.second.textures;
-    return [a[0], b[0], a[1], b[1], a[2], b[2]];
+    return sidesOf(this.current);
   }
 
-  /** Lights the cells and gathers at the probes, for `light`. `wait`: block until the GPU is done (for timing). */
+  /** Whether what is shown is still blending over to the last worked out (see advance). */
+  get blending(): boolean {
+    return this.blended < SPREAD_FRAMES;
+  }
+
+  /** A frame further into the blend. */
+  advance() {
+    if (this.blended < SPREAD_FRAMES) this.blended++;
+  }
+
+  /** Whether a working-out is being spread over frames (see spread). */
+  get spreading(): boolean {
+    return this.job !== null;
+  }
+
+  /** Lights the cells and gathers at the probes for `light`, now. `wait`: block until the GPU is done (for timing). */
   update(renderer: WebGLRenderer, light: BounceLighting, wait = false) {
     const t0 = performance.now();
+    this.job = null;
+    this.blended = SPREAD_FRAMES;
+    this.setLighting(light);
+    for (const s of this.steps(this.radiance, this.current)) this.draw(renderer, s);
+    if (wait) renderer.readRenderTargetPixels(this.current.gathered, 0, 0, 1, 1, new Uint16Array(4));
+    this.ms = performance.now() - t0;
+  }
+
+  /**
+   * Starts working out the light for `light` a share at a time (continue), into the set not
+   * shown. A working-out already under way is finished first: start again only when it is done.
+   */
+  spread(light: BounceLighting) {
+    if (this.job) return;
+    this.nextRadiance ??= this.radianceTarget();
+    this.next ??= this.sides();
+    this.setLighting(light);
+    const steps = this.steps(this.nextRadiance, this.next);
+    this.job = { steps, next: 0, budget: steps.reduce((a, s) => a + s.cost, 0) / SPREAD_FRAMES };
+  }
+
+  /** Does about a frame's share of the working-out under way; true when it finished (and is now shown). */
+  continue(renderer: WebGLRenderer): boolean {
+    const job = this.job;
+    if (!job) return false;
+    let done = 0;
+    while (job.next < job.steps.length && (done === 0 || done + job.steps[job.next].cost <= job.budget)) {
+      const s = job.steps[job.next++];
+      this.draw(renderer, s);
+      done += s.cost;
+    }
+    if (job.next < job.steps.length) return false;
+    // Done: shown once the blend to the current has finished (as it nearly has: a working-out
+    // takes as many frames), so what is shown never jumps.
+    if (this.blending) return false;
+    [this.radiance, this.nextRadiance] = [this.nextRadiance!, this.radiance];
+    const previous = this.previous;
+    this.previous = this.current;
+    this.current = this.next!;
+    this.next = previous;
+    this.blended = 0;
+    this.job = null;
+    return true;
+  }
+
+  private setLighting(light: BounceLighting) {
     for (const m of [this.inject, this.gather]) {
       const u = m.uniforms;
       u.uSunDirection.value.copy(light.sunDirection);
@@ -210,64 +336,104 @@ export class BounceLight {
       u.uGroundY.value = light.ground?.y ?? 0;
       u.uGroundColour.value.copy(light.ground?.colour ?? new Vector3());
     }
+  }
+
+  /** The draws that fill `radiance` then `into`: light the cells layer by layer, their mipmaps, then gather layer by layer. */
+  private steps(radiance: WebGL3DRenderTarget, into: Sides): Step[] {
+    const steps: Step[] = [];
+    const [nx, ny] = this.probes.view.volume.dims;
+    for (let z = 0; z < radiance.depth; z++)
+      steps.push({
+        cost: nx * ny * CELL_COST,
+        run: (r) => {
+          this.quad.material = this.inject;
+          this.inject.uniforms.uLayer.value = z;
+          r.setRenderTarget(radiance, z);
+          r.render(this.quad, this.camera);
+        },
+      });
+    steps.push({
+      cost: 0,
+      run: (r) => {
+        // The mipmaps once, not after every layer.
+        r.setRenderTarget(null);
+        const gl = r.getContext() as WebGL2RenderingContext;
+        const texture = (r.properties.get(radiance.texture) as { __webglTexture: WebGLTexture }).__webglTexture;
+        r.state.bindTexture(gl.TEXTURE_3D, texture);
+        gl.generateMipmap(gl.TEXTURE_3D);
+        r.state.unbindTexture();
+      },
+    });
+    const [px, py] = this.dims;
+    const passes = into.second ? [into.gathered, into.second] : [into.gathered];
+    passes.forEach((target, half) => {
+      for (let z = 0; z < target.depth; z++)
+        steps.push({
+          cost: px * py,
+          run: (r) => {
+            this.quad.material = this.gather;
+            const u = this.gather.uniforms;
+            u.tRadiance.value = radiance.texture;
+            u.uHalf.value = half;
+            u.uLayer.value = z;
+            r.setRenderTarget(target, z);
+            r.render(this.quad, this.camera);
+          },
+        });
+    });
+    return steps;
+  }
+
+  private draw(renderer: WebGLRenderer, step: Step) {
     const previous = renderer.getRenderTarget();
     const autoClear = renderer.autoClear;
     renderer.autoClear = false;
     try {
-      // 1. Light the cells, then their mipmaps (once, not after every layer).
-      this.quad.material = this.inject;
-      for (let z = 0; z < this.radiance.depth; z++) {
-        this.inject.uniforms.uLayer.value = z;
-        renderer.setRenderTarget(this.radiance, z);
-        renderer.render(this.quad, this.camera);
-      }
-      renderer.setRenderTarget(previous);
-      const gl = renderer.getContext() as WebGL2RenderingContext;
-      const texture = (renderer.properties.get(this.radiance.texture) as { __webglTexture: WebGLTexture }).__webglTexture;
-      renderer.state.bindTexture(gl.TEXTURE_3D, texture);
-      gl.generateMipmap(gl.TEXTURE_3D);
-      renderer.state.unbindTexture();
-
-      // 2. Gather at the probes.
-      this.quad.material = this.gather;
-      const passes = this.second ? [this.gathered, this.second] : [this.gathered];
-      passes.forEach((target, half) => {
-        this.gather.uniforms.uHalf.value = half;
-        for (let z = 0; z < target.depth; z++) {
-          this.gather.uniforms.uLayer.value = z;
-          renderer.setRenderTarget(target, z);
-          renderer.render(this.quad, this.camera);
-        }
-      });
-      if (wait) renderer.readRenderTargetPixels(this.gathered, 0, 0, 1, 1, new Uint16Array(4));
+      step.run(renderer);
     } finally {
       renderer.setRenderTarget(previous);
       renderer.autoClear = autoClear;
     }
-    this.ms = performance.now() - t0;
   }
 
-  /** Points the composite's uniforms (bounceUniforms) at these probes; the probe grid's placing is SkyProbes.bind's. */
+  /** Points the composite's uniforms (bounceUniforms) at what is shown, and at this grid's placing. */
   bind() {
-    const t = this.textures;
     const u = bounceUniforms;
-    u.tBouncePX.value = t[0];
-    u.tBounceNX.value = t[1];
-    u.tBouncePY.value = t[2];
-    u.tBounceNY.value = t[3];
-    u.tBouncePZ.value = t[4];
-    u.tBounceNZ.value = t[5];
+    const t = this.textures;
+    const p = this.previous && this.blending ? sidesOf(this.previous) : t;
+    BOUNCE_SIDES.forEach((name, k) => {
+      u[name].value = t[k];
+      u[`${name}Was`].value = p[k];
+    });
+    u.uBounceBlend.value = this.blending ? this.blended / SPREAD_FRAMES : 1;
+    u.uBounceOrigin.value.copy(this.origin);
+    u.uBounceInvExtent.value.set(1 / this.extent.x, 1 / this.extent.y, 1 / this.extent.z);
+    // Half the sky probes' step out of the surface, whichever grid: further out (half a coarse
+    // step) the surface's own light is blended from farther from it, and reads darker.
+    u.uBounceOffset.value.set(...this.probes.view.volume.cell).multiplyScalar(0.5 * this.probes.stride);
   }
 
   dispose() {
     this.radiance.dispose();
-    this.gathered.dispose();
-    this.second?.dispose();
+    this.nextRadiance?.dispose();
+    for (const b of [this.current, this.previous, this.next]) {
+      b?.gathered.dispose();
+      b?.second?.dispose();
+    }
     this.inject.dispose();
     this.gather.dispose();
     this.quad.geometry.dispose();
   }
 }
+
+function sidesOf(b: Sides): Texture[] {
+  const a = b.gathered.textures;
+  if (!b.second) return [a[0], a[3], a[1], a[4], a[2], a[5]];
+  const c = b.second.textures;
+  return [a[0], c[0], a[1], c[1], a[2], c[2]];
+}
+
+const BOUNCE_SIDES = ["tBouncePX", "tBounceNX", "tBouncePY", "tBounceNY", "tBouncePZ", "tBounceNZ"] as const;
 
 /** Shared by the passes that add bounced light (set by BounceLight.bind). */
 export const bounceUniforms = {
@@ -277,12 +443,24 @@ export const bounceUniforms = {
   tBounceNY: { value: null as Texture | null },
   tBouncePZ: { value: null as Texture | null },
   tBounceNZ: { value: null as Texture | null },
+  /** The sides worked out before (blended from), and how far the blend is to the current (1: all of it). */
+  tBouncePXWas: { value: null as Texture | null },
+  tBounceNXWas: { value: null as Texture | null },
+  tBouncePYWas: { value: null as Texture | null },
+  tBounceNYWas: { value: null as Texture | null },
+  tBouncePZWas: { value: null as Texture | null },
+  tBounceNZWas: { value: null as Texture | null },
+  uBounceBlend: { value: 1 },
+  /** The bounce probes' grid (model space): where it starts, 1 / its size, and how far out of a surface it is read. */
+  uBounceOrigin: { value: new Vector3() },
+  uBounceInvExtent: { value: new Vector3(1, 1, 1) },
+  uBounceOffset: { value: new Vector3() },
 };
 
 /**
  * bounceLight(W, N): the bounced light (average radiance, rgb) arriving at
  * world point W on a surface facing N; times the surface's colour, what it
- * sends back. Needs PROBE_SKY_GLSL's uniforms (the probe grid's placing).
+ * sends back. Needs PROBE_SKY_GLSL's uWorldToModel, and bounceUniforms (BounceLight.bind).
  */
 export const BOUNCE_GLSL = /* glsl */ `
 uniform highp sampler3D tBouncePX;
@@ -291,15 +469,33 @@ uniform highp sampler3D tBouncePY;
 uniform highp sampler3D tBounceNY;
 uniform highp sampler3D tBouncePZ;
 uniform highp sampler3D tBounceNZ;
+uniform highp sampler3D tBouncePXWas;
+uniform highp sampler3D tBounceNXWas;
+uniform highp sampler3D tBouncePYWas;
+uniform highp sampler3D tBounceNYWas;
+uniform highp sampler3D tBouncePZWas;
+uniform highp sampler3D tBounceNZWas;
+uniform float uBounceBlend;
+uniform vec3 uBounceOrigin;
+uniform vec3 uBounceInvExtent;
+uniform vec3 uBounceOffset;
 vec3 bounceLight(vec3 W, vec3 N) {
   vec3 n = normalize(mat3(uWorldToModel) * N);
-  vec3 P = (uWorldToModel * vec4(W, 1.0)).xyz + n * uProbeOffset;
-  vec3 uvw = (P - uProbeOrigin) * uProbeInvExtent;
+  vec3 P = (uWorldToModel * vec4(W, 1.0)).xyz + n * uBounceOffset;
+  vec3 uvw = (P - uBounceOrigin) * uBounceInvExtent;
+  vec3 w = n * n;
   vec3 x = n.x >= 0.0 ? textureLod(tBouncePX, uvw, 0.0).rgb : textureLod(tBounceNX, uvw, 0.0).rgb;
   vec3 y = n.y >= 0.0 ? textureLod(tBouncePY, uvw, 0.0).rgb : textureLod(tBounceNY, uvw, 0.0).rgb;
   vec3 z = n.z >= 0.0 ? textureLod(tBouncePZ, uvw, 0.0).rgb : textureLod(tBounceNZ, uvw, 0.0).rgb;
-  vec3 w = n * n;
-  return max(x * w.x + y * w.y + z * w.z, vec3(0.0));
+  vec3 light = x * w.x + y * w.y + z * w.z;
+  if (uBounceBlend < 1.0) {
+    // Blending over from the light worked out before (BounceUpdates "spread").
+    x = n.x >= 0.0 ? textureLod(tBouncePXWas, uvw, 0.0).rgb : textureLod(tBounceNXWas, uvw, 0.0).rgb;
+    y = n.y >= 0.0 ? textureLod(tBouncePYWas, uvw, 0.0).rgb : textureLod(tBounceNYWas, uvw, 0.0).rgb;
+    z = n.z >= 0.0 ? textureLod(tBouncePZWas, uvw, 0.0).rgb : textureLod(tBounceNZWas, uvw, 0.0).rgb;
+    light = mix(x * w.x + y * w.y + z * w.z, light, uBounceBlend);
+  }
+  return max(light, vec3(0.0));
 }`;
 
 const QUAD_VERTEX = /* glsl */ `

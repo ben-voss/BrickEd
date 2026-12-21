@@ -79,7 +79,8 @@ const SKY = process.env.REFERENCE_SKY;
 /** REFERENCE_SOFT_SUN=0: the real-time renderer's sun drawn as a point (the reference's is always a disc). */
 const SOFT_SUN = process.env.REFERENCE_SOFT_SUN !== "0";
 // REFERENCE_PART_OCCLUSION=0: parts shaded by screen-space ambient occlusion instead of their own.
-// REFERENCE_BOUNCE=0: no light bounced between parts. REFERENCE_BOUNCES=n: the reference path traced
+// REFERENCE_BOUNCE=0: no light bounced between parts. REFERENCE_BOUNCE_UPDATES=full|spread|coarse: how
+// it keeps up as the light turns (coarse: on a grid half as fine). REFERENCE_BOUNCES=n: the reference path traced
 // with at most n bounces.
 
 async function load(page: Page, scene: Scene) {
@@ -94,13 +95,14 @@ async function load(page: Page, scene: Scene) {
     await expect.poll(() => page.evaluate(() => (window as any).brickedStore.editor.name)).toBe(`${scene.name}.ldr`);
   }
   await page.evaluate(
-    async ({ sky, softSun, partOcclusion, bounce }) => {
+    async ({ sky, softSun, partOcclusion, bounce, bounceUpdates }) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const editor = (window as any).brickedStore.editor;
       if (sky) editor.viewer.setSkySource(sky);
       editor.viewer.setSoftSun(softSun);
       if (partOcclusion !== undefined) editor.viewer.setPartOcclusion(partOcclusion);
       if (bounce !== undefined) editor.viewer.setBounceLight(bounce);
+      if (bounceUpdates) editor.viewer.setBounceUpdates(bounceUpdates);
       // A real ground under the model (grey baseplates), drawn by both: the real-time renderer's
       // shadow-catching ground has no physical counterpart to path trace. This editor's only: no
       // setting changes.
@@ -118,6 +120,7 @@ async function load(page: Page, scene: Scene) {
       softSun: SOFT_SUN,
       partOcclusion: process.env.REFERENCE_PART_OCCLUSION === undefined ? undefined : process.env.REFERENCE_PART_OCCLUSION !== "0",
       bounce: process.env.REFERENCE_BOUNCE === undefined ? undefined : process.env.REFERENCE_BOUNCE !== "0",
+      bounceUpdates: process.env.REFERENCE_BOUNCE_UPDATES,
     },
   );
   await page.waitForTimeout(2000);

@@ -37,7 +37,7 @@ import { BrickVolume } from "./volume/BrickVolume";
 import { voxelizePart, type PartGrid } from "./volume/partGrid";
 import { VolumeView } from "./volume/VolumeView";
 import { SkyProbes, probeUniforms, skyIrradianceTable } from "./volume/SkyProbes";
-import { BounceLight, type BounceLighting } from "./volume/BounceLight";
+import { BounceLight, type BounceLighting, type BounceUpdates } from "./volume/BounceLight";
 import { studioIrradiance } from "./studioLight";
 import { SUN_RADIUS, groundWithSoftSun, sunShadowUniforms } from "./volume/sunShadow";
 import { PartOcclusionBaker, partOcclusionUniforms, type PartOcclusion } from "./volume/partOcclusion";
@@ -633,6 +633,14 @@ export class Viewer {
 
   frame() {
     const now = performance.now();
+    // Bounced light being worked out over frames: this frame's share; once it is complete, shown.
+    const b = this.bounce;
+    if (b?.light.spreading && b.light.continue(this.renderer)) b.key = b.pending;
+    // And what is shown blending over to the last worked out: a frame further.
+    if (b?.light.blending) {
+      b.light.advance();
+      this.invalidate();
+    }
     let drew = false;
     for (const v of this.views.values()) {
       if (v.update(now)) v.wake();
@@ -942,21 +950,26 @@ export class Viewer {
     return true;
   }
 
-  /** Light bounced between parts (see BounceLight): worked out again when the model or the light changes. */
-  private bounce: { light: BounceLight; key: string } | null = null;
+  /**
+   * Light bounced between parts (see BounceLight): worked out again when the model or the
+   * light changes. 'key' is the light shown, 'pending' the light being worked out over frames
+   * (spread), 'traced' the sky probes' tracing it was worked out with.
+   */
+  private bounce: { light: BounceLight; key: string; pending: string; traced: number } | null = null;
   private bounceOn = true;
+  private bounceUpdates: BounceUpdates = "spread";
   /** The studio's irradiance (studioIrradiance), worked out the first time it is needed. */
   private studioSh: Float32Array | null = null;
 
   private updateBounce(probes: SkyProbes) {
     if (!this.bounceOn) return;
-    if (this.bounce?.light.probes !== probes) {
+    const coarse = this.bounceUpdates === "coarse";
+    if (this.bounce?.light.probes !== probes || this.bounce.light.coarse !== coarse) {
       this.bounce?.light.dispose();
-      this.bounce = { light: new BounceLight(this.renderer, probes), key: "" };
+      this.bounce = { light: new BounceLight(this.renderer, probes, coarse), key: "", pending: "", traced: -1 };
     }
     const lighting = this.bounceLighting();
     const key = [
-      probes.traced,
       ...lighting.sunDirection.toArray(),
       ...lighting.sunColour.toArray(),
       lighting.sunTan,
@@ -967,9 +980,16 @@ export class Viewer {
     ]
       .map((v) => (typeof v === "number" ? v.toFixed(5) : v))
       .join(",");
-    if (key !== this.bounce.key) {
-      this.bounce.light.update(this.renderer, lighting, this.probeWait);
-      this.bounce.key = key;
+    const b = this.bounce;
+    if (b.traced !== probes.traced || (key !== b.key && this.bounceUpdates !== "spread")) {
+      // The model changed (or it is worked out whole): now.
+      b.light.update(this.renderer, lighting, this.probeWait);
+      b.key = key;
+      b.traced = probes.traced;
+    } else if (key !== b.key && !b.light.spreading) {
+      // Only the light turned: over the next frames (frame() does each share), the light so far shown till then.
+      b.light.spread(lighting);
+      b.pending = key;
     }
     this.bounce.light.bind();
   }
@@ -998,6 +1018,15 @@ export class Viewer {
   setBounceLight(on: boolean) {
     this.bounceOn = on;
     this.resetHistory();
+  }
+
+  /** How the bounced light keeps up when the light turns (see BounceUpdates). */
+  setBounceUpdates(mode: BounceUpdates) {
+    if (mode === this.bounceUpdates) return;
+    this.bounceUpdates = mode;
+    this.bounce?.light.dispose();
+    this.bounce = null;
+    this.invalidate();
   }
 
   /** The bounce passes' last time, ms (with probeInfo(true), the GPU's whole time). */
