@@ -132,6 +132,20 @@ export interface ModelStats {
   uploadMs: number;
 }
 
+/** What a path-traced reference needs to draw the scene as a Viewer does (see Viewer.referenceSnapshot). */
+export interface ReferenceSnapshot {
+  /** Each part drawn (model, studs, ground) and its copies, in model (LDraw) space. */
+  parts: { data: PartGeometryData; placements: readonly Placement[] }[];
+  /** Model space to world space. */
+  root: Matrix4;
+  colorOf(code: number): ColorDef;
+  sun: { position: Vector3; target: Vector3; color: Color; intensity: number };
+  environmentIntensity: number;
+  background: Color;
+  camera: PerspectiveCamera | OrthographicCamera;
+  style: RenderStyle;
+}
+
 /** The part shown by each view's axis indicator: a 2x4 brick. */
 export const INDICATOR_PART = "3001.dat";
 /** The largest exported picture: on a side, and in all (the screen-space targets take ~100 bytes a pixel). */
@@ -643,7 +657,14 @@ export class Viewer {
    * out (the ground's shadow stays, partly transparent): the frame is drawn
    * twice, on black and on grey, and unmixed (see imageAlpha.ts).
    */
-  async renderImage(id: string | null, width: number, height: number, transparent: boolean): Promise<HTMLCanvasElement> {
+  async renderImage(
+    id: string | null,
+    width: number,
+    height: number,
+    transparent: boolean,
+    /** false: one frame, as drawn the moment the view stops changing, before reflections settle (see the reference harness). */
+    settle = true,
+  ): Promise<HTMLCanvasElement> {
     const v = (id ? this.views.get(id) : null) ?? this.active;
     if (!v) throw new Error("No view to draw.");
     const max = this.maxImageSize;
@@ -652,24 +673,14 @@ export class Viewer {
     if (!(width >= 1 && height >= 1 && width <= max && height <= max)) throw new Error(`Images can be 1 to ${max} pixels on a side.`);
     if (width * height > MAX_IMAGE_PIXELS) throw new Error(`Images can have at most ${MAX_IMAGE_PIXELS / 1e6} million pixels.`);
 
-    if (v.orthographic) this.keepInFront(v);
-    const cam = v.camera.clone();
-    const aspect = width / height;
-    if (cam instanceof PerspectiveCamera) cam.aspect = aspect;
-    else {
-      const half = (cam.top - cam.bottom) / 2;
-      const mid = (cam.left + cam.right) / 2;
-      cam.left = mid - half * aspect;
-      cam.right = mid + half * aspect;
-    }
-    cam.updateProjectionMatrix();
+    const cam = this.imageCamera(v, width, height);
 
     const out = document.createElement("canvas");
     out.width = width;
     out.height = height;
     const ctx = out.getContext("2d")!;
     if (!transparent) {
-      this.drawImageInto(ctx, cam, width, height, null);
+      this.drawImageInto(ctx, cam, width, height, null, settle);
       return out;
     }
     const space = this.screenSpace ? "linear" : "srgb";
@@ -684,13 +695,63 @@ export class Viewer {
     return out;
   }
 
+  /** A copy of view `v`'s camera, shaped for a picture `width` x `height` (its vertical framing kept). */
+  private imageCamera(v: ModelView, width: number, height: number): PerspectiveCamera | OrthographicCamera {
+    if (v.orthographic) this.keepInFront(v);
+    const cam = v.camera.clone();
+    const aspect = width / height;
+    if (cam instanceof PerspectiveCamera) cam.aspect = aspect;
+    else {
+      const half = (cam.top - cam.bottom) / 2;
+      const mid = (cam.left + cam.right) / 2;
+      cam.left = mid - half * aspect;
+      cam.right = mid + half * aspect;
+    }
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    return cam;
+  }
+
+  /**
+   * Everything a path-traced reference (render/reference) needs to draw the
+   * scene as this Viewer does: the parts and their copies, the light, and a
+   * view's camera shaped for `width` x `height`. For development.
+   */
+  referenceSnapshot(id: string | null, width: number, height: number): ReferenceSnapshot {
+    const v = (id ? this.views.get(id) : null) ?? this.active;
+    if (!v) throw new Error("No view to draw.");
+    this.modelRoot.updateMatrixWorld(true);
+    return {
+      parts: this.allBatches.map((b) => ({ data: b.data, placements: b.placements })),
+      root: this.modelRoot.matrixWorld.clone(),
+      colorOf: (code: number) => this.colorOf(code),
+      sun: {
+        position: this.sun.position.clone(),
+        target: this.sun.target.position.clone(),
+        color: this.sun.color.clone(),
+        intensity: this.sun.intensity,
+      },
+      environmentIntensity: this.scene.environmentIntensity,
+      background: (this.scene.background as Color).clone(),
+      camera: this.imageCamera(v, width, height),
+      style: this.style,
+    };
+  }
+
   /**
    * Draws one frame of the scene from `cam` at `width` x `height` (device
    * pixels) on `background` (else the style's own), and copies it into `ctx`.
    * The screen-space pipeline is run until its reflections settle. The shared
    * canvas and its pixel ratio are put back afterwards.
    */
-  private drawImageInto(ctx: CanvasRenderingContext2D, cam: Camera, width: number, height: number, background: Color | null) {
+  private drawImageInto(
+    ctx: CanvasRenderingContext2D,
+    cam: Camera,
+    width: number,
+    height: number,
+    background: Color | null,
+    settle = true,
+  ) {
     const r = this.renderer;
     const ratio = r.getPixelRatio();
     const size = r.getSize(new Vector2());
@@ -702,7 +763,7 @@ export class Viewer {
       r.setSize(width, height, false);
       ssr.setSize(width, height);
       if (background) bg.copy(background);
-      const frames = this.screenSpace ? IMAGE_SETTLE_FRAMES : 1;
+      const frames = this.screenSpace && settle ? IMAGE_SETTLE_FRAMES : 1;
       for (let i = 0; i < frames; i++) this.renderScene(cam, ssr, width, height, height);
       const c = r.domElement;
       ctx.drawImage(c, 0, c.height - height, width, height, 0, 0, width, height);

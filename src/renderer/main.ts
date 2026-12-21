@@ -12,5 +12,10 @@ import { useEditorStore } from "./stores/editor";
 const app = createApp(App).use(createPinia());
 app.mount("#app");
 
-// Development and tests: the editor from DevTools or Playwright.
-if (import.meta.env.DEV) (window as unknown as { brickedStore: unknown }).brickedStore = useEditorStore();
+// Development and tests: the editor from DevTools or Playwright, and the path-traced reference
+// harness (loaded on first use; never in a release build).
+if (import.meta.env.DEV) {
+  const w = window as unknown as { brickedStore: unknown; brickedReference: unknown };
+  w.brickedStore = useEditorStore();
+  w.brickedReference = () => import("@render/reference/harness");
+}

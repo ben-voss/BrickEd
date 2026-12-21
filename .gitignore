@@ -13,6 +13,7 @@ release
 test-results
 playwright-report
 coverage
+reference-results
 
 # Not published
 docs

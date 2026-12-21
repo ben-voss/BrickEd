@@ -4,5 +4,5 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": { "composite": true, "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["node"] },
-  "include": ["e2e/**/*", "playwright.config.ts", "build/devPaths.ts"]
+  "include": ["e2e/**/*", "playwright.config.ts", "playwright.reference.config.ts", "build/devPaths.ts"]
 }
