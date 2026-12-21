@@ -66,7 +66,7 @@ export class ModelView {
   /** Whether it has been framed on the model yet. */
   framed = false;
   private turn: { from: Quaternion; to: Quaternion; distance: number; start: number } | null = null;
-  /** Turning still to do (radians, about the screen's vertical and horizontal), eased out by the controls' damping. */
+  /** Turning still to do (radians, about the screen's vertical and horizontal): done in the next frame. */
   private readonly spin = { x: 0, y: 0 };
   private dragging: { id: number; x: number; y: number } | null = null;
   private readonly resizer: ResizeObserver;
@@ -88,8 +88,9 @@ export class ModelView {
 
     this.perspectiveCamera.position.copy(START_DIRECTIONS[start]).multiplyScalar(400);
     this.controls = new OrbitControls(this.perspectiveCamera, this.canvas);
-    this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.12;
+    // No damping: each frame shows the camera where the pointer has put it, and it stops when the
+    // pointer does. (Damping eases out by a share a frame: the slower the frames, the longer it glides.)
+    this.controls.enableDamping = false;
     this.controls.addEventListener("start", () => (this.turn = null));
     this.controls.addEventListener("change", () => this.wake());
     // Turning goes over the top (OrbitControls keeps +Y up, and stops at the poles): see onSpinStart.
@@ -241,14 +242,11 @@ export class ModelView {
     window.removeEventListener("pointercancel", this.onSpinEnd);
   }
 
-  /** Turns the camera about the orbit centre by some of the spin left (all of it without damping). True if it turned. */
+  /** Turns the camera about the orbit centre by the spin since the last frame. True if it turned. */
   private applySpin(): boolean {
-    const k = this.controls.enableDamping ? this.controls.dampingFactor : 1;
-    const ax = this.spin.x * k;
-    const ay = this.spin.y * k;
-    this.spin.x -= ax;
-    this.spin.y -= ay;
-    if (Math.abs(this.spin.x) < 1e-5 && Math.abs(this.spin.y) < 1e-5 && !this.dragging) this.spin.x = this.spin.y = 0;
+    const ax = this.spin.x;
+    const ay = this.spin.y;
+    this.spin.x = this.spin.y = 0;
     if (ax === 0 && ay === 0) return false;
     const cam = this.camera;
     // Across: about the world's vertical, upwards while the view is the right way up and downwards once
@@ -285,7 +283,7 @@ export class ModelView {
     this.wake();
   }
 
-  /** Advances a turn in progress, the spin, and the controls' damping. True if the camera moved. */
+  /** Advances a turn in progress, and the spin. True if the camera moved. */
   update(now: number): boolean {
     if (this.turn) {
       const t = Math.min((now - this.turn.start) / TURN_MS, 1);

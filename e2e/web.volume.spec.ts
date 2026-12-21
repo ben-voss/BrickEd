@@ -243,3 +243,30 @@ test("as the light turns with the view, bounced light is worked out over frames,
   expect(result.same).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test("with several views and the light following each, bounced light settles and the views stop drawing", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4", "realistic");
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = window as any;
+    const v = w.brickedStore.editor.viewer;
+    v.setLightFollowsView(true);
+    v.setBounceUpdates("spread");
+    w.brickedStore.setPreset("top-side");
+  });
+  const state = () =>
+    page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const v = (window as any).brickedStore.editor.viewer;
+      const l = v.bounce?.light;
+      return { views: v.views.size as number, busy: !l || l.spreading || l.blending, frames: v.framesDrawn as number };
+    });
+  await expect.poll(async () => (await state()).views).toBe(3);
+  await expect.poll(async () => (await state()).busy, { timeout: 10000 }).toBe(false);
+  // (The last frame of the blend, and the views framed on the model, draw once more.)
+  await page.waitForTimeout(300);
+  const settled = (await state()).frames;
+  await page.waitForTimeout(1000);
+  expect(await state()).toEqual({ views: 3, busy: false, frames: settled });
+  expect(errors).toEqual([]);
+});

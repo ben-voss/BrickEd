@@ -846,7 +846,7 @@ export class Viewer {
     width: number,
     height: number,
     pixelHeight: number,
-    /** Whether the sky occlusion follows this camera's light turn (the active view's). */
+    /** Whether the sky occlusion and the bounced light follow this camera's light turn (the active view's). */
     skyFollows = false,
   ) {
     const r = this.renderer;
@@ -886,7 +886,7 @@ export class Viewer {
     this.ensurePartOcclusion();
     ssr.skyProbes = this.skySource === "probes";
     ssr.bounce = this.bounceOn;
-    ssr.skyStrength = (ssr.skyProbes ? this.updateProbes() : this.updateSky()) ? 1 : 0;
+    ssr.skyStrength = (ssr.skyProbes ? this.updateProbes(skyFollows || !this.lightFollowsView) : this.updateSky()) ? 1 : 0;
     this.updateSolid();
     if (this.screenSpace) ssr.render(r, this.scene, cam);
     else r.render(this.scene, cam);
@@ -930,7 +930,8 @@ export class Viewer {
    * only), in this frame: there is no settling afterwards. Whether sky
    * occlusion is on.
    */
-  private updateProbes(): boolean {
+  /** `lead`: the bounced light may follow this view's light (see updateBounce). */
+  private updateProbes(lead = true): boolean {
     if (this.style !== "realistic" || !this.skyShading) return false;
     const view = this.volume?.view;
     if (!view) return false;
@@ -946,7 +947,7 @@ export class Viewer {
     this.modelRoot.updateMatrixWorld();
     this.probes.bind(this.modelRoot.matrixWorld, this.skyUp);
     probeUniforms.uSkyTable.value = this.skyTable;
-    this.updateBounce(this.probes);
+    this.updateBounce(this.probes, lead);
     return true;
   }
 
@@ -961,12 +962,21 @@ export class Viewer {
   /** The studio's irradiance (studioIrradiance), worked out the first time it is needed. */
   private studioSh: Float32Array | null = null;
 
-  private updateBounce(probes: SkyProbes) {
+  /**
+   * `lead`: work it out for this view's light. With the light following the view, each view
+   * turns it its own way; the bounced light follows the active view's only (the others show
+   * that too), or the views would keep working it out for one another's.
+   */
+  private updateBounce(probes: SkyProbes, lead = true) {
     if (!this.bounceOn) return;
     const coarse = this.bounceUpdates === "coarse";
     if (this.bounce?.light.probes !== probes || this.bounce.light.coarse !== coarse) {
       this.bounce?.light.dispose();
       this.bounce = { light: new BounceLight(this.renderer, probes, coarse), key: "", pending: "", traced: -1 };
+    }
+    if (!lead && this.bounce?.light.probes === probes && this.bounce.traced >= 0) {
+      this.bounce.light.bind();
+      return;
     }
     const lighting = this.bounceLighting();
     const key = [
