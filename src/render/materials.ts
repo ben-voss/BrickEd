@@ -19,6 +19,7 @@ import {
 } from "three";
 import { finishOf } from "@core/ldraw/colors";
 import type { ColorDef } from "@core/types";
+import { sunShadowUniforms, withSoftSun } from "./volume/sunShadow";
 
 /**
  * Copies outside the submodel being edited are drawn faded: their colour
@@ -245,7 +246,11 @@ gAlbedo = vec4(diffuseColor.rgb, 1.0);
       .replace("vec4 diffuseColor = vec4( diffuse, opacity );", "vec4 diffuseColor = vRgba;")
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = vFinish.y;")
       .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = vFinish.x;");
-    if (realistic) injectRealistic(shader);
+    if (realistic) {
+      injectRealistic(shader);
+      Object.assign(shader.uniforms, sunShadowUniforms);
+      shader.fragmentShader = withSoftSun(shader.fragmentShader);
+    }
   };
   const key = `brick-${instanced ? "instanced" : "single"}-${material.transparent ? "blend" : "solid"}${realistic ? "-real" : ""}`;
   material.customProgramCacheKey = () => key;

@@ -17,7 +17,8 @@ import {
   GLSL3,
   Matrix4,
   Mesh,
-  NearestFilter,
+  LinearFilter,
+  LinearMipmapLinearFilter,
   RedFormat,
   ShaderMaterial,
   UnsignedByteType,
@@ -39,7 +40,10 @@ export class VolumeView {
     this.texture = new Data3DTexture(this.bytes, nx, ny, nz);
     this.texture.format = RedFormat;
     this.texture.type = UnsignedByteType;
-    this.texture.minFilter = this.texture.magFilter = NearestFilter;
+    // Read through its mipmaps (the sky probes, the soft sun): wider cones read coarser levels.
+    this.texture.minFilter = LinearMipmapLinearFilter;
+    this.texture.magFilter = LinearFilter;
+    this.texture.generateMipmaps = true;
     this.texture.unpackAlignment = 1;
     this.texture.needsUpdate = true;
     volume.takeDirty();

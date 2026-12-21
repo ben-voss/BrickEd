@@ -34,7 +34,6 @@ import {
   GLSL3,
   HalfFloatType,
   LinearFilter,
-  LinearMipmapLinearFilter,
   Matrix4,
   Mesh,
   OrthographicCamera,
@@ -124,12 +123,7 @@ export class SkyProbes {
     for (const tex of [...this.target.textures, ...(this.second?.textures ?? [])])
       (tex as Texture & { wrapR: number }).wrapR = ClampToEdgeWrapping;
 
-    // The volume is read through its mipmaps.
     const t = view.texture;
-    t.minFilter = LinearMipmapLinearFilter;
-    t.magFilter = LinearFilter;
-    t.generateMipmaps = true;
-    t.needsUpdate = true;
 
     const half = Math.atan(Math.sqrt(4 / CONES)) * 1.1;
     this.material = new ShaderMaterial({

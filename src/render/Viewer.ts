@@ -36,6 +36,7 @@ import { BrickVolume } from "./volume/BrickVolume";
 import { voxelizePart, type PartGrid } from "./volume/partGrid";
 import { VolumeView } from "./volume/VolumeView";
 import { SkyProbes, probeUniforms, skyIrradianceTable } from "./volume/SkyProbes";
+import { SUN_RADIUS, groundWithSoftSun, sunShadowUniforms } from "./volume/sunShadow";
 import type { ColorDef, PartGeometryData } from "@core/types";
 import {
   createConditionalLineMaterial,
@@ -143,7 +144,8 @@ export interface ReferenceSnapshot {
   /** Model space to world space. */
   root: Matrix4;
   colorOf(code: number): ColorDef;
-  sun: { position: Vector3; target: Vector3; color: Color; intensity: number };
+  /** `radius`: the sun's angular radius, radians (0: a point). */
+  sun: { position: Vector3; target: Vector3; color: Color; intensity: number; radius: number };
   environmentIntensity: number;
   background: Color;
   camera: PerspectiveCamera | OrthographicCamera;
@@ -408,6 +410,12 @@ export class Viewer {
 
     this.ground.rotation.x = -Math.PI / 2;
     this.ground.receiveShadow = true;
+    const neutral = this.ground.material.onBeforeCompile;
+    this.ground.material.onBeforeCompile = (shader, renderer) => {
+      neutral.call(this.ground.material, shader, renderer);
+      Object.assign(shader.uniforms, sunShadowUniforms);
+      groundWithSoftSun(shader);
+    };
     this.scene.add(this.ground);
 
     this.modelRoot.rotation.x = Math.PI;
@@ -752,6 +760,7 @@ export class Viewer {
         target: this.sun.target.position.clone(),
         color: this.sun.color.clone(),
         intensity: this.sun.intensity,
+        radius: this.style === "realistic" ? SUN_RADIUS : 0,
       },
       environmentIntensity: this.scene.environmentIntensity,
       background: (this.scene.background as Color).clone(),
@@ -851,6 +860,7 @@ export class Viewer {
     ssr.bloom.strength = this.pipeline.bloomStrength;
     ssr.maxDistance = this.pipeline.maxDistance;
     ssr.aoStrength = this.pipeline.aoStrength;
+    this.updateSunShadow();
     ssr.skyProbes = this.skySource === "probes";
     ssr.skyStrength = (ssr.skyProbes ? this.updateProbes() : this.updateSky()) ? 1 : 0;
     if (this.screenSpace) ssr.render(r, this.scene, cam);
@@ -912,6 +922,36 @@ export class Viewer {
     this.probes.bind(this.modelRoot.matrixWorld, this.skyUp);
     probeUniforms.uSkyTable.value = this.skyTable;
     return true;
+  }
+
+  /**
+   * Points the soft sun (see sunShadow.ts) at the volume, in the realistic
+   * style; elsewhere, or with no volume, shadows are as three.js draws them.
+   */
+  private updateSunShadow() {
+    const u = sunShadowUniforms;
+    const v = this.volume?.view;
+    if (this.style !== "realistic" || !this.softSun || !v) {
+      u.uSunTan.value = 0;
+      return;
+    }
+    const vol = v.volume;
+    u.tSunVolume.value = v.texture;
+    u.uSunVolumeOrigin.value.set(...vol.origin);
+    u.uSunVolumeInvExtent.value.set(1 / (vol.dims[0] * vol.cell[0]), 1 / (vol.dims[1] * vol.cell[1]), 1 / (vol.dims[2] * vol.cell[2]));
+    u.uSunCell.value.set(...vol.cell);
+    this.modelRoot.updateMatrixWorld();
+    u.uSunWorldToModel.value.copy(this.modelRoot.matrixWorld).invert();
+    u.uSunTan.value = Math.tan(SUN_RADIUS);
+  }
+
+  /** Whether the sun is a disc (soft shadows sized by it) rather than a point. */
+  private softSun = true;
+
+  /** The sun as a disc or a point (for development: to compare the two). */
+  setSoftSun(on: boolean) {
+    this.softSun = on;
+    this.invalidate();
   }
 
   /** Wait for the GPU when tracing the probes, so probeInfo's time is the whole of it (for measuring). */
@@ -1668,6 +1708,8 @@ export class Viewer {
     // For back-lit transmission: shadow-map depth -> LDU.
     realisticUniforms.uShadowRange.value = sc.far - sc.near;
     realisticUniforms.uShadowWidth.value = sc.right - sc.left;
+    sunShadowUniforms.uSunShadowWidth.value = sc.right - sc.left;
+    sunShadowUniforms.uSunShadowRange.value = sc.far - sc.near;
   }
 
   /** Points the sun from the style's direction, turned by lightTurn. */

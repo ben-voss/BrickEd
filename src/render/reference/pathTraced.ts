@@ -126,6 +126,41 @@ export async function pathTrace(snap: ReferenceSnapshot, width: number, height: 
   }
 }
 
+/** Lights the sun is made of: one, or for a sun with a size, SUN_LIGHTS spread evenly over its disc. */
+const SUN_LIGHTS = 64;
+
+/**
+ * The sun: the path tracer's directional light is a point (sharp shadows),
+ * so a sun with a size is many of them, spread evenly over its disc (a
+ * Vogel spiral) and sharing its light. Each sample picks one, so the
+ * picture converges to the disc's soft shadows.
+ */
+function sunDisc(sun: ReferenceSnapshot["sun"]): DirectionalLight[] {
+  const n = sun.radius > 0 ? SUN_LIGHTS : 1;
+  const axis = sun.position.clone().sub(sun.target);
+  const distance = axis.length();
+  axis.normalize();
+  const side = new Vector3(0, 1, 0).cross(axis);
+  if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+  side.normalize();
+  const up = axis.clone().cross(side);
+  const out: DirectionalLight[] = [];
+  for (let i = 0; i < n; i++) {
+    const r = Math.tan(sun.radius) * Math.sqrt((i + 0.5) / n);
+    const a = i * 2.399963229728653;
+    const dir = axis
+      .clone()
+      .addScaledVector(side, r * Math.cos(a))
+      .addScaledVector(up, r * Math.sin(a))
+      .normalize();
+    const light = new DirectionalLight(sun.color, sun.intensity / n);
+    light.target.position.copy(sun.target);
+    light.position.copy(sun.target).addScaledVector(dir, distance);
+    out.push(light);
+  }
+  return out;
+}
+
 /** The snapshot as a plain three.js scene: one InstancedMesh per part and colour, the sun, and the sky. */
 export function referenceScene(snap: ReferenceSnapshot): Scene {
   const scene = new Scene();
@@ -133,10 +168,7 @@ export function referenceScene(snap: ReferenceSnapshot): Scene {
   scene.environment = skyMap(snap.style === "realistic" ? REALISTIC_LOOK : EDITOR_LOOK);
   scene.environmentIntensity = snap.environmentIntensity;
 
-  const sun = new DirectionalLight(snap.sun.color, snap.sun.intensity);
-  sun.position.copy(snap.sun.position);
-  sun.target.position.copy(snap.sun.target);
-  scene.add(sun, sun.target);
+  for (const sun of sunDisc(snap.sun)) scene.add(sun, sun.target);
 
   const root = new Group();
   root.matrixAutoUpdate = false;
