@@ -126,6 +126,7 @@ export class BounceLight {
     const size = new Vector3(nx * v.cell[0], ny * v.cell[1], nz * v.cell[2]);
     const volume = {
       tVolume: { value: view.texture },
+      tColour: { value: view.colourTexture },
       uVolumeOrigin: { value: new Vector3(...v.origin) },
       uVolumeInvExtent: { value: new Vector3(1 / size.x, 1 / size.y, 1 / size.z) },
       uCell: { value: new Vector3(...v.cell) },
@@ -145,7 +146,7 @@ export class BounceLight {
       depthTest: false,
       depthWrite: false,
       toneMapped: false,
-      uniforms: { ...volume, ...sky, tColour: { value: view.colourTexture }, uLayer: { value: 0 } },
+      uniforms: { ...volume, ...sky, uLayer: { value: 0 } },
       vertexShader: QUAD_VERTEX,
       fragmentShader: INJECT,
     });
@@ -305,6 +306,8 @@ const LIGHT_GLSL = /* glsl */ `
 precision highp float;
 precision highp sampler3D;
 uniform sampler3D tVolume;
+// Per cell: the plastic's average colour (rgb, linear) and metalness (a).
+uniform sampler3D tColour;
 uniform vec3 uVolumeOrigin;
 uniform vec3 uVolumeInvExtent;
 uniform vec3 uCell;
@@ -347,11 +350,16 @@ float sunlight(vec3 p) {
   return light;
 }
 
-// The light a diffuse surface of colour 'colour' at p facing n sends out (radiance).
-vec3 litSurface(vec3 p, vec3 n, vec3 colour) {
-  vec3 sun = uSunColour * max(dot(n, uSunDirection), 0.0) * sunlight(p);
+// The light a surface of colour 'colour' at p facing n sends out (radiance), as if
+// diffuse. 'metal' (0..1): a mirror sends on the light from the mirrored direction,
+// and to the parts beside it, which hide some of its sky, that is from the side away
+// from them: the open sky. So it is lit as if its sky were open. The sun it sends
+// one way only (see mirroredSun), not about.
+vec3 litSurface(vec3 p, vec3 n, vec3 colour, float metal) {
+  vec3 sun = uSunColour * max(dot(n, uSunDirection), 0.0) * sunlight(p) * (1.0 - metal);
   vec2 sky = skyVisibilityProbes(p, n);
   float open = sky.y > 1e-4 ? clamp(sky.x / sky.y, 0.0, 1.0) : 1.0;
+  open = mix(open, 1.0, metal);
   vec3 studio = shIrradiance(normalize(uModelToStudio * n)) * open;
   return colour * (sun + studio) * ${(1 / Math.PI).toFixed(6)};
 }`;
@@ -360,7 +368,6 @@ vec3 litSurface(vec3 p, vec3 n, vec3 colour) {
 const INJECT = /* glsl */ `
 layout(location = 0) out highp vec4 outRadiance;
 ${LIGHT_GLSL}
-uniform sampler3D tColour;
 uniform float uLayer;
 
 float occupancy(ivec3 c) {
@@ -387,8 +394,8 @@ void main() {
   }
   vec3 n = -normalize(g);
   vec3 p = uVolumeOrigin + (vec3(c) + 0.5) * uCell + n * 0.5 * uCell;
-  vec3 colour = texelFetch(tColour, c, 0).rgb;
-  outRadiance = vec4(litSurface(p, n, colour) * f, f);
+  vec4 colour = texelFetch(tColour, c, 0);
+  outRadiance = vec4(litSurface(p, n, colour.rgb, colour.a) * f, f);
 }`;
 
 /** 2. Gather at the probes: `outputs` sides at once (6, or 3 with uHalf choosing + or -). */
@@ -452,10 +459,56 @@ mat3 cone(vec3 p, vec3 d, bool inside) {
   if (tGround > 0.0 && tGround <= span.y + 1e-3) {
     // What is left of the cone lands on the ground, lit as any surface facing up (model -y).
     vec3 g = p + d * tGround;
-    vec3 ground = litSurface(g - vec3(0.0, 0.5 * uCell.y, 0.0), vec3(0.0, -1.0, 0.0), uGroundColour);
+    vec3 ground = litSurface(g - vec3(0.0, 0.5 * uCell.y, 0.0), vec3(0.0, -1.0, 0.0), uGroundColour, 0.0);
     for (int a = 0; a < 3; a++) light[a] += left[a] * ground;
   }
   return light;
+}
+
+// Sunlight that metal faces (mirrors) send to p, added to its sides. A face of a
+// brick is square to the grid: for each of the (up to three) ways a face can turn
+// to the sun, look back along the path the sun takes off such a mirror to p; if
+// the first plastic there is metal facing that way, its reflection of the sun
+// arrives from there, as strong as the sun times the metal's colour.
+void mirroredSun(vec3 p, inout vec4 side[6]) {
+  float minStep = min(uCell.x, uCell.y) * 0.5;
+  for (int k = 0; k < 6; k++) {
+    vec3 n = vec3(0.0);
+    n[k / 2] = (k % 2 == 0) ? 1.0 : -1.0;
+    float ln = dot(uSunDirection, n);
+    if (ln <= 0.05) continue;
+    vec3 back = uSunDirection - 2.0 * ln * n; // from p towards the mirror
+    vec2 span = inVolume(p, back);
+    float t = max(minStep, span.x);
+    float clear = 1.0;
+    for (int i = 0; i < 64; i++) {
+      if (t > span.y || clear < 0.05) break;
+      vec3 q = p + back * t;
+      float f = plastic(q, 0.0);
+      if (f >= 0.5) {
+        ivec3 c = ivec3(floor((q - uVolumeOrigin) / uCell));
+        vec4 colour = texelFetch(tColour, c, 0);
+        if (colour.a > 0.0) {
+          // Is it a face turned that way (the plastic falls off towards n)?
+          vec3 g = vec3(plastic(q + vec3(uCell.x, 0.0, 0.0), 0.0) - plastic(q - vec3(uCell.x, 0.0, 0.0), 0.0),
+                        plastic(q + vec3(0.0, uCell.y, 0.0), 0.0) - plastic(q - vec3(0.0, uCell.y, 0.0), 0.0),
+                        plastic(q + vec3(0.0, 0.0, uCell.z), 0.0) - plastic(q - vec3(0.0, 0.0, uCell.z), 0.0));
+          if (dot(g, g) > 1e-6 && dot(-normalize(g), n) > 0.5) {
+            vec3 surface = uVolumeOrigin + (vec3(c) + 0.5) * uCell + n * 0.5 * uCell;
+            vec3 beam = colour.a * colour.rgb * uSunColour * sunlight(surface) * clear;
+            // Arriving from 'back': a surface facing an axis takes it by its cosine (as irradiance / pi).
+            for (int a = 0; a < 3; a++) {
+              float cs = back[a];
+              side[2 * a + (cs < 0.0 ? 1 : 0)] += vec4(beam * abs(cs) * ${(1 / Math.PI).toFixed(6)}, 0.0);
+            }
+          }
+        }
+        break;
+      }
+      clear *= 1.0 - f;
+      t += minStep;
+    }
+  }
 }
 
 void main() {
@@ -475,6 +528,7 @@ void main() {
     }
   }
   for (int k = 0; k < 6; k++) side[k] = vec4(side[k].rgb / max(weight[k], 1e-6), 1.0);
+  if (!inside) mirroredSun(p, side);
   ${writes}
 }`;
 }

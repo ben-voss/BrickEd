@@ -31,7 +31,7 @@ import {
 import { EDITOR_SUN, REALISTIC_LOOK, REALISTIC_SUN } from "./StudioEnvironment";
 import { SkyOcclusion } from "./SkyOcclusion";
 import { renderHub } from "./RenderHub";
-import { resolveColor } from "@core/ldraw/colors";
+import { finishOf, resolveColor } from "@core/ldraw/colors";
 import { depthLevels, type Bounds } from "./depthLevels";
 import { BrickVolume } from "./volume/BrickVolume";
 import { voxelizePart, type PartGrid } from "./volume/partGrid";
@@ -1473,7 +1473,7 @@ export class Viewer {
             continue;
           }
           const m = p.matrix.elements;
-          const rgb = this.colorOf(p.color).rgb;
+          const rgb = this.stampColour(p.color);
           if (was && was.part === name && sameMatrix(was.m, m) && sameRgb(was.rgb, rgb)) continue;
           if (was) v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1, was.rgb);
           const grid = this.partGrid(name, data);
@@ -1490,6 +1490,12 @@ export class Viewer {
       else if (view.update()) this.probesDirty = true;
     }
     this.volumeMs = performance.now() - t0;
+  }
+
+  /** A colour as the volume takes it: linear rgb, and metalness (see BrickVolume.colour). */
+  private stampColour(code: number): number[] {
+    const c = this.colorOf(code);
+    return [...c.rgb, finishOf(c)[0]];
   }
 
   /** A new volume around the model, every copy stamped in. */
@@ -1509,7 +1515,7 @@ export class Viewer {
       const grid = this.partGrid(name, b.data);
       for (const p of b.placements) {
         if (p.key === undefined || !this.blocksLight(p)) continue;
-        const rgb = this.colorOf(p.color).rgb;
+        const rgb = this.stampColour(p.color);
         v.stamp(name, grid, p.matrix.elements, 1, rgb);
         stamped.set(p.key, { part: name, m: Float32Array.from(p.matrix.elements), rgb: [...rgb] });
       }
@@ -2567,9 +2573,10 @@ function sameMatrix(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
 interface Stamped {
   part: string;
   m: Float32Array;
+  /** Linear rgb and metalness. */
   rgb: number[];
 }
 
 function sameRgb(a: readonly number[], b: readonly number[]): boolean {
-  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+  return a.length === b.length && a.every((v, i) => v === b[i]);
 }

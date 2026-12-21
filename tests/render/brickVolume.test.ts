@@ -166,6 +166,27 @@ describe("BrickVolume", () => {
     v.stamp("plate", plate, at(5, 0, 0), -1, blue);
     v.colourBytes(bytes);
     for (let i = 0; i < v.sum.length; i++) if (v.sum[i] > 0) expect([...bytes.subarray(i * 4, i * 4 + 3)]).toEqual([255, 0, 0]);
-    expect(v.colour.every((c, i) => v.sum[Math.floor(i / 3)] > 0 || c === 0)).toBe(true);
+    expect(v.colour.every((c, i) => v.sum[Math.floor(i / 4)] > 0 || c === 0)).toBe(true);
+  });
+
+  it("keeps each cell's average metalness in the colour's alpha", () => {
+    const v = BrickVolume.around([-40, -16, -40], [40, 16, 40]);
+    v.stamp("plate", plate, at(0, 0, 0), 1, [0.6, 0.6, 0.6, 1]);
+    v.stamp("plate", plate, at(5, 0, 0), 1, [1, 0, 0, 0]);
+    const bytes = v.colourBytes();
+    const metal = new Set<number>();
+    for (let i = 0; i < v.sum.length; i++) if (v.sum[i] > 0) metal.add(bytes[i * 4 + 3]);
+    // Chrome only, half and half (5 columns of each), and plastic only.
+    expect(metal).toEqual(new Set([182, 128, 0]));
+    v.stamp("plate", plate, at(5, 0, 0), -1, [1, 0, 0, 0]);
+    v.colourBytes(bytes);
+    for (let i = 0; i < v.sum.length; i++) if (v.sum[i] > 0) expect(bytes[i * 4 + 3]).toBe(255);
+  });
+
+  it("takes a colour without metalness as plastic", () => {
+    const v = BrickVolume.around([-40, -16, -40], [40, 16, 40]);
+    v.stamp("plate", plate, at(0, 0, 0), 1, [1, 0, 0]);
+    const bytes = v.colourBytes();
+    for (let i = 0; i < v.sum.length; i++) if (v.sum[i] > 0) expect(bytes[i * 4 + 3]).toBe(0);
   });
 });
