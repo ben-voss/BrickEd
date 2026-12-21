@@ -183,7 +183,9 @@ uniform int uHiZLevels;
 // HIZ_UNSURE if the screen can't tell: it leaves the screen, passes behind
 // a surface (what is there is hidden), or runs out of steps. A ray up to 'skin' behind a surface hits it; further
 // behind, up to 'thickness', only if hiZSolid says it is inside; further
-// still, it passes behind.
+// still, it passes behind. Only where the ray reaches the surface's depth,
+// though: one that comes into a pixel already well behind it has slipped in
+// past an edge, beneath what is seen there, and passes behind it.
 int hiZTrace(vec3 P0, vec3 R, float maxT, float skin, float thickness, out ivec2 hitPixel, out float hitT) {
   hitPixel = ivec2(0);
   hitT = 0.0;
@@ -251,6 +253,12 @@ int hiZTrace(vec3 P0, vec3 R, float maxT, float skin, float thickness, out ivec2
       float sMid = 0.5 * (s + sExit);
       inside = hiZSolid(mix(P0 * k0, P1 * k1, sMid) / (k0 + (k1 - k0) * sMid));
     }
+    // Come in from the side, more than a slanted surface's depth changes over a few
+    // pixels (4 pixels' width) behind it: past an edge, beneath it. Taken as a hit, the
+    // rays off a face beside a thin curved part alternated, pixel by pixel, between
+    // meeting it and not, in stripes.
+    float pixel = (uProj[3][3] > 0.5 ? 1.0 : surface) * 2.0 / (uProj[1][1] * uResolution.y);
+    if (inside && dIn > surface + 4.0 * pixel) inside = false;
     if (inside) {
       // Where along the ray it reaches the surface's depth (within this pixel).
       float sHit = (-qz0 - surface * k0) / ((qz1 - qz0) + surface * (k1 - k0));
