@@ -10,6 +10,8 @@ import {
   MeshStandardMaterial,
   OneFactor,
   OneMinusSrcAlphaFactor,
+  MinEquation,
+  AddEquation,
   SrcColorFactor,
   ShaderChunk,
   ShaderMaterial,
@@ -618,6 +620,24 @@ varying vec3 vPartPos;
 varying vec3 vPartNormal;
 varying vec3 vSeed;
 
+// Transparent plastic: what one surface lets through of the light crossing it, at cos
+// cosV to its normal (see createRealisticTransparentMaterial), and its haze.
+//   reflected  at the surface (Schlick, ABS's F0): lost to what passes through;
+//   haze       cloudiness scatters a little of the light, more the longer its path through
+//              the wall (1 / cos), so walls seen aslant, and edges, are milkier: a quarter of
+//              the cloudiness per surface, as looking into a brick crosses ten or so;
+//   absorbed   by the plastic's colour, deeper along a longer path: through a wall (two
+//              surfaces) face on, light comes out in the colour itself at the usual alpha
+//              (0.5), so the alpha is the plastic's density.
+float plasticHaze(float cosV) {
+  return 1.0 - exp(-0.25 * uCloudiness / max(cosV, 0.2));
+}
+vec3 plasticThrough(vec3 colour, float density, float cosV) {
+  float reflected = 0.045 + 0.955 * pow(1.0 - cosV, 5.0);
+  vec3 tint = pow(max(colour, vec3(1e-4)), vec3(density / max(cosV, 0.2)));
+  return (1.0 - reflected) * (1.0 - plasticHaze(cosV)) * tint;
+}
+
 float hash3(vec3 p) {
   p = fract(p * 0.3183099 + 0.1);
   p *= 17.0;
@@ -801,7 +821,14 @@ void RE_Direct_Brick(const in IncidentLight directLight, const in vec3 geometryP
     )
     .replace(
       "#include <clearcoat_normal_fragment_begin>",
-      `#ifdef USE_CLEARCOAT
+      `#if defined(TRANSPARENT_PASS) && TRANSPARENT_PASS == 3
+  // The sun's filter (see transparentPair): what the surface lets through of the sunlight
+  // crossing it (the sun's camera is orthographic, looking down its -z), and its depth from
+  // the sun. Nothing else is needed: the rest of the shader is left out.
+  gl_FragColor = vec4(plasticThrough(diffuseColor.rgb, vRgba.a, abs(normalize(normal).z)), gl_FragCoord.z);
+  return;
+#endif
+#ifdef USE_CLEARCOAT
   vec3 clearcoatNormal = bevelNormal;
 #endif`,
     )
@@ -822,33 +849,22 @@ void RE_Direct_Brick(const in IncidentLight directLight, const in vec3 geometryP
     )
     .replace(
       "#include <opaque_fragment>",
-      `#ifdef TRANSPARENT_PASS
+      `#if defined(TRANSPARENT_PASS) && TRANSPARENT_PASS < 3
 {
   // Transparent plastic (see createRealisticTransparentMaterial), as two passes:
   // what a surface lets through of what is behind it, and the light it adds.
   float cosV = abs(dot(normal, geometryViewDir));
-  // Cloudiness: it scatters a little of the light passing through it, more the longer its
-  // path through the wall: 1 / cos of the angle it's seen at, so walls seen aslant, and the
-  // edges, are milkier. A quarter of the cloudiness per surface: looking into a brick crosses
-  // ten surfaces or so (walls, tubes), and its haze builds up over all of them.
-  float haze = 1.0 - exp(-0.25 * uCloudiness / max(cosV, 0.2));
-  // Reflected at the surface (Schlick, ABS's F0): lost to what passes through.
-  float reflected = 0.045 + 0.955 * pow(1.0 - cosV, 5.0);
-  // Absorbed on the way through: the plastic's colour, deeper along a longer path. Through
-  // a wall (two surfaces) face on, light comes out in the colour itself at the usual alpha
-  // (0.5): the alpha is the plastic's density.
-  vec3 tint = pow(max(diffuseColor.rgb, vec3(1e-4)), vec3(vRgba.a / max(cosV, 0.2)));
 #if TRANSPARENT_PASS == 1
   // What it lets through: multiplies what is behind it (the reflected environment light
   // in the G-buffer too, which the composite takes back out where the sky is hidden).
-  vec3 through = (1.0 - reflected) * (1.0 - haze) * tint;
+  vec3 through = plasticThrough(diffuseColor.rgb, vRgba.a, cosV);
   gl_FragColor = vec4(through, 1.0 - dot(through, vec3(1.0 / 3.0)));
   gInfo = vec4(1.0, 1.0, 1.0, 0.0);
   gAlbedo = vec4(1.0, 1.0, 1.0, 0.0);
   gEnvSpec = vec4(through, 0.0);
 #else
   // What it adds: its reflections, and the light its haze scatters (lit as the plastic is).
-  gl_FragColor = vec4(totalSpecular + totalDiffuse * haze, 0.0);
+  gl_FragColor = vec4(totalSpecular + totalDiffuse * plasticHaze(cosV), 0.0);
 #endif
 }
 #else
@@ -885,14 +901,20 @@ export function createRealisticOpaqueMaterial(occlusion?: PartOcclusionUniforms)
 }
 
 /**
- * Transparent plastic, realistic: two materials, drawn one after the other
- * over the same triangles (the geometry's two groups, see triangleOrder.ts).
+ * Transparent plastic, realistic: three materials over the same triangles
+ * (the geometry's three groups, see triangleOrder.ts). The first two draw it,
+ * one after the other:
  *
  *   1  what each surface lets through of what is behind it: multiplies it
  *      (blending dst * src), by what isn't reflected at the surface,
- *      scattered by its haze, or absorbed by its colour;
+ *      scattered by its haze, or absorbed by its colour (plasticThrough);
  *   2  what it adds: its reflections, and the light its haze scatters
  *      (blending dst + src).
+ *
+ * The third is for the sun (hidden but while the Viewer draws the sun's
+ * filter, see sunShadow.ts): what the surfaces let through of the sunlight
+ * (multiplied, as 1), and the depth from the sun of the nearest of them
+ * (the smallest, in alpha).
  *
  * Not the usual blend of the surface's lit colour over what is behind by its
  * alpha: that let a lit transparent surface lighten whatever was behind it, by
@@ -908,6 +930,19 @@ export function createRealisticOpaqueMaterial(occlusion?: PartOcclusionUniforms)
  * colour), 0 when adding.
  */
 function transparentPair(make: () => MeshPhysicalMaterial): MeshPhysicalMaterial[] {
+  const sun = make();
+  sun.defines = { ...sun.defines, TRANSPARENT_PASS: 3 };
+  Object.assign(sun, {
+    visible: false,
+    depthTest: false,
+    blending: CustomBlending,
+    blendEquation: AddEquation,
+    blendSrc: ZeroFactor,
+    blendDst: SrcColorFactor,
+    blendEquationAlpha: MinEquation,
+    blendSrcAlpha: OneFactor,
+    blendDstAlpha: OneFactor,
+  });
   const through = make();
   through.defines = { ...through.defines, TRANSPARENT_PASS: 1 };
   Object.assign(through, {
@@ -927,7 +962,7 @@ function transparentPair(make: () => MeshPhysicalMaterial): MeshPhysicalMaterial
     blendSrcAlpha: ZeroFactor,
     blendDstAlpha: OneFactor,
   });
-  return [through, adds];
+  return [through, adds, sun];
 }
 
 export function createRealisticTransparentMaterial(c: ColorDef): MeshPhysicalMaterial[] {

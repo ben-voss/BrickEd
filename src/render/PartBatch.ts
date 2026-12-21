@@ -22,6 +22,7 @@ import { finishOf } from "@core/ldraw/colors";
 import { GHOST, GHOST_FINISH, GHOST_MIX, LEVEL_STEP, lineUniforms } from "./materials";
 import { SKY_LAYER } from "./SkyOcclusion";
 import { TriangleOrder, eyeIn } from "./triangleOrder";
+import { SUN_FILTER_LAYER } from "./volume/sunShadow";
 import type { ColorDef, LodData, MeshData, PartGeometryData } from "@core/types";
 
 /** Attribute names of SharedAttributes.bevel (read in materials.ts). */
@@ -385,8 +386,9 @@ class TransparentLayer {
       m.userData.batch = batch;
       // The copies' triangles in the order for the nearest copy (the last, back to front),
       // which covers most of what is behind it. Copies turned differently share it.
+      m.layers.enable(SUN_FILTER_LAYER); // through which the sun shines (see sunShadow.ts)
       m.onBeforeRender = (_r, _s, camera, geometry) => {
-        if (m.count === 0) return;
+        if (m.count === 0 || camera.userData.unordered) return;
         instanceWorld.fromArray(m.instanceMatrix.array, (m.count - 1) * 16).premultiply(m.matrixWorld);
         (geometry.userData.order as TriangleOrder | undefined)?.seenFrom(eyeIn(instanceWorld, camera, eye));
       };
@@ -443,8 +445,11 @@ class TransparentLayer {
         mesh.matrixAutoUpdate = false;
         mesh.matrix.copy(p.matrix);
         mesh.userData = { batch: this.batch, index: i, studOf: p.parent ? true : undefined };
-        mesh.onBeforeRender = (_r, _s, camera, geometry) =>
-          (geometry.userData.order as TriangleOrder | undefined)?.seenFrom(eyeIn(mesh.matrixWorld, camera, eye));
+        mesh.layers.enable(SUN_FILTER_LAYER);
+        mesh.onBeforeRender = (_r, _s, camera, geometry) => {
+          if (!camera.userData.unordered)
+            (geometry.userData.order as TriangleOrder | undefined)?.seenFrom(eyeIn(mesh.matrixWorld, camera, eye));
+        };
         if (p.parent) {
           // Transparent surfaces don't write depth, so draw order decides what
           // covers what, and three.js orders meshes by their bounding-sphere

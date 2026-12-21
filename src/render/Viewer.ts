@@ -8,6 +8,8 @@ import {
   type Camera,
   Color,
   DirectionalLight,
+  HalfFloatType,
+  LinearFilter,
   Group,
   Material,
   Matrix3,
@@ -25,6 +27,7 @@ import {
   Vector2,
   Vector3,
   WebGLRenderer,
+  WebGLRenderTarget,
   type RenderItem,
   type Texture,
 } from "three";
@@ -39,7 +42,7 @@ import { VolumeView } from "./volume/VolumeView";
 import { SkyProbes, probeUniforms, skyIrradianceTable } from "./volume/SkyProbes";
 import { BounceLight, type BounceLighting, type BounceUpdates } from "./volume/BounceLight";
 import { studioIrradiance } from "./studioLight";
-import { SUN_RADIUS, groundWithSoftSun, sunShadowUniforms } from "./volume/sunShadow";
+import { GROUND_BLENDING, SUN_FILTER_LAYER, SUN_RADIUS, groundWithSoftSun, sunShadowUniforms } from "./volume/sunShadow";
 import { PartOcclusionBaker, partOcclusionUniforms, type PartOcclusion } from "./volume/partOcclusion";
 import type { ColorDef, PartGeometryData } from "@core/types";
 import {
@@ -414,6 +417,7 @@ export class Viewer {
 
     this.ground.rotation.x = -Math.PI / 2;
     this.ground.receiveShadow = true;
+    Object.assign(this.ground.material, GROUND_BLENDING); // its shadow is coloured through transparent parts
     const neutral = this.ground.material.onBeforeCompile;
     this.ground.material.onBeforeCompile = (shader, renderer) => {
       neutral.call(this.ground.material, shader, renderer);
@@ -883,6 +887,7 @@ export class Viewer {
     ssr.maxDistance = this.pipeline.maxDistance;
     ssr.aoStrength = this.pipeline.aoStrength;
     this.updateSunShadow();
+    this.updateSunFilter();
     this.ensurePartOcclusion();
     ssr.skyProbes = this.skySource === "probes";
     ssr.bounce = this.bounceOn;
@@ -1086,6 +1091,69 @@ export class Viewer {
     this.modelRoot.updateMatrixWorld();
     u.uSunWorldToModel.value.copy(this.modelRoot.matrixWorld).invert();
     u.uSunTan.value = Math.tan(SUN_RADIUS);
+  }
+
+  /** What the transparent parts let through of the sun (see sunShadow.ts), drawn from the sun each frame. */
+  private sunFilter: { target: WebGLRenderTarget; camera: OrthographicCamera } | null = null;
+
+  /**
+   * Draws the transparent parts from the sun into the sun's filter (realistic style, with
+   * shadows): what they let through of its light, and how far from it the nearest is. The
+   * same camera as the sun's shadow map, at half its resolution (the colour is soft anyway).
+   */
+  private updateSunFilter() {
+    const u = sunShadowUniforms;
+    const pairs = [...this.realisticTransparent.values(), this.realisticTransparentInstanced];
+    const any = this.allBatches.some((b) => (b.whole?.count ?? 0) + (b.glass?.count ?? 0) > 0);
+    if (this.style !== "realistic" || !this.sun.castShadow || !any) {
+      u.uSunFilterOn.value = 0;
+      return;
+    }
+    if (!this.sunFilter) {
+      const target = new WebGLRenderTarget(2048, 2048, {
+        type: HalfFloatType,
+        minFilter: LinearFilter,
+        magFilter: LinearFilter,
+        depthBuffer: false,
+      });
+      const camera = new OrthographicCamera();
+      camera.layers.set(SUN_FILTER_LAYER);
+      camera.userData.unordered = true; // the order doesn't matter here (see triangleOrder.ts)
+      this.sunFilter = { target, camera };
+    }
+    const { target, camera } = this.sunFilter;
+    const shadow = this.sun.shadow;
+    shadow.updateMatrices(this.sun);
+    camera.copy(shadow.camera);
+    camera.layers.set(SUN_FILTER_LAYER);
+    camera.updateMatrixWorld();
+
+    const r = this.renderer;
+    const background = this.scene.background;
+    const clear = r.getClearColor(new Color());
+    const clearAlpha = r.getClearAlpha();
+    const autoUpdate = r.shadowMap.autoUpdate;
+    const before = r.getRenderTarget();
+    for (const m of pairs) {
+      m[0].visible = m[1].visible = false;
+      m[2].visible = true;
+    }
+    this.scene.background = null;
+    r.shadowMap.autoUpdate = false;
+    r.setRenderTarget(target);
+    r.setClearColor(0xffffff, 1); // all light through, nothing near
+    r.clear(true, false, false);
+    r.render(this.scene, camera);
+    r.setRenderTarget(before);
+    r.setClearColor(clear, clearAlpha);
+    r.shadowMap.autoUpdate = autoUpdate;
+    this.scene.background = background;
+    for (const m of pairs) {
+      m[0].visible = m[1].visible = true;
+      m[2].visible = false;
+    }
+    u.tSunFilter.value = target.texture;
+    u.uSunFilterOn.value = 1;
   }
 
   /** Each part's own occlusion field and the material that draws the part with it (realistic style). */

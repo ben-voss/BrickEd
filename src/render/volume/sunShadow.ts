@@ -22,9 +22,30 @@
  *
  * Every pixel's taps are turned by a fixed pattern on the screen: nothing
  * changes from frame to frame, so there is nothing to settle.
+ *
+ * Transparent parts don't cast into the shadow map: the sunlight through
+ * them is coloured and dimmed instead. The Viewer draws them from the sun
+ * (their meshes on SUN_FILTER_LAYER, with their sun material: see
+ * transparentPair in materials.ts) into tSunFilter: rgb is what all of them
+ * together let through (each surface multiplying it), alpha the depth from
+ * the sun of the nearest. A point further from the sun than that takes the
+ * sunlight times rgb (sunFilter). One depth for all the transparent surfaces
+ * over a point: a transparent surface behind another takes the light through
+ * both, including its own (a little too dark), which is rarely seen.
  */
 
-import { Matrix4, ShaderChunk, Vector3, type Texture } from "three";
+import {
+  AddEquation,
+  CustomBlending,
+  Matrix4,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
+  ShaderChunk,
+  SrcColorFactor,
+  Vector3,
+  ZeroFactor,
+  type Texture,
+} from "three";
 
 /** The sun's angular radius, radians (a studio lamp: larger than the real sun's 0.27°). */
 export const SUN_RADIUS = (1.5 * Math.PI) / 180;
@@ -33,8 +54,15 @@ const TAPS = 16;
 /** Most the penumbra may spread, in shadow-map texels. */
 const MAX_TEXELS = 48;
 
+/** Transparent meshes, drawn from the sun into its filter. */
+export const SUN_FILTER_LAYER = 6;
+
 /** Shared by every material that takes the soft sun (set by the Viewer). */
 export const sunShadowUniforms = {
+  /** What the transparent parts let through of the sunlight, and the nearest one's depth (alpha). */
+  tSunFilter: { value: null as Texture | null },
+  /** 1 while tSunFilter holds the transparent parts (there are some, in the realistic style). */
+  uSunFilterOn: { value: 0 },
   tSunVolume: { value: null as Texture | null },
   uSunVolumeOrigin: { value: new Vector3() },
   uSunVolumeInvExtent: { value: new Vector3(1, 1, 1) },
@@ -48,6 +76,8 @@ export const sunShadowUniforms = {
 };
 
 export const SUN_SHADOW_GLSL = /* glsl */ `
+uniform highp sampler2D tSunFilter;
+uniform float uSunFilterOn;
 uniform highp sampler3D tSunVolume;
 uniform vec3 uSunVolumeOrigin;
 uniform vec3 uSunVolumeInvExtent;
@@ -92,6 +122,15 @@ float sunBlockerDistance(vec3 viewP, vec3 viewN, vec3 viewL) {
     t += max(width * 0.5, minStep);
   }
   return weight > 0.01 ? sum / weight : 0.0;
+}
+
+// What the transparent parts between a point and the sun let through of its light (see tSunFilter).
+vec3 sunFilter(vec4 shadowCoord, float shadowBias) {
+  if (uSunFilterOn < 0.5) return vec3(1.0);
+  vec3 c = shadowCoord.xyz / shadowCoord.w;
+  if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return vec3(1.0);
+  vec4 f = texture(tSunFilter, c.xy);
+  return c.z + shadowBias > f.a ? f.rgb : vec3(1.0);
 }
 
 // As three.js's getShadow (PCF), over a disc as wide as the sun's penumbra here.
@@ -139,7 +178,8 @@ const DIRECTIONAL_SHADOW =
  */
 export function withSoftSun(fragmentShader: string): string {
   const lights = ShaderChunk.lights_fragment_begin;
-  if (!lights.includes(DIRECTIONAL_SHADOW)) throw new Error("three.js's lights_fragment_begin has changed: the soft sun can't be put in");
+  if (!lights.includes(`${DIRECTIONAL_SHADOW} : 1.0;`))
+    throw new Error("three.js's lights_fragment_begin has changed: the soft sun can't be put in");
   return fragmentShader
     .replace(
       "#include <shadowmap_pars_fragment>",
@@ -148,11 +188,13 @@ export function withSoftSun(fragmentShader: string): string {
     .replace(
       "#include <lights_fragment_begin>",
       lights.replace(
-        DIRECTIONAL_SHADOW,
-        DIRECTIONAL_SHADOW.replace("getShadow(", "sunShadow(").replace(
+        `${DIRECTIONAL_SHADOW} : 1.0;`,
+        `${DIRECTIONAL_SHADOW.replace("getShadow(", "sunShadow(").replace(
           / \)$/,
           ", geometryPosition, geometryNormal, directLight.direction )",
-        ),
+        )} : 1.0;
+\t\t// Through transparent parts: coloured and dimmed.
+\t\tdirectLight.color *= ( directLight.visible && receiveShadow ) ? sunFilter( vDirectionalShadowCoord[ i ], directionalLightShadow.shadowBias ) : vec3( 1.0 );`,
       ),
     );
 }
@@ -160,19 +202,30 @@ export function withSoftSun(fragmentShader: string): string {
 const GROUND_SHADOW =
   "getShadow( directionalShadowMap[ i ], directionalLight.shadowMapSize, directionalLight.shadowIntensity, directionalLight.shadowBias, directionalLight.shadowRadius, vDirectionalShadowCoord[ i ] )";
 
+const GROUND_COLOUR = "gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );";
+
 /**
  * ShadowMaterial (the shadow-catching ground) with the soft sun. The
  * ground is level: its normal is world up.
+ *
+ * Its shadow is coloured where the sun comes through transparent parts:
+ * the material multiplies what is under it by what is left of the light,
+ * per channel (1 - opacity where the sun is blocked, as the black shadow
+ * blended over it at opacity was), so it must blend by multiplying (see
+ * GROUND_BLENDING); its alpha is the shadow's strength, as before.
  */
 export function groundWithSoftSun(shader: { vertexShader: string; fragmentShader: string }) {
+  if (!shader.fragmentShader.includes(GROUND_COLOUR))
+    throw new Error("three.js's ShadowMaterial has changed: the coloured shadow can't be put in");
   const mask = ShaderChunk.shadowmask_pars_fragment;
   if (!mask.includes(GROUND_SHADOW)) throw new Error("three.js's shadowmask_pars_fragment has changed: the soft sun can't be put in");
   shader.vertexShader = shader.vertexShader
     .replace("#include <common>", "#include <common>\nvarying vec3 vSunViewPosition;")
     .replace("#include <project_vertex>", "#include <project_vertex>\nvSunViewPosition = mvPosition.xyz;");
-  shader.fragmentShader = shader.fragmentShader.replace(
-    "#include <shadowmask_pars_fragment>",
-    `varying vec3 vSunViewPosition;
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      "#include <shadowmask_pars_fragment>",
+      `varying vec3 vSunViewPosition;
 #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
 ${SUN_SHADOW_GLSL}
 #endif
@@ -182,6 +235,30 @@ ${mask.replace(
     / \)$/,
     ", vSunViewPosition, normalize(mat3(viewMatrix) * vec3(0.0, 1.0, 0.0)), directionalLights[ i ].direction )",
   ),
-)}`,
-  );
+)}
+// What reaches the ground of the sunlight through transparent parts.
+vec3 groundSunFilter() {
+#if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+  return sunFilter(vDirectionalShadowCoord[ 0 ], directionalLightShadows[ 0 ].shadowBias);
+#else
+  return vec3(1.0);
+#endif
+}`,
+    )
+    .replace(
+      GROUND_COLOUR,
+      `vec3 light = getShadowMask() * groundSunFilter();
+\tgl_FragColor = vec4( 1.0 - opacity * ( 1.0 - light ), opacity * ( 1.0 - dot( light, vec3( 1.0 / 3.0 ) ) ) );`,
+    );
 }
+
+/** The ground's blending (see groundWithSoftSun): colour multiplied, alpha over. */
+export const GROUND_BLENDING = {
+  blending: CustomBlending,
+  blendEquation: AddEquation,
+  blendSrc: ZeroFactor,
+  blendDst: SrcColorFactor,
+  blendEquationAlpha: AddEquation,
+  blendSrcAlpha: OneFactor,
+  blendDstAlpha: OneMinusSrcAlphaFactor,
+} as const;
