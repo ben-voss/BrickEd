@@ -21,8 +21,11 @@ test("the brick-grid volume follows the model, and can be shown in its place", a
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const info = await page.evaluate(() => (window as any).brickedStore.editor.viewer.volumeInfo());
   expect(info.cell).toEqual([10, 4, 10]);
-  // 30 bricks, one of them transparent (left out: light passes through it).
-  expect(info.copies).toBe(29);
+  // 30 bricks, one of them transparent (in, by how much light it stops: in glass, not sum).
+  expect(info.copies).toBe(30);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const glass = await page.evaluate(() => (window as any).brickedStore.editor.viewer.volume.view.volume.glass.some((g: number) => g > 0));
+  expect(glass).toBe(true);
   const before = await page.evaluate(plastic);
   expect(before).toBeGreaterThan(0);
 

@@ -25,6 +25,11 @@
  * within a cell (a "block"), so a model of many copies of a few parts in a
  * few turns (most of them) stamps blocks by adding integers.
  *
+ * Transparent plastic is held apart (`glass`): it lets most of the light
+ * through, so it counts towards a cell's share only by how much it stops
+ * (its opacity), and takes no part in the cell's colour (it bounces little
+ * light about).
+ *
  * Space is the model's (LDraw: -y up), as the copies' matrices are.
  */
 
@@ -39,6 +44,8 @@ export const CELL_SIZES: readonly (readonly [number, number, number])[] = [
 export const MAX_CELLS = 16e6;
 /** Steps of each colour channel in `colour` (a full cell of the largest size, 400 fine cells, still fits 16 bits). */
 export const COLOUR_STEPS = 63;
+/** Steps of a transparent copy's opacity in `glass`. */
+export const GLASS_STEPS = 15;
 /** The colour of a copy stamped without one (and not metal). */
 const GREY = [0.5, 0.5, 0.5, 0];
 /** Empty cells kept round the model, so a copy moved a little beyond it still fits. */
@@ -68,6 +75,8 @@ export class BrickVolume {
    * BounceLight) and metalness (a mirror sends light on, not about).
    */
   readonly colour: Uint16Array;
+  /** Transparent plastic per cell: its fine cells times its opacity (GLASS_STEPS steps), summed over copies. */
+  readonly glass: Uint16Array;
   /** Cells changed since takeDirty(), as an inclusive box of cell indices, or null. */
   private dirty: { min: number[]; max: number[] } | null = null;
   /** A copy reached outside the volume (its cells there are dropped): time to make a bigger one. */
@@ -91,6 +100,7 @@ export class BrickVolume {
     this.dims = dims;
     this.sum = new Uint16Array(dims[0] * dims[1] * dims[2]);
     this.colour = new Uint16Array(dims[0] * dims[1] * dims[2] * 4);
+    this.glass = new Uint16Array(dims[0] * dims[1] * dims[2]);
     this.full = (cell[0] / FINE) * (cell[1] / FINE) * (cell[2] / FINE);
   }
 
@@ -104,9 +114,10 @@ export class BrickVolume {
 
   /**
    * Adds (`sign` 1) or removes (-1) a copy of the part `grid`, placed by `m`
-   * (column-major 4x4), of colour `rgb` (linear, 0..1) and metalness (a
-   * fourth entry, 0 if left out; removing takes the colour it was added
-   * with). `part` names it for the block cache.
+   * (column-major 4x4), of colour `rgb` (linear, 0..1), metalness (a
+   * fourth entry, 0 if left out) and opacity (a fifth, 1 if left out: under
+   * 1 the copy is transparent, see `glass`). Removing takes the colour it
+   * was added with. `part` names it for the block cache.
    */
   stamp(part: string, grid: PartGrid, m: ArrayLike<number>, sign: 1 | -1, rgb: readonly number[] = GREY) {
     if (grid.count === 0) return;
@@ -126,6 +137,8 @@ export class BrickVolume {
     const e = block.entries;
     const q = [0, 1, 2, 3].map((a) => Math.round(Math.min(1, Math.max(0, rgb[a] ?? 0)) * COLOUR_STEPS));
     const col = this.colour;
+    const opacity = Math.round(Math.min(1, Math.max(0, rgb[4] ?? 1)) * GLASS_STEPS);
+    const clear = opacity < GLASS_STEPS;
     const lo = [Infinity, Infinity, Infinity];
     const hi = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < e.length; i += 4) {
@@ -137,8 +150,11 @@ export class BrickVolume {
         continue;
       }
       const k = x + nx * (y + ny * z);
-      this.sum[k] = Math.max(0, this.sum[k] + sign * e[i + 3]);
-      for (let a = 0; a < 4; a++) col[k * 4 + a] = Math.max(0, col[k * 4 + a] + sign * e[i + 3] * q[a]);
+      if (clear) this.glass[k] = Math.max(0, this.glass[k] + sign * e[i + 3] * opacity);
+      else {
+        this.sum[k] = Math.max(0, this.sum[k] + sign * e[i + 3]);
+        for (let a = 0; a < 4; a++) col[k * 4 + a] = Math.max(0, col[k * 4 + a] + sign * e[i + 3] * q[a]);
+      }
       if (x < lo[0]) lo[0] = x;
       if (y < lo[1]) lo[1] = y;
       if (z < lo[2]) lo[2] = z;
@@ -177,16 +193,20 @@ export class BrickVolume {
     return { entries };
   }
 
-  /** A cell's share of plastic, 0..1. */
+  /** A cell's share of plastic, 0..1 (transparent plastic by its opacity). */
   fraction(x: number, y: number, z: number): number {
     const [nx, ny] = this.dims;
-    return Math.min(1, this.sum[x + nx * (y + ny * z)] / this.full);
+    return this.share(x + nx * (y + ny * z));
+  }
+
+  /** Cell i's share of plastic, 0..1 (transparent plastic by its opacity). */
+  share(i: number): number {
+    return Math.min(1, (this.sum[i] + this.glass[i] / GLASS_STEPS) / this.full);
   }
 
   /** The volume as bytes (0..255 = share of plastic), a cell each, x fastest: what the GPU texture holds. */
   bytes(out = new Uint8Array(this.sum.length)): Uint8Array {
-    const k = 255 / this.full;
-    for (let i = 0; i < this.sum.length; i++) out[i] = Math.min(255, Math.round(this.sum[i] * k));
+    for (let i = 0; i < this.sum.length; i++) out[i] = Math.round(this.share(i) * 255);
     return out;
   }
 

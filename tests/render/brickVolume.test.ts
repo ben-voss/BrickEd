@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest";
 import { Matrix4 } from "three";
 import type { MeshData } from "@core/types";
 import { FINE, voxelizePart } from "@render/volume/partGrid";
-import { BrickVolume } from "@render/volume/BrickVolume";
+import { BrickVolume, GLASS_STEPS } from "@render/volume/BrickVolume";
+import { glassOpacity } from "@render/Viewer";
 
 /** A closed box's surface, from `lo` to `hi`. */
 function box(lo: number[], hi: number[]): MeshData {
@@ -188,5 +189,35 @@ describe("BrickVolume", () => {
     v.stamp("plate", plate, at(0, 0, 0), 1, [1, 0, 0]);
     const bytes = v.colourBytes();
     for (let i = 0; i < v.sum.length; i++) if (v.sum[i] > 0) expect(bytes[i * 4 + 3]).toBe(0);
+  });
+
+  it("counts transparent plastic by its opacity, apart from the colour, and takes it away exactly", () => {
+    const v = BrickVolume.around([-40, -16, -40], [40, 16, 40]);
+    v.stamp("plate", plate, at(0, 0, 0), 1, [1, 1, 1, 0, 0.2]);
+    expect(v.sum.every((s) => s === 0)).toBe(true);
+    expect(v.colour.every((c) => c === 0)).toBe(true);
+    const shares = new Set<number>();
+    for (let z = 0; z < v.dims[2]; z++)
+      for (let y = 0; y < v.dims[1]; y++) for (let x = 0; x < v.dims[0]; x++) if (v.fraction(x, y, z) > 0) shares.add(v.fraction(x, y, z));
+    expect(shares).toEqual(new Set([Math.round(0.2 * GLASS_STEPS) / GLASS_STEPS]));
+    // An opaque plate in the same cells: full, whatever the glass.
+    v.stamp("plate", plate, at(0, 0, 0), 1, [1, 0, 0]);
+    expect(Math.max(...v.bytes())).toBe(255);
+    v.stamp("plate", plate, at(0, 0, 0), -1, [1, 1, 1, 0, 0.2]);
+    expect(v.glass.every((g) => g === 0)).toBe(true);
+    // Opacity 1 is opaque plastic.
+    v.stamp("plate", plate, at(0, 0, 0), 1, [0, 0, 1, 0, 1]);
+    expect(v.glass.every((g) => g === 0)).toBe(true);
+  });
+});
+
+describe("glassOpacity", () => {
+  it("stops a little of the light through clear plastic and most through dark colours", () => {
+    const clear = glassOpacity([0.98, 0.98, 0.98], 0.5);
+    const red = glassOpacity([0.8, 0.02, 0.02], 0.5);
+    expect(clear).toBeGreaterThan(0.15);
+    expect(clear).toBeLessThan(0.25);
+    expect(red).toBeGreaterThan(0.8);
+    expect(red).toBeLessThan(1);
   });
 });

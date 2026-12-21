@@ -94,13 +94,11 @@ export class VolumeView {
     const d = this.volume.takeDirty();
     if (!d) return false;
     const [nx, ny] = this.volume.dims;
-    const k = 255 / this.volume.full;
-    const sum = this.volume.sum;
     for (let z = d.min[2]; z <= d.max[2]; z++)
       for (let y = d.min[1]; y <= d.max[1]; y++)
         for (let x = d.min[0]; x <= d.max[0]; x++) {
           const i = x + nx * (y + ny * z);
-          this.bytes[i] = Math.min(255, Math.round(sum[i] * k));
+          this.bytes[i] = Math.round(this.volume.share(i) * 255);
           this.volume.colourByte(i, this.colourBytes);
         }
     this.texture.needsUpdate = true;

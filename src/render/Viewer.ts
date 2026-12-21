@@ -1581,11 +1581,6 @@ export class Viewer {
           if (p.key === undefined || !data) continue;
           seen.add(p.key);
           const was = stamped.get(p.key);
-          if (!this.blocksLight(p)) {
-            if (was) v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1, was.rgb);
-            stamped.delete(p.key);
-            continue;
-          }
           const m = p.matrix.elements;
           const rgb = this.stampColour(p.color);
           if (was && was.part === name && sameMatrix(was.m, m) && sameRgb(was.rgb, rgb)) continue;
@@ -1606,10 +1601,16 @@ export class Viewer {
     this.volumeMs = performance.now() - t0;
   }
 
-  /** A colour as the volume takes it: linear rgb, and metalness (see BrickVolume.colour). */
+  /**
+   * A colour as the volume takes it: linear rgb, metalness (see
+   * BrickVolume.colour) and, for transparent plastic, how much light it
+   * stops (see glassOpacity).
+   */
   private stampColour(code: number): number[] {
     const c = this.colorOf(code);
-    return [...c.rgb, finishOf(c)[0]];
+    const out = [...c.rgb, finishOf(c)[0]];
+    if (c.alpha < 1) out.push(glassOpacity(c.rgb, c.alpha));
+    return out;
   }
 
   /** A new volume around the model, every copy stamped in. */
@@ -1628,7 +1629,7 @@ export class Viewer {
       const name = b.data.name;
       const grid = this.partGrid(name, b.data);
       for (const p of b.placements) {
-        if (p.key === undefined || !this.blocksLight(p)) continue;
+        if (p.key === undefined) continue;
         const rgb = this.stampColour(p.color);
         v.stamp(name, grid, p.matrix.elements, 1, rgb);
         stamped.set(p.key, { part: name, m: Float32Array.from(p.matrix.elements), rgb: [...rgb] });
@@ -1636,14 +1637,6 @@ export class Viewer {
     }
     this.volume = { view: new VolumeView(v), stamped };
     if (this.volumeShown) this.modelRoot.add(this.volume.view.mesh);
-  }
-
-  /**
-   * Whether a copy goes into the volume: opaque ones only, for now (light
-   * through transparent parts, coloured by them, is to come).
-   */
-  private blocksLight(p: Placement): boolean {
-    return this.colorOf(p.color).alpha >= 1;
   }
 
   /** The brick-grid volume's size, for development: cells, cell size (LDU) and fine cells per part. */
@@ -2684,10 +2677,23 @@ function sameMatrix(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
 }
 
 /** A copy as it was stamped into the volume: its part, matrix and colour (to take it out again exactly). */
+/**
+ * How much of the sky's light a wall of transparent plastic stops, 0..1: the
+ * light comes from every side, so each of the wall's two surfaces reflects
+ * about a tenth of it (Fresnel, averaged over the hemisphere), and the
+ * plastic absorbs the rest as plasticThrough does face on (`rgb`, linear,
+ * to the power of twice the density `alpha`), weighed as the eye weighs
+ * colours. Its haze only scatters the light: it still arrives.
+ */
+export function glassOpacity(rgb: readonly number[], alpha: number): number {
+  const t = (i: number) => Math.pow(Math.max(rgb[i], 1e-4), 2 * alpha);
+  return 1 - 0.81 * (0.2126 * t(0) + 0.7152 * t(1) + 0.0722 * t(2));
+}
+
 interface Stamped {
   part: string;
   m: Float32Array;
-  /** Linear rgb and metalness. */
+  /** As stampColour: linear rgb, metalness, and opacity if transparent. */
   rgb: number[];
 }
 
