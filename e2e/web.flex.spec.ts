@@ -874,3 +874,65 @@ test("a hose's end piece sits on the stud it is put on (its face on the stud's b
   expect(await attached("30527c01-flex-1.ldr")).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+/** a · b, LDraw transforms (rotation, then translation). */
+const composed = (a: number[], b: number[]) => {
+  const out = new Array<number>(12).fill(0);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) for (let k = 0; k < 3; k++) out[r * 3 + c] += a[r * 3 + k] * b[k * 3 + c];
+    out[9 + r] = a[9 + r];
+    for (let k = 0; k < 3; k++) out[9 + r] += a[r * 3 + k] * b[9 + k];
+  }
+  return out;
+};
+
+test("a braided string's end goes on a stud as its end plate does: flat on it, the string leaving it level, towards its other end", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("76384.dat", 0, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  await expect.poll(() => editor(page, `e.viewer.partBounds("71149k01.dat").isEmpty()`)).toBe(false);
+  await drag(page, await editor(page, `e.viewer.pathHandleOnScreen(1)`), {
+    clientX: box.x + box.width * 0.5,
+    clientY: box.y + box.height * 0.45,
+  });
+  const attached = () =>
+    editor(
+      page,
+      `e.doc.files.find((f) => f.name === "76384-flex-1.ldr").lines.filter((l) => l.kind === "raw" && l.text.includes("PATH_ATTACH")).length`,
+    );
+  await expect.poll(attached).toBe(1);
+
+  // In the model's space: the string, its end point and its end plates; every stud there.
+  const got = (await editor(
+    page,
+    `(() => {
+      const model = e.doc.files[0].lines.filter((l) => l.kind === "ref");
+      const flex = model.find((r) => r.file.toLowerCase() === "76384-flex-1.ldr");
+      const f = e.doc.files.find((x) => x.name === "76384-flex-1.ldr");
+      const points = f.lines.filter((l) => l.kind === "raw" && l.text.includes("PATH_POINT")).map((l) => { const v = /posOri=([^\\]]*)/.exec(l.text)[1].trim().split(/\\s+/).map(Number); return [...v.slice(3), ...v.slice(0, 3)]; });
+      const plates = f.lines.filter((l) => l.kind === "ref" && l.file.toLowerCase() === "71149k01.dat").map((r) => r.m);
+      const studs = model.filter((r) => r !== flex).flatMap((r) => e.viewer.partStuds(r.file).map((s) => [r.m, s]));
+      const b = e.viewer.partBounds("71149k01.dat");
+      return { flex: flex.m, points, plates, studs, bottom: b.max.y };
+    })()`,
+  )) as { flex: number[]; points: number[][]; plates: number[][]; studs: number[][][]; bottom: number };
+  const end = composed(got.flex, got.points.at(-1)!);
+  const start = composed(got.flex, got.points[0]);
+  const plate = got.plates
+    .map((m) => composed(got.flex, m))
+    .sort((a, b) => Math.hypot(a[9] - end[9], a[11] - end[11]) - Math.hypot(b[9] - end[9], b[11] - end[11]))[0];
+  // Flat (upright, as on the pyramid's studs), its underside's middle on a stud's base.
+  expect([plate[1], plate[4], plate[7]].map((v) => Math.round(v * 1e6) / 1e6 + 0)).toEqual([0, 1, 0]);
+  const under = [plate[9] + plate[1] * got.bottom, plate[10] + plate[4] * got.bottom, plate[11] + plate[7] * got.bottom];
+  const bases = got.studs.map(([m, s]) => composed(m, s));
+  expect(bases.some((s) => Math.hypot(s[9] - under[0], s[10] - under[1], s[11] - under[2]) < 1e-3)).toBe(true);
+  // The string leaves it level (the path arrives along the end point's -Y), from its other end's side.
+  expect(Math.abs(end[4])).toBeLessThan(1e-6);
+  const back = [end[1], end[7]];
+  const toward = [start[9] - end[9], start[11] - end[11]];
+  expect(back[0] * toward[0] + back[1] * toward[1]).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});

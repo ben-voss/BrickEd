@@ -80,6 +80,7 @@ import {
   reshape,
   shownPart,
   twistOf,
+  twistedPoints,
   withKind,
   type Candidate,
   type FlexStatus,
@@ -87,7 +88,7 @@ import {
 import { kindOfPath } from "@core/flex/autoCurve";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, withTubeExpanded, type LinkLayout } from "@core/flex/layout";
-import { pathCurve, withPoint } from "@core/flex/generate";
+import { pathCurve, regenerate, withPoint } from "@core/flex/generate";
 import { attach, attachmentsOf, followed, withAttachments } from "@core/flex/attach";
 import { drooped, hang } from "@core/flex/hang";
 import type { V3 } from "@core/flex/curve";
@@ -1628,7 +1629,8 @@ export class Editor {
     // (From the lines as they were: previews change the file's.)
     const face = end ? this.endFace({ ...edit.file, lines: edit.lines }, edit.points, end) : null;
     const onto = end && !free ? this.connectorUnder(ray, endFits(edit.file, face?.stud ?? false)) : null;
-    // On a stud: its end piece's face on the stud's base (the path ends that far up from it).
+    // On a stud: its end piece's socket on it, if it sits across the path; else its face on the stud's base (the path ends that far up from it).
+    if (onto?.stud && face?.socket) return this.previewPoint(edit, this.socketOnStud(edit, onto.m, face.socket), onto.ref, true);
     if (onto) return this.previewPoint(edit, pathEndOnStud(onto.m, end!, onto.stud ? (face?.reach ?? 0) : 0), onto.ref);
     const m = this.resolved().m;
     const o = pointInContext(m, [ray.origin.x, ray.origin.y, ray.origin.z]);
@@ -1689,21 +1691,30 @@ export class Editor {
    * from its end pieces (its caps, where the library part has them): how far
    * past the path's end their outer face is (LDU: what sits on a stud's
    * base), and whether that face is a stud pointing out (as the 12L hose's
-   * 757: it goes under a brick or into a hole, not onto a stud). Nothing for
-   * the other families (their ends are placed as families.ts says), or if
-   * its end pieces' geometry isn't loaded.
+   * 757: it goes under a brick or into a hole, not onto a stud). An end
+   * piece upright across the path (the braided string's end studs, round
+   * 1 x 1 plates the string leaves from the side) sits on a stud as a plate
+   * does: its `socket` (the middle of its underside, as a stud's frame: the
+   * path's space) is what goes on it. Nothing for the other families (their
+   * ends are placed as families.ts says), or if its end pieces' geometry
+   * isn't loaded.
    */
-  private endFace(file: ModelFile, points: readonly PathPoint[], end: "start" | "end"): { reach: number; stud: boolean } {
+  private endFace(
+    file: ModelFile,
+    points: readonly PathPoint[],
+    end: "start" | "end",
+  ): { reach: number; stud: boolean; socket: Mat | null } {
     const path = readPath(file);
     const family = flexStatus(file)?.kind.family ?? "";
     const p = end === "start" ? points[0] : points.at(-1);
-    if (!path || !p || !family.startsWith("links:")) return { reach: 0, stud: false };
+    if (!path || !p || !family.startsWith("links:")) return { reach: 0, stud: false, socket: null };
     // Out of the path at this end: against the travel (a point's -Y) at the start, along it at the end.
     const k = end === "start" ? 1 : -1;
     const out: V3 = [p.m[1] * k, p.m[4] * k, p.m[7] * k];
     const along = (v: readonly number[]) => (v[0] - p.m[9]) * out[0] + (v[1] - p.m[10]) * out[1] + (v[2] - p.m[11]) * out[2];
     let reach = 0;
     const studs: number[] = [];
+    let socket: { m: Mat; size: number } | null = null;
     for (const cap of path.caps) {
       if ((getParam(cap, "group") ?? "start").toLowerCase() !== end) continue;
       const part = getParam(cap, "part");
@@ -1711,6 +1722,11 @@ export class Editor {
       if (!part || !m) continue;
       const b = this.viewer.partBounds(part);
       if (b.isEmpty()) continue;
+      // Upright across the path (its Y square to it): the biggest such piece's underside.
+      const y = Math.hypot(m[1], m[4], m[7]);
+      const size = (b.max.x - b.min.x) * (b.max.y - b.min.y) * (b.max.z - b.min.z);
+      if (y > 0 && Math.abs(m[1] * out[0] + m[4] * out[1] + m[7] * out[2]) / y < 0.01 && (!socket || size > socket.size))
+        socket = { m: compose(m, [1, 0, 0, 0, 1, 0, 0, 0, 1, (b.min.x + b.max.x) / 2, b.max.y, (b.min.z + b.max.z) / 2]), size };
       for (const x of [b.min.x, b.max.x])
         for (const y of [b.min.y, b.max.y])
           for (const z of [b.min.z, b.max.z]) reach = Math.max(reach, along(transformPoint(m, [x, y, z])));
@@ -1721,7 +1737,31 @@ export class Editor {
       }
     }
     // A stud pointing out at its outer face (a stud is 4 LDU tall).
-    return { reach, stud: studs.some((a) => a >= reach - STUD_HEIGHT - 0.5) };
+    return { reach, stud: studs.some((a) => a >= reach - STUD_HEIGHT - 0.5), socket: socket?.m ?? null };
+  }
+
+  /**
+   * The dragged end (the context's space) with its end piece's socket (see
+   * endFace) on `stud`, the path's end going with it; turned about the stud
+   * (the piece is round) so the path leaves it towards its other end.
+   */
+  private socketOnStud(edit: NonNullable<Editor["pointDrag"]>, stud: Mat, socket: Mat): Mat {
+    const p = edit.points[edit.index].m;
+    const rel = compose(inverse(socket), p);
+    const first = compose(stud, rel);
+    // The way into the path from the end piece: the travel at the start, back against it at the end.
+    const k = edit.index === 0 ? -1 : 1;
+    const leave: V3 = [first[1] * k, first[4] * k, first[7] * k];
+    const other = compose(edit.ref, edit.points[edit.index === 0 ? edit.points.length - 1 : 0].m);
+    const toward: V3 = [other[9] - stud[9], other[10] - stud[10], other[11] - stud[11]];
+    // Angles about the stud's Y, in its X-Z plane.
+    const angle = (v: V3) => Math.atan2(v[0] * stud[2] + v[1] * stud[5] + v[2] * stud[8], v[0] * stud[0] + v[1] * stud[3] + v[2] * stud[6]);
+    const across = Math.hypot(
+      ...toward.map((t, i) => t - (toward[0] * stud[1] + toward[1] * stud[4] + toward[2] * stud[7]) * stud[1 + 3 * i]),
+    );
+    const t = across > 1e-6 ? angle(leave) - angle(toward) : 0;
+    const turn = [Math.cos(t), 0, Math.sin(t), 0, 1, 0, -Math.sin(t), 0, Math.cos(t), 0, 0, 0];
+    return compose(compose(stud, turn), rel);
   }
 
   /**
@@ -1729,7 +1769,7 @@ export class Editor {
    * again; unless it already is there. An end goes onto `on` (attached to
    * it: see core/flex/attach.ts), or, null, comes off what it was on.
    */
-  private previewPoint(edit: NonNullable<Editor["pointDrag"]>, at: Mat, on: PartRef | null) {
+  private previewPoint(edit: NonNullable<Editor["pointDrag"]>, at: Mat, on: PartRef | null, keepRoll = false) {
     const next = at.map(clean);
     if (next.every((v, i) => v === edit.shown[i])) return;
     edit.shown = next;
@@ -1745,7 +1785,9 @@ export class Editor {
       // The gentlest curve, arching over what is between: where it drops from when let go.
       const arch = { ...file, lines: reshape(file, points, {}, this.flexCandidates()) };
       edit.droop = droop && end ? { ...droop, file, end, on: on!, point, from: arch } : null;
-      const shaped = droop ? { ...file, lines: reshape(file, droop.points, {}, this.flexCandidates(), droop.length) } : arch;
+      const fitted = droop ? { ...file, lines: reshape(file, droop.points, {}, this.flexCandidates(), droop.length) } : arch;
+      // An end piece set on a stud as a plate is (socketOnStud): the end keeps the roll it was given.
+      const shaped = keepRoll && end === "end" ? rolledTo(fitted, point) : fitted;
       const lines = end ? attach(shaped, end, edit.ref, on, point).lines : shaped.lines;
       edit.op = new ReplaceFileLines("Move Point", edit.file.key, lines);
       edit.op.apply(this.doc);
@@ -2864,6 +2906,27 @@ function orthonormal(m: Mat): Mat {
  * it. A path travels along its points' -Y, so the start takes the stud's
  * frame and the end takes it turned half round (about X), to arrive.
  */
+/**
+ * A path file with its twist changed so that its last point (made again by
+ * the twist: pathFile.ts twistedPoints) has the roll `want` has about the
+ * way the path goes there, the end pieces turning with it.
+ */
+function rolledTo(file: ModelFile, want: Mat): ModelFile {
+  const path = readPath(file);
+  const last = path?.points.at(-1);
+  if (!path || !last) return file;
+  const r = last.m;
+  const col = (m: Mat, i: number): V3 => [m[i], m[3 + i], m[6 + i]];
+  const [rx, ry, wx] = [col(r, 0), col(r, 1), col(want, 0)];
+  const c: V3 = [rx[1] * wx[2] - rx[2] * wx[1], rx[2] * wx[0] - rx[0] * wx[2], rx[0] * wx[1] - rx[1] * wx[0]];
+  // The turn about the point's Y from its X to the wanted X; turning the end by a about Y takes a from the twist.
+  const a = (Math.atan2(c[0] * ry[0] + c[1] * ry[1] + c[2] * ry[2], rx[0] * wx[0] + rx[1] * wx[1] + rx[2] * wx[2]) * 180) / Math.PI;
+  if (Math.abs(a) < 1e-6) return file;
+  const twist = Math.round((twistOf(path) - a) * 1e4) / 1e4;
+  const twisted = withTwist(file, twist);
+  return { ...twisted, lines: regenerate(twisted, twistedPoints(path.points, twist)) };
+}
+
 /**
  * A path's end on a stud (or port), `up` LDU out along it (its end piece's
  * face on the stud's base: see Editor.endFace), coming out of it at the
