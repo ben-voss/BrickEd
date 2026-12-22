@@ -88,6 +88,7 @@ import { kindOfPath } from "@core/flex/autoCurve";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, type LinkLayout } from "@core/flex/layout";
 import { pathCurve, withPoint } from "@core/flex/generate";
+import { attach, attachmentsOf, followed } from "@core/flex/attach";
 import { readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
@@ -234,7 +235,7 @@ export class Editor {
     anchor: [number, number, number] | null;
     /** Whether a move would run into something (collision detection on), else null. */
     blocked: Blocker | null;
-    op: UpdateRefs | null;
+    op: Operation | null;
   } | null = null;
   /**
    * The path point being edited (see "Flexible parts"): point `index` of
@@ -285,7 +286,7 @@ export class Editor {
     moved: Mat;
     /** Whether a move would run into something (collision detection on), else null. */
     blocked: Blocker | null;
-    op: UpdateRefs | null;
+    op: Operation | null;
   } | null = null;
 
   /**
@@ -1119,6 +1120,28 @@ export class Editor {
   // ---- Transforms --------------------------------------------------------------------
 
   /**
+   * References of the file being edited moved (id -> new transform), as one
+   * operation: with each flexible part whose ends are attached to a part
+   * moving (see core/flex/attach.ts) re-routed to follow it. A flexible part
+   * moving itself moves whole, its ends with it.
+   */
+  private moveOp(label: string, moved: Map<number, Mat>): Operation {
+    const op = new UpdateRefs(label, this.doc, new Map([...moved].map(([id, m]) => [id, { m }])));
+    const refs = this.resolved().file.lines.filter((l): l is PartRef => l.kind === "ref");
+    const follow: Operation[] = [];
+    const seen = new Set<string>();
+    for (const flex of refs) {
+      const file = findFile(this.doc, flex.file);
+      if (!file || !isFlexibleFile(file) || seen.has(file.key) || moved.has(flex.id)) continue;
+      seen.add(file.key);
+      if (attachmentsOf(file).length === 0) continue;
+      const points = followed(file, flex, refs, moved);
+      if (points) follow.push(new ReplaceFileLines(label, file.key, reshape(file, points, {}, this.flexCandidates())));
+    }
+    return follow.length ? new Compound(label, [op, ...follow]) : op;
+  }
+
+  /**
    * Changes the selected references' transforms. With `moved` (the change as
    * one transform of the context's space), collision detection may refuse it:
    * false, and nothing changes.
@@ -1131,7 +1154,7 @@ export class Editor {
       this.onBlocked(`${what}: it would go into another part. (Collision detection is on, in the grid settings.)`);
       return false;
     }
-    this.apply(new UpdateRefs(label, this.doc, new Map(refs.map((r) => [r.id, { m: transform(r.m) }]))));
+    this.apply(this.moveOp(label, new Map(refs.map((r) => [r.id, transform(r.m)]))));
     return true;
   }
 
@@ -1320,7 +1343,7 @@ export class Editor {
         const about = rotationAbout(axis, snapped, edit.pivot);
         for (const r of edit.refs) changes.set(r.id, { m: compose(about, r.m).map(clean) });
       }
-      edit.op = new UpdateRefs(edit.handle.kind === "move" ? "Move" : "Rotate", this.doc, changes);
+      edit.op = this.moveOp(edit.handle.kind === "move" ? "Move" : "Rotate", new Map([...changes].map(([id, c]) => [id, c.m])));
       edit.op.apply(this.doc);
     }
     void this.afterEdit();
@@ -1546,7 +1569,7 @@ export class Editor {
     if (!edit) return;
     const end = edit.index === 0 ? "start" : edit.index === edit.points.length - 1 ? "end" : null;
     const onto = end && !free ? this.connectorUnder(ray, endFits(edit.file)) : null;
-    if (onto) return this.previewPoint(edit, pathEndOnStud(onto, end!));
+    if (onto) return this.previewPoint(edit, pathEndOnStud(onto.m, end!), onto.ref);
     const m = this.resolved().m;
     const o = pointInContext(m, [ray.origin.x, ray.origin.y, ray.origin.z]);
     const d = directionInContext(m, [ray.direction.x, ray.direction.y, ray.direction.z]);
@@ -1559,16 +1582,16 @@ export class Editor {
     const vertical = g.snap ? g.vertical : FREE.move;
     const snap = (v: number, step: number) => clean(Math.round(v / step) * step);
     const at = [0, 1, 2].map((k) => (k === n ? edit.from[9 + k] : snap(o[k] + d[k] * t, k === 1 ? vertical : across)));
-    this.previewPoint(edit, [...edit.from.slice(0, 9), at[0], at[1], at[2]]);
+    this.previewPoint(edit, [...edit.from.slice(0, 9), at[0], at[1], at[2]], null);
   }
 
   /**
    * The connector (the context's space, orthonormal) under a ray that an end
    * fits (`fits`: studs, pin holes, …): on a part other than the selection,
-   * the one nearest the point hit, within reach. Null with stud snapping
-   * off, or none there.
+   * the one nearest the point hit, within reach; and the reference it is on
+   * (of the file being edited). Null with stud snapping off, or none there.
    */
-  private connectorUnder(ray: LdrawRay, fits: ReadonlySet<Connector>): Mat | null {
+  private connectorUnder(ray: LdrawRay, fits: ReadonlySet<Connector>): { m: Mat; ref: PartRef | null } | null {
     if (!this.grid.studs) return null;
     const hit = this.viewer.pickAlong(ray, (key) => this.inSelection(key));
     const on = hit ? this.sync.placements.find((p) => p.key === hit.key) : null;
@@ -1592,11 +1615,19 @@ export class Editor {
         best = c;
       }
     }
-    return best ? orthonormal(best) : null;
+    if (!best) return null;
+    // The reference of the file being edited it is on (the part, or the submodel it is in).
+    const id = childInContext(hit.key, this.context);
+    const ref = this.resolved().file.lines.find((l): l is PartRef => l.kind === "ref" && l.id === id) ?? null;
+    return { m: orthonormal(best), ref };
   }
 
-  /** Shows the dragged point at `at` (the context's space), the part made again; unless it already is there. */
-  private previewPoint(edit: NonNullable<Editor["pointDrag"]>, at: Mat) {
+  /**
+   * Shows the dragged point at `at` (the context's space), the part made
+   * again; unless it already is there. An end goes onto `on` (attached to
+   * it: see core/flex/attach.ts), or, null, comes off what it was on.
+   */
+  private previewPoint(edit: NonNullable<Editor["pointDrag"]>, at: Mat, on: PartRef | null) {
     const next = at.map(clean);
     if (next.every((v, i) => v === edit.shown[i])) return;
     edit.shown = next;
@@ -1605,11 +1636,10 @@ export class Editor {
     if (!next.every((v, i) => v === clean(edit.from[i]))) {
       const point = compose(inverse(edit.ref), next).map(clean);
       const file = { ...edit.file, lines: edit.lines };
-      edit.op = new ReplaceFileLines(
-        "Move Point",
-        edit.file.key,
-        reshape(file, withPoint(edit.points, edit.index, point), {}, this.flexCandidates()),
-      );
+      const shaped = { ...file, lines: reshape(file, withPoint(edit.points, edit.index, point), {}, this.flexCandidates()) };
+      const end = edit.index === 0 ? "start" : edit.index === edit.points.length - 1 ? "end" : null;
+      const lines = end ? attach(shaped, end, edit.ref, on, point).lines : shaped.lines;
+      edit.op = new ReplaceFileLines("Move Point", edit.file.key, lines);
       edit.op.apply(this.doc);
     }
     void this.afterEdit();
@@ -1799,7 +1829,7 @@ export class Editor {
     if (!moved.every((v, i) => v === IDENTITY[i])) {
       const changes = new Map<number, { m: Mat }>();
       for (const r of edit.refs) changes.set(r.id, { m: compose(moved, r.m).map(clean) });
-      edit.op = new UpdateRefs("Move", this.doc, changes);
+      edit.op = this.moveOp("Move", new Map([...changes].map(([id, c]) => [id, c.m])));
       edit.op.apply(this.doc);
     }
     void this.afterEdit();

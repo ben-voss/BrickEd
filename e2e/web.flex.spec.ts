@@ -472,3 +472,52 @@ test("a tube's end dragged over a pneumatic valve goes onto the nozzle nearest t
   expect(end.slice(0, 3).map((v, k) => Math.round(v + tube[9 + k]))).toEqual([n[9], n[10], n[11]].map((v) => Math.round(v)));
   expect(errors).toEqual([]);
 });
+
+test("a tube's end put on a brick's stud stays on it when the brick is moved with the arrow keys; undone together", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("14653-f1.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  const tube = (await editor(page, `e.selectedRefs()[0]`)) as { id: number; m: number[] };
+  // Onto the top brick (pyramid4's pink 2 x 2).
+  await drag(page, (await editor(page, `e.viewer.pathHandleOnScreen(1)`)) as Point, {
+    clientX: box.x + box.width * 0.5,
+    clientY: box.y + box.height * 0.33,
+  });
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  const attachLine = await editor(
+    page,
+    `e.doc.files.find((f) => f.name.includes("-flex-")).lines.find((l) => l.kind === "raw" && l.text.includes("PATH_ATTACH"))?.text`,
+  );
+  expect(attachLine).toMatch(/^0 !BRICKED PATH_ATTACH \[end=end\] \[part=\S+\.dat\] \[at=/);
+  const endAt = async () =>
+    placeOf((await pointLines(page))[1])
+      .split(" ")
+      .map(Number)
+      .slice(0, 3);
+  const before = await endAt();
+
+  // The brick it is on, selected and moved one step with an arrow key.
+  const part = /\[part=(\S+)\]/.exec(attachLine)![1];
+  const brick = (await editor(
+    page,
+    `e.doc.files[0].lines.filter((l) => l.kind === "ref" && l.file.toLowerCase() === "${part}").map((l) => ({ id: l.id, m: l.m }))`,
+  )) as { id: number; m: number[] }[];
+  // Of that part's copies, the one the end is on: nearest it.
+  const world = before.map((v, k) => v + tube.m[9 + k]);
+  const on = brick.sort(
+    (a, b) => Math.hypot(...[0, 1, 2].map((k) => a.m[9 + k] - world[k])) - Math.hypot(...[0, 1, 2].map((k) => b.m[9 + k] - world[k])),
+  )[0];
+  await editor(page, `e.select([${on.id}])`);
+  await page.locator(".viewport canvas").hover();
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move");
+  const moved = (await editor(page, `e.doc.files[0].lines.find((l) => l.id === ${on.id}).m`)) as number[];
+  const delta = [0, 1, 2].map((k) => moved[9 + k] - on.m[9 + k]);
+  expect(delta.some((d) => d !== 0)).toBe(true);
+  expect(await endAt()).toEqual(before.map((v, k) => v + delta[k]));
+
+  await editor(page, `e.undo()`);
+  await expect.poll(endAt).toEqual(before);
+  expect(errors).toEqual([]);
+});

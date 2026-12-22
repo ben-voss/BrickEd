@@ -369,6 +369,74 @@ describe("Editor path handles", () => {
     expect([end[4], end[7], end[10]].map((v) => v + 0)).toEqual([-1, 0, 0]); // into the hole, +X
   });
 
+  it("keeps an end on the part it was put on: moving that part re-routes the tube, one undo step", async () => {
+    const { h, tube, path, drag } = await withTube();
+    const brick = h.refs()[0];
+    drag.start(1, ray([0, -100, 0], [0, 1, 0]));
+    h.viewer.pickAlongResult = { key: String(brick.id), point: new Vector3(212, 0, 8) };
+    drag.drag(ray([212, -100, 8], [0, 1, 0]), false);
+    drag.end(true);
+    await h.settle();
+    const file = () => h.ed.doc.files.find((x) => x.name === "14653-f1-flex-1.ldr")!;
+    const attachLines = () => file().lines.flatMap((l) => (l.kind === "raw" && l.text.includes("PATH_ATTACH") ? [l.text] : []));
+    expect(attachLines()).toEqual(["0 !BRICKED PATH_ATTACH [end=end] [part=3001.dat] [at=10 0 10 1 0 0 0 -1 0 0 0 -1]"]);
+    const endAt = () => path()[1].split(" ").map(Number).slice(0, 3);
+    expect(endAt()).toEqual([210 - tube.m[9], 0 - tube.m[10], 10 - tube.m[11]].map((v) => v + 0));
+    const start = path()[0];
+
+    // The brick moved 40 along X: the end goes with it; the start stays.
+    h.ed.select([brick.id]);
+    h.ed.moveSelectionBy(0, 40);
+    await h.settle();
+    expect(endAt()).toEqual([250 - tube.m[9], 0 - tube.m[10], 10 - tube.m[11]].map((v) => v + 0));
+    expect(path()[0]).toBe(start);
+    expect(h.ed.history.undoLabel).toBe("Move");
+    h.ed.undo();
+    await h.settle();
+    expect(endAt()).toEqual([210 - tube.m[9], 0 - tube.m[10], 10 - tube.m[11]].map((v) => v + 0));
+    expect(h.refs()[0].m[9]).toBe(200);
+
+    // Saved and opened again, it still is (found by where it is).
+    const again = await open(h.ed.text);
+    again.viewer.studs["3001.dat"] = studs(4, 2);
+    again.ed.select([again.refs()[0].id]);
+    again.ed.moveSelectionBy(2, -20);
+    await again.settle();
+    const f = again.ed.doc.files.find((x) => x.name === "14653-f1-flex-1.ldr")!;
+    const end = f.lines.flatMap((l) => (l.kind === "raw" && l.text.includes("PATH_POINT") ? [l.text.match(/posOri=([^\]]*)/)![1]] : []))[1];
+    expect(end.split(" ").map(Number).slice(0, 3)).toEqual([210 - tube.m[9], 0 - tube.m[10], -10 - tube.m[11]].map((v) => v + 0));
+  });
+
+  it("lets an end come off its part when slid away, and a tube moved itself takes its ends with it", async () => {
+    const { h, tube, path, drag } = await withTube();
+    const brick = h.refs()[0];
+    drag.start(1, ray([0, -100, 0], [0, 1, 0]));
+    h.viewer.pickAlongResult = { key: String(brick.id), point: new Vector3(212, 0, 8) };
+    drag.drag(ray([212, -100, 8], [0, 1, 0]), false);
+    drag.end(true);
+    await h.settle();
+    const before = path();
+
+    // The tube moved: whole, its end leaving the brick.
+    h.ed.select([tube.id]);
+    h.ed.moveSelectionBy(0, 20);
+    await h.settle();
+    expect(path()).toEqual(before);
+    h.ed.select([brick.id]);
+    h.ed.moveSelectionBy(0, 20);
+    await h.settle();
+    expect(path()).toEqual(before); // (no longer on it: not followed)
+
+    // Slid off (⌥): the attachment goes.
+    h.ed.select([tube.id]);
+    drag.start(1, ray([0, -100, 0], [0, 1, 0]));
+    drag.drag(ray([150, -100, 40], [0, 1, 0]), true);
+    drag.end(true);
+    await h.settle();
+    const f = h.ed.doc.files.find((x) => x.name === "14653-f1-flex-1.ldr")!;
+    expect(f.lines.some((l) => l.kind === "raw" && l.text.includes("PATH_ATTACH"))).toBe(false);
+  });
+
   it("twists the tube by turning an end about the way it goes (the gizmo's ring round it): one undo step", async () => {
     const { h, path, twistLine } = await withTube();
     const g = listeners(h).gizmoListener;

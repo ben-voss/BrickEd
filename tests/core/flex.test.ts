@@ -9,6 +9,7 @@ import { partsList } from "@core/document/partsList";
 import { History, ReplaceFileLines } from "@core/document/history";
 import type { ModelFile, PartRef } from "@core/document/Document";
 import { PathCurve, frameMat, type V3 } from "@core/flex/curve";
+import { attach, attachedRefs, attachmentsOf, followed } from "@core/flex/attach";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { regenerate, withPoint } from "@core/flex/generate";
 import { circleParam, formatMeta, headerLines, isPathFile, parseMeta, readPath, unitParam, withTwist } from "@core/flex/ldcadPath";
@@ -599,4 +600,51 @@ describe("circle points", () => {
     const reshaped = readPath({ ...f, lines: reshape({ ...f, lines }, again.points) })!;
     expect(reshaped.points[1].m).toEqual(wheel.m);
   });
+});
+
+describe("ends attached to parts", () => {
+  const brick = (id: number, x: number): PartRef => ({
+    kind: "ref",
+    id,
+    color: 4,
+    m: [1, 0, 0, 0, 1, 0, 0, 0, 1, x, 0, 0],
+    file: "3001.dat",
+    raw: null,
+  });
+  const tubeAt = (x: number): PartRef => ({
+    kind: "ref",
+    id: 9,
+    color: 4,
+    m: [1, 0, 0, 0, 1, 0, 0, 0, 1, x, -40, 0],
+    file: "tube-1.ldr",
+    raw: null,
+  });
+
+  it("writes and reads its line, after the header's own (BrickEd) lines", () => {
+    const f = { ...newPathFile(kind("14653-f1", "Pneumatic Tube 5L"), "tube-1.ldr") };
+    const tube = tubeAt(0);
+    // The end (50, 0, 0) of the tube, on a brick at x 40: 10 along it, 40 above.
+    const on = attach(f, "end", tube.m, brick(1, 40));
+    expect(attachmentsOf(on)).toEqual([{ end: "end", part: "3001.dat", at: [...pointsOf(on)[1].m.slice(0, 9), 10, -40, 0] }]);
+    const contentAt = on.lines.findIndex((l) => l.kind === "raw" && /CONTENT/.test(l.text));
+    const attachAt = on.lines.findIndex((l) => l.kind === "raw" && /PATH_ATTACH/.test(l.text));
+    expect(attachAt).toBe(contentAt + 1);
+    // Off again.
+    expect(attachmentsOf(attach(on, "end", tube.m, null))).toEqual([]);
+  });
+
+  it("finds the copy of the part the end is on, and follows it", () => {
+    const f = newPathFile(kind("14653-f1", "Pneumatic Tube 5L"), "tube-1.ldr");
+    const tube = tubeAt(0);
+    const [a, b] = [brick(1, 40), brick(2, 400)];
+    const on = attach(f, "end", tube.m, a);
+    expect(attachedRefs(on, tube, [b, a, tube]).get("end")!.ref).toBe(a);
+    // a moves 20 along Z: the end with it; b moving doesn't matter.
+    const moved = new Map([[1, [1, 0, 0, 0, 1, 0, 0, 0, 1, 40, 0, 20]]]);
+    const points = followed(on, tube, [a, b, tube], moved)!;
+    expect(points[1].m.slice(9)).toEqual([50, 0, 20]);
+    expect(followed(on, tube, [a, b, tube], new Map([[2, [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]]]))).toBeNull();
+  });
+
+  const pointsOf = (f: ModelFile) => readPath(f)!.points;
 });
