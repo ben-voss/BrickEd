@@ -892,6 +892,7 @@ export class Viewer {
     ssr.skyProbes = this.skySource === "probes";
     ssr.bounce = this.bounceOn;
     ssr.skyStrength = (ssr.skyProbes ? this.updateProbes(skyFollows || !this.lightFollowsView) : this.updateSky()) ? 1 : 0;
+    probeUniforms.uProbesOn.value = ssr.skyProbes && ssr.skyStrength > 0 ? 1 : 0;
     this.updateSolid();
     if (this.screenSpace) ssr.render(r, this.scene, cam);
     else r.render(this.scene, cam);

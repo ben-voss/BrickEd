@@ -24,6 +24,7 @@ import { finishOf } from "@core/ldraw/colors";
 import type { ColorDef } from "@core/types";
 import { sunShadowUniforms, withSoftSun } from "./volume/sunShadow";
 import { PART_OCCLUSION_GLSL, partOcclusionUniforms, type PartOcclusionUniforms } from "./volume/partOcclusion";
+import { PROBE_SKY_GLSL, probeUniforms } from "./volume/SkyProbes";
 
 /**
  * Copies outside the submodel being edited are drawn faded: their colour
@@ -255,8 +256,10 @@ gAlbedo = vec4(diffuseColor.rgb, 1.0);
     if (realistic) {
       injectRealistic(shader);
       Object.assign(shader.uniforms, sunShadowUniforms, occlusion);
+      if (material.transparent) Object.assign(shader.uniforms, probeUniforms);
       shader.fragmentShader = withSoftSun(shader.fragmentShader)
-        .replace("void main() {", `${PART_OCCLUSION_GLSL}\nvoid main() {`)
+        .replace("void main() {", `${PART_OCCLUSION_GLSL}\n${material.transparent ? TRANSPARENT_SKY_GLSL : ""}\nvoid main() {`)
+        .replace("#include <lights_fragment_maps>", `#include <lights_fragment_maps>\n${material.transparent ? TRANSPARENT_SKY_APPLY : ""}`)
         .replace(
           "#include <aomap_fragment>",
           `#include <aomap_fragment>
@@ -285,6 +288,32 @@ gAlbedo = vec4(diffuseColor.rgb, 1.0);
   const key = `brick-${instanced ? "instanced" : "single"}-${material.transparent ? "blend" : "solid"}${realistic ? "-real" : ""}${pass}`;
   material.customProgramCacheKey = () => key;
 }
+
+/**
+ * The sky's light on transparent plastic, in the pass that adds its light (see transparentPair):
+ * drawn after the composite has shaded everything else, it would otherwise take the whole studio,
+ * even where the sky is hidden from it. Inside a brick, where every way out crosses plastic, the
+ * light it scatters (its haze) and the light its far wall reflects come in dimmed, and in the
+ * plastic's colour, as the sky probes (SkyProbes) find it.
+ */
+const TRANSPARENT_SKY_GLSL = /* glsl */ `
+#if defined(TRANSPARENT_PASS) && TRANSPARENT_PASS == 2
+uniform float uProbesOn;
+${PROBE_SKY_GLSL}
+#endif`;
+const TRANSPARENT_SKY_APPLY = /* glsl */ `
+#if defined(TRANSPARENT_PASS) && TRANSPARENT_PASS == 2
+if (uProbesOn > 0.5) {
+  mat3 toWorld = transpose(mat3(viewMatrix));
+  vec3 skyW = toWorld * (-vViewPosition - viewMatrix[3].xyz);
+  vec3 skyN = toWorld * geometryNormal;
+  vec2 skySeen = skyVisibilityProbes(skyW, skyN);
+  vec3 sky = skyColourProbes(skyW, skyN, skySeen.x / max(skySeen.y, 1e-5));
+  irradiance *= sky;
+  iblIrradiance *= sky;
+  radiance *= sky;
+}
+#endif`;
 
 export function createOpaqueMaterial(): MeshStandardMaterial {
   const m = new MeshStandardMaterial({
@@ -865,6 +894,10 @@ void RE_Direct_Brick(const in IncidentLight directLight, const in vec3 geometryP
 #else
   // What it adds: its reflections, and the light its haze scatters (lit as the plastic is).
   gl_FragColor = vec4(totalSpecular + totalDiffuse * plasticHaze(cosV), 0.0);
+  // A surface seen from inside the part (its winding trusted to face outwards, see bevelDecode)
+  // has at least the wall it bounds between it and the eye: its light comes out through that
+  // wall's other surface, which takes its share, as it does of anything behind.
+  if (faceDirection < 0.0 && bevelDecode(vBevelS0.x).y > 0.5) gl_FragColor.rgb *= plasticThrough(diffuseColor.rgb, vRgba.a, cosV);
 #endif
 }
 #else

@@ -294,6 +294,8 @@ export const probeUniforms = {
   uProbeOffset: { value: new Vector3() },
   uSkyUpModel: { value: new Vector3(0, -1, 0) },
   uSkyTable: { value: new Array<number>(SKY_TABLE).fill(1) },
+  /** 1 while the probes shade the realistic style (the Viewer sets it each frame): for the passes that may do without. */
+  uProbesOn: { value: 0 },
 };
 
 /**
