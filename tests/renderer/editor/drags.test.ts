@@ -465,6 +465,39 @@ describe("Editor path handles", () => {
     expect(path()).toEqual(before);
   });
 
+  it("pushes a tube out of a brick it runs through (Properties' Push Out), one undo step", async () => {
+    const { h, path } = await withTube();
+    const blocked = vi.fn();
+    h.ed.onBlocked = blocked;
+    const tube = h.refs().at(-1)!;
+    // Nothing in its way yet.
+    expect(h.ed.pushOutFlexPart()).toBe(false);
+    expect(blocked).toHaveBeenCalledWith(expect.stringMatching(/runs into nothing/));
+    // A 1 x 1 brick across its middle.
+    h.ed.select([]);
+    h.viewer.pickResult = null;
+    h.viewer.planePoint = new Vector3(tube.m[9], tube.m[10] - 12, tube.m[11]);
+    await h.ed.addPartAt("3005.dat", 4, 1, 1);
+    await h.settle();
+    h.ed.select([tube.id]);
+    const before = path();
+    expect(h.ed.pushOutFlexPart()).toBe(true);
+    await h.settle();
+    expect(h.ed.history.undoLabel).toBe("Push Out");
+    const now = path().map((p) => p.split(" ").map(Number));
+    expect(now.length).toBeGreaterThan(2);
+    expect(now[0]).toEqual(before[0].split(" ").map(Number));
+    expect(now.at(-1)).toEqual(before.at(-1)!.split(" ").map(Number));
+    // Round the brick: its points between the ends clear of it (x within ±10, y within -12…12, z within ±10).
+    for (const p of now.slice(1, -1)) {
+      const inside = Math.abs(p[0]) < 10 && Math.abs(p[1]) < 12 && Math.abs(p[2]) < 10;
+      expect(inside).toBe(false);
+    }
+    h.ed.undo();
+    await h.settle();
+    expect(path()).toEqual(before);
+  });
+
   it("twists the tube by turning an end about the way it goes (the gizmo's ring round it): one undo step", async () => {
     const { h, path, twistLine } = await withTube();
     const g = listeners(h).gizmoListener;

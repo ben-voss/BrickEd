@@ -8,8 +8,8 @@
  * its ends, as long as the part. Stored as ordinary points (see
  * ldcadPath.ts): its ends as they are, and a few between them on the
  * catenary, facing along it; the automatic curve (autoCurve.ts) then joins
- * them. Nothing is simulated beyond that: a part hangs through whatever is
- * under it (see 5.2).
+ * them. It hangs through whatever is under it; the Editor then lets it rest
+ * on that (avoid.ts).
  */
 
 import type { Mat } from "../document/Document";

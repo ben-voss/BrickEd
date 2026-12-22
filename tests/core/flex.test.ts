@@ -7,13 +7,24 @@ import { parseDocument, writeDocument } from "@core/document/io";
 import { flatten } from "@core/document/flatten";
 import { partsList } from "@core/document/partsList";
 import { History, ReplaceFileLines } from "@core/document/history";
-import type { ModelFile, PartRef } from "@core/document/Document";
+import type { DocLine, ModelFile, PartRef } from "@core/document/Document";
 import { PathCurve, frameMat, type V3 } from "@core/flex/curve";
 import { attach, attachedRefs, attachmentsOf, followed } from "@core/flex/attach";
 import { hang } from "@core/flex/hang";
+import { boxesOf, pushOut, pushedOut } from "@core/flex/avoid";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { regenerate, withPoint } from "@core/flex/generate";
-import { circleParam, formatMeta, headerLines, isPathFile, parseMeta, readPath, unitParam, withTwist } from "@core/flex/ldcadPath";
+import {
+  circleParam,
+  formatMeta,
+  headerLines,
+  isPathFile,
+  parseMeta,
+  readPath,
+  unitParam,
+  withTwist,
+  type PathPoint,
+} from "@core/flex/ldcadPath";
 import {
   countedPart,
   countedTube,
@@ -693,5 +704,61 @@ describe("hanging", () => {
     expect(Math.max(...upright.map((p) => p.m[10]))).toBeGreaterThan(0);
     const sloped = hang([end([0, 0, 0]), end([100, -60, 0])], 160, DOWN)!;
     expect(Math.max(...sloped.map((p) => p.m[10]))).toBeGreaterThan(0); // below the lower end
+  });
+});
+
+describe("pushed out of parts", () => {
+  const I = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+  const brick = (at: V3, half: V3) => ({
+    body: { min: [-half[0], -half[1], -half[2]] as V3, max: half, boxes: [-half[0], -half[1], -half[2], ...half] },
+    m: [...I.slice(0, 9), ...at],
+  });
+
+  it("finds boxes in the flexible part's own space, and the shortest way out of them", () => {
+    // A brick at (100, 0, 0) seen from a part placed at (100, 0, 0): at its origin.
+    const [b] = boxesOf([brick([100, 0, 0], [10, 5, 10])], [...I.slice(0, 9), -100, 0, 0]);
+    expect(b.c).toEqual([0, 0, 0]);
+    expect(b.e).toEqual([10, 5, 10]);
+    expect(pushOut([20, 0, 0], [b], 2)).toBeNull();
+    // Nearest face: up (−Y), by its depth (5 + 2 − 1) and a margin.
+    const push = pushOut([0, -1, 3], [b], 2)!;
+    expect(push[0]).toBeCloseTo(0, 9);
+    expect(push[1]).toBeCloseTo(-6.5, 9);
+  });
+
+  it("goes round a brick in its way, its ends and length staying as they were", () => {
+    const g = newPathFile(kind("76250", "Flex-System Hose 4L (80LDU)"), "hose-1.ldr");
+    const [a, b] = readPath(g)!.points;
+    // Its ends 60 apart: an 80 LDU hose bows, and can bow round something.
+    const f = { ...g, lines: reshape(g, withPoint([a, b], 1, frameMat([a.m[9], a.m[10] + 60, a.m[11]], [1, 0, 0], [0, 1, 0]))) };
+    const path = readPath(f)!;
+    const shape = (pts: PathPoint[]) => reshape(f, pts);
+    const before = new PathCurve(path.points);
+    expect(before.length).toBeCloseTo(80, 0);
+    // A brick across its bow, a little to one side of it.
+    const mid = before.sample(before.length / 2).p;
+    mid[0] -= 2;
+    const boxes = boxesOf([brick(mid, [6, 6, 6])], I);
+    expect(pushOut(mid, boxes, 1)).not.toBeNull();
+
+    const { lines, clear } = pushedOut(f, path.points, boxes, 1, shape);
+    expect(clear).toBe(true);
+    const after = readPath({ ...f, lines })!;
+    expect(after.points[0].m).toEqual(path.points[0].m);
+    expect(after.points[after.points.length - 1].m).toEqual(path.points[path.points.length - 1].m);
+    const curve = new PathCurve(after.points);
+    expect(curve.length).toBeCloseTo(80, 0);
+    for (let s = 0; s <= curve.length; s += 1) expect(pushOut(curve.sample(s).p, boxes, 0.9)).toBeNull();
+  });
+
+  it("leaves a path that runs into nothing as it was", () => {
+    const f = newPathFile(kind("76250", "Flex-System Hose 4L (80LDU)"), "hose-1.ldr");
+    const path = readPath(f)!;
+    const shape = (pts: PathPoint[]) => reshape(f, pts);
+    const far = boxesOf([brick([500, 500, 500], [10, 10, 10])], I);
+    const { lines, clear } = pushedOut(f, path.points, far, 1, shape);
+    expect(clear).toBe(true);
+    const text = (ls: DocLine[]) => writeDocument({ preamble: [], files: [{ ...f, lines: ls }] } as never);
+    expect(text(lines)).toBe(text(shape(path.points.slice())));
   });
 });

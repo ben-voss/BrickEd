@@ -583,3 +583,57 @@ test("a cable hung (Properties' Hang) sags between its ends, its length kept; on
   await expect.poll(() => pointLines(page)).toEqual(before);
   expect(errors).toEqual([]);
 });
+
+test("a cable hung over a brick rests on it, its length kept; Push Out leaves a taut one as it is", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("2630.dat", 0, ${box.x + box.width * 0.5}, ${box.y + box.height * 0.2})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  const cable = (await editor(page, `[...e.selection][0]`)) as number;
+  const placed = (page: Page, id: number) => editor(page, `e.doc.files[0].lines.find((l) => l.id === ${id}).m`) as Promise<number[]>;
+  const at = await placed(page, cable);
+  const points = async () => ((await pointLines(page)) as string[]).map((l) => placeOf(l).split(" ").map(Number));
+
+  // A brick across its middle (it runs through it, straight): too taut to go round it, left as it was.
+  const [h0, h1] = (await editor(page, `[e.viewer.pathHandleOnScreen(0), e.viewer.pathHandleOnScreen(1)]`)) as Point[];
+  const put = async (x: number, y: number, z: number) => {
+    await editor(page, `e.select([])`);
+    await editor(page, `e.addPartAt("3001.dat", 4, 10, 10)`);
+    await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Add Part");
+    const brick = (await editor(page, `[...e.selection][0]`)) as number;
+    const m = await placed(page, brick);
+    for (const [axis, by] of [x - m[9], y - m[10], z - m[11]].entries()) if (by) await editor(page, `e.moveSelectionBy(${axis}, ${by})`);
+    await editor(page, `e.select([${cable}])`);
+    return brick;
+  };
+  const first = await put(at[9], at[10] - 12, at[11]);
+  await page.getByTestId("flex-push-out").click();
+  expect(await editor(page, `window.brickedStore.undoLabel`)).toBe("Move");
+  expect((await points()).length).toBe(2);
+  await editor(page, `e.deleteRefs([${first}])`);
+  await editor(page, `e.select([${cable}])`);
+
+  // An end slid nearer (⌥: off the studs), so it sags: hung, then a brick put where it sagged deepest, and hung again.
+  await page.keyboard.down("Alt");
+  await drag(page, h1, { clientX: (h0.clientX + h1.clientX) / 2 + 80, clientY: h1.clientY });
+  await page.keyboard.up("Alt");
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  await page.getByTestId("flex-hang").click();
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Hang");
+  const free = await points();
+  const deepest = free.reduce((a, b) => (b[1] > a[1] ? b : a));
+  await editor(page, `e.undo()`);
+  // Its top 20 above where the cable hung lowest (a 2 x 4 brick: 80 along x, 24 high).
+  const top = deepest[1] - 20;
+  await put(at[9] + deepest[0], at[10] + top, at[11] + deepest[2]);
+  await page.getByTestId("flex-hang").click();
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Hang");
+  const hung = await points();
+  // None of its points in the brick; some resting on its top, a little above it (the cable's thickness).
+  for (const p of hung) expect(Math.abs(p[0] - deepest[0]) < 40 && p[1] > top && p[1] < top + 24).toBe(false);
+  const resting = hung.filter((p) => Math.abs(p[0] - deepest[0]) < 35);
+  expect(resting.length).toBeGreaterThan(0);
+  for (const p of resting) expect(p[1]).toBeGreaterThan(top - 10);
+  expect(await editor(page, `e.selectionProperties().flex.length`)).toBeCloseTo(360, 0);
+  expect(errors).toEqual([]);
+});

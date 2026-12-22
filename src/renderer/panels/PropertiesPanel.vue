@@ -134,6 +134,14 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
           >
             Hang
           </button>
+          <button
+            class="hang"
+            data-testid="flex-push-out"
+            title="Move it out of the parts it runs through (its ends stay put)"
+            @click="store.editor?.pushOutFlexPart()"
+          >
+            Push Out
+          </button>
         </div>
         <p class="same muted">
           Select all of the same

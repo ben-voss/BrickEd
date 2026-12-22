@@ -90,6 +90,7 @@ import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, type L
 import { pathCurve, withPoint } from "@core/flex/generate";
 import { attach, attachmentsOf, followed } from "@core/flex/attach";
 import { hang } from "@core/flex/hang";
+import { boxesOf, pushedOut, type Obb } from "@core/flex/avoid";
 import { readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
@@ -1728,8 +1729,9 @@ export class Editor {
   /**
    * Lets the selected flexible part hang between its ends, as string or a
    * loose tube does (core/flex/hang.ts): sagging down (the model's +Y), as
-   * long as the part (tubing cut to length: as the tube it counts as). Its
-   * points between the ends are replaced. One undo step. False, saying
+   * long as the part (tubing cut to length: as the tube it counts as),
+   * resting on parts it would hang through if it can. Its points between the
+   * ends are replaced. One undo step. False, saying
    * why, if it can't: none selected, or its ends are as far apart as it is long.
    */
   hangFlexPart(): boolean {
@@ -1748,8 +1750,61 @@ export class Editor {
       return false;
     }
     this.pathPoint = null;
-    this.apply(new ReplaceFileLines("Hang", flex.file.key, reshape(flex.file, points, {}, this.flexCandidates(), length)));
+    // Draped over what is under it, not through it.
+    const shape = (pts: PathPoint[]) => reshape(flex.file, pts, {}, this.flexCandidates(), length);
+    // (If it can't be, it hangs through them.)
+    const { lines } = pushedOut(flex.file, points, this.obstacleBoxes(flex.ref), this.flexRadius(flex.file), shape, { down, length });
+    this.apply(new ReplaceFileLines("Hang", flex.file.key, lines));
     return true;
+  }
+
+  /**
+   * Pushes the selected flexible part out of the parts it runs through
+   * (core/flex/avoid.ts), its ends staying put. One undo step. False, saying
+   * so, if it was clear already or can't be made clear (it's left as it was).
+   */
+  pushOutFlexPart(): boolean {
+    const flex = this.selectedFlexible();
+    const path = flex ? readPath(flex.file) : null;
+    if (!flex || !path) return false;
+    const shape = (pts: PathPoint[]) => reshape(flex.file, pts, {}, this.flexCandidates());
+    const { lines, clear } = pushedOut(flex.file, path.points, this.obstacleBoxes(flex.ref), this.flexRadius(flex.file), shape);
+    const same = shape(path.points.slice());
+    const changed =
+      lines.length !== same.length || lines.some((l, i) => l.kind === "raw" && (same[i].kind !== "raw" || same[i].text !== l.text));
+    if (!changed) {
+      this.onBlocked(
+        clear
+          ? "It runs into nothing: nothing to push it out of."
+          : "Couldn't push it out of the parts it runs into: it's too short to go round them.",
+      );
+      return false;
+    }
+    this.pathPoint = null;
+    this.apply(new ReplaceFileLines("Push Out", flex.file.key, lines));
+    return true;
+  }
+
+  /** The other parts' collision boxes (but hidden ones), in flexible part `ref`'s own space. */
+  private obstacleBoxes(ref: PartRef): Obb[] {
+    const own = (key: string) => childInContext(key, this.context) === ref.id;
+    const toLocal = inverse(compose(this.resolved().m, ref.m));
+    return boxesOf(
+      this.placedSolids()
+        .filter((p) => !own(p.key))
+        .map((p) => p.solid),
+      toLocal,
+    );
+  }
+
+  /** How thick a flexible part is (its radius, LDU): from its middle piece's size across, if known; else 2. */
+  private flexRadius(file: ModelFile): number {
+    const middle = flexStatus(file)?.kind.middle;
+    const b = middle ? this.viewer.partBounds(middle) : null;
+    if (!b || b.isEmpty()) return 2;
+    // Its size across the path: the middle of its three sizes (a stretched tube's length along it is 1).
+    const sizes = [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z].sort((x, y) => x - y);
+    return Math.max(0.5, sizes[1] / 2);
   }
 
   /**
