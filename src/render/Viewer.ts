@@ -120,6 +120,18 @@ export interface PartDragListener {
   end(commit: boolean): void;
 }
 
+/** What dragging a path handle does (see setPathHandles): the Editor turns rays into edits. */
+export interface PathHandleListener {
+  /** A click on handle `index` (not a drag). */
+  pick(index: number): void;
+  /** A drag of handle `index` started, the pointer's ray then. */
+  start(index: number, ray: LdrawRay): void;
+  /** The pointer moved: its ray now. `free`: ⌥ is held (no snapping onto studs). */
+  drag(ray: LdrawRay, free: boolean): void;
+  /** The drag ended: keep it (pointer released) or undo it (Esc). */
+  end(commit: boolean): void;
+}
+
 /**
  * editor     clean, fast, LDraw-style: edge lines, no surface detail
  * realistic  how the bricks really look: rounded edges, layered plastic,
@@ -261,8 +273,8 @@ export class Viewer {
   gizmoListener: GizmoListener | null = null;
   /** A flexible part's path points (see setPathHandles). */
   private readonly pathHandles = new PathHandles();
-  /** A press on a path handle: the Editor edits that point with the gizmo. */
-  onPathHandle: ((index: number) => void) | null = null;
+  /** A click or drag on a path handle. */
+  pathHandleListener: PathHandleListener | null = null;
   partDragListener: PartDragListener | null = null;
   /** A part drag in progress (the cursor shows it). */
   private partDragging = false;
@@ -2071,13 +2083,13 @@ export class Viewer {
         if (e.ctrlKey && !e.shiftKey && navigator.platform.startsWith("Mac")) return;
         const handle = this.gizmoAt(v, e.clientX, e.clientY);
         const point = handle || e.shiftKey ? null : this.pathHandleAt(v, e.clientX, e.clientY);
-        if (point !== null) {
-          // A path point: it becomes the gizmo's (the click that follows isn't a pick).
+        if (point !== null && this.pathHandleListener) {
+          // A path point: a click picks it, a drag moves it (the click that follows isn't a pick either way).
           e.stopPropagation();
           e.preventDefault();
           this.active = v;
-          this.swallowClick = true;
-          this.onPathHandle?.(point);
+          down.set(e.clientX, e.clientY);
+          this.startHandleDrag(v, point, e, this.pathHandleListener);
           return;
         }
         if (!handle && e.shiftKey) {
@@ -2250,6 +2262,25 @@ export class Viewer {
         this.gizmo.highlight(null, null);
         this.invalidate();
         if (started) this.gizmoListener?.end(commit);
+      },
+    });
+  }
+
+  /** Follows a press on path handle `index`: a click picks it, a drag moves it. */
+  private startHandleDrag(v: ModelView, index: number, e: PointerEvent, listener: PathHandleListener) {
+    this.followDrag(v, e, {
+      start: () => {
+        this.partDragging = true;
+        v.canvas.style.cursor = "grabbing";
+        listener.start(index, this.ldrawRay(v, e.clientX, e.clientY));
+      },
+      move: (ev) => listener.drag(this.ldrawRay(v, ev.clientX, ev.clientY), ev.altKey),
+      end: (started, commit) => {
+        this.partDragging = false;
+        v.canvas.style.cursor = "";
+        this.swallowClick = true;
+        if (started) listener.end(commit);
+        else if (commit) listener.pick(index);
       },
     });
   }

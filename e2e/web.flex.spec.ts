@@ -74,3 +74,24 @@ test("a dropped pneumatic tube is one part; its path points move and turn with t
   expect(await editor(page, `e.pathPoint`)).toBeNull();
   expect(errors).toEqual([]);
 });
+
+test("dragging a tube's end puts it onto the stud under the pointer, coming out of it", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("14653-f1.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  const before = await pointLines(page);
+
+  // Onto the top brick (pyramid4's pink 2 x 2, upright).
+  await drag(page, await editor(page, `e.viewer.pathHandleOnScreen(1)`), {
+    clientX: box.x + box.width * 0.5,
+    clientY: box.y + box.height * 0.33,
+  });
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  const after = await pointLines(page);
+  expect(after[0]).toBe(before[0]);
+  // Arriving straight down into the stud: the point's -Y is down (+Y).
+  expect(after[1]).toMatch(/posOri=\S+ \S+ \S+ 1 0 0 0 -1 0 0 0 -1\]/);
+  expect(await editor(page, `e.pathPoint && e.pathPoint.index`)).toBe(1); // the gizmo is on it
+  expect(errors).toEqual([]);
+});

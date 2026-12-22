@@ -23,6 +23,12 @@ type Listeners = {
     drag(ray: LdrawRay, free: boolean): void;
     end(commit: boolean): void;
   };
+  pathHandleListener: {
+    pick(index: number): void;
+    start(index: number, ray: LdrawRay): void;
+    drag(ray: LdrawRay, free: boolean): void;
+    end(commit: boolean): void;
+  };
   onPick(hit: PickHit | null, e: Partial<MouseEvent>): void;
   onContextPick(hit: PickHit | null, e: Partial<MouseEvent>): void;
 };
@@ -251,5 +257,85 @@ describe("Editor clicks", () => {
     l.onContextPick(null, {});
     expect([...h.ed.selection]).toEqual([h.id(1)]);
     expect(menus.length).toBe(3);
+  });
+});
+
+describe("Editor path handles", () => {
+  /** A brick at x 200 and a new pneumatic tube 5L (from -50 to 50 along X), selected. */
+  async function withTube() {
+    const h = await open(ldr(at(1, 200, 0, 0, "3001.dat")));
+    h.viewer.studs["3001.dat"] = studs(4, 2);
+    h.viewer.descriptions["14653-f1.dat"] = "Technic Pneumatic Tube  5L";
+    h.viewer.pickResult = null;
+    h.viewer.planePoint = new Vector3(0, 0, 0);
+    await h.ed.addPartAt("14653-f1.dat", 4, 1, 1);
+    await h.settle();
+    const tube = h.refs().at(-1)!;
+    h.ed.select([tube.id]);
+    const path = () => {
+      const f = h.ed.doc.files.find((x) => x.name === "14653-f1-flex-1.ldr")!;
+      return f.lines.flatMap((l) => (l.kind === "raw" && l.text.includes("PATH_POINT") ? [l.text.match(/posOri=([^\]]*)/)![1]] : []));
+    };
+    return { h, tube, path, drag: listeners(h).pathHandleListener };
+  }
+
+  it("shows a handle at each end of the selected tube", async () => {
+    const { h, tube } = await withTube();
+    const shown = h.viewer.pathHandles.points!.map((p) => p.toArray().map((v) => Math.round(v - 0)));
+    expect(shown).toEqual([
+      [tube.m[9] - 50, tube.m[10], tube.m[11]],
+      [tube.m[9] + 50, tube.m[10], tube.m[11]],
+    ]);
+    h.ed.select([]);
+    expect(h.viewer.pathHandles.points).toBeNull();
+  });
+
+  it("drags an end onto the stud under the pointer, coming out along it, as one undo step", async () => {
+    const { h, tube, path, drag } = await withTube();
+    const before = path();
+    drag.start(1, ray([0, -100, 0], [0, 1, 0]));
+    // Over the brick, nearest its stud at (210, 0, 10) (the second row, second from the left... of 4 x 2).
+    h.viewer.pickAlongResult = { key: String(h.refs()[0].id), point: new Vector3(212, 0, 8) };
+    drag.drag(ray([212, -100, 8], [0, 1, 0]), false);
+    drag.end(true);
+    await h.settle();
+    const [x, y, z] = [210 - tube.m[9], 0 - tube.m[10], 10 - tube.m[11]];
+    // At the stud, arriving down into it: its -Y (the way the path goes) is +Y.
+    expect(path()[1].split(" ").map(Number)).toEqual([x, y, z, 1, 0, 0, 0, -1, 0, 0, 0, -1].map((v) => v + 0));
+    expect(path()[0]).toBe(before[0]);
+    expect(h.ed.history.undoLabel).toBe("Move Point");
+    h.ed.undo();
+    await h.settle();
+    expect(path()).toEqual(before);
+  });
+
+  it("slides an end on a level plane in grid steps with ⌥ held, and puts it back on Esc", async () => {
+    const { h, tube, path, drag } = await withTube();
+    const before = path();
+    drag.start(0, ray([0, -100, 0], [0, 1, 0]));
+    h.viewer.pickAlongResult = { key: String(h.refs()[0].id), point: new Vector3(212, 0, 8) };
+    drag.drag(ray([33, tube.m[10] - 100, 27], [0, 1, 0]), true);
+    await h.settle();
+    const moved = path()[0].split(" ").map(Number);
+    // On the grid's lattice (its step across), level with where it was.
+    const step = h.ed.grid.across;
+    const snap = (v: number) => Math.round(v / step) * step;
+    expect(moved.slice(0, 3)).toEqual([snap(33) - tube.m[9], 0, snap(27) - tube.m[11]].map((v) => v + 0));
+    expect(moved.slice(3)).toEqual(before[0].split(" ").map(Number).slice(3)); // still heading the same way
+    drag.end(false);
+    await h.settle();
+    expect(path()).toEqual(before);
+    expect(h.ed.history.canUndo).toBe(true); // (adding the tube)
+    expect(h.ed.history.undoLabel).toBe("Add Part");
+  });
+
+  it("a click on a handle puts the gizmo on that point; again, back on the part", async () => {
+    const { h, tube, drag } = await withTube();
+    drag.pick(0);
+    expect(h.ed.pathPoint).toEqual({ ref: tube.id, index: 0 });
+    expect(h.viewer.gizmo!.origin.toArray()).toEqual([tube.m[9] - 50, tube.m[10], tube.m[11]]);
+    expect(h.viewer.pathHandles.selected).toBe(0);
+    drag.pick(0);
+    expect(h.ed.pathPoint).toBeNull();
   });
 });

@@ -43,6 +43,8 @@ export class FakeViewer {
   pickAlongResult: { key: string; point: Vector3 } | null = null;
   /** Parts' studs (part space, as transforms), by part: none unless a test gives some. */
   studs: Record<string, number[][]> = {};
+  /** What partDescription() gives, by part (null for the rest). */
+  descriptions: Record<string, string> = {};
   /** Where pointOnPlane() lands, or null for nowhere. */
   planePoint: Vector3 | null = new Vector3(0, 0, 0);
   /** What setSelection and setGizmo were last given. */
@@ -56,7 +58,7 @@ export class FakeViewer {
   onContextPick: unknown;
   onBoxSelect: unknown;
   gizmoListener: unknown;
-  onPathHandle: unknown;
+  pathHandleListener: unknown;
   partDragListener: unknown;
 
   private readonly geometry = new Set<string>();
@@ -138,8 +140,8 @@ export class FakeViewer {
   partModel() {
     return null;
   }
-  partDescription() {
-    return null;
+  partDescription(part: string) {
+    return this.descriptions[part] ?? null;
   }
   colorOf() {
     return null;

@@ -240,6 +240,20 @@ export class Editor {
     value: number;
     op: ReplaceFileLines | null;
   } | null = null;
+  /** A drag of a path handle: as pointEdit, with the plane it slides on (as a part drag's). */
+  private pointDrag: {
+    file: ModelFile;
+    lines: DocLine[];
+    points: PathPoint[];
+    index: number;
+    ref: Mat;
+    /** Where the point was (the context's space). */
+    from: Mat;
+    normal: number;
+    /** Where it is shown now (the context's space). */
+    shown: Mat;
+    op: ReplaceFileLines | null;
+  } | null = null;
   /**
    * A part drag in progress: the selection as it was, the point grabbed and
    * the plane it slides on (both in the context's space), and the edit
@@ -299,7 +313,12 @@ export class Editor {
       drag: (_handle, value) => this.dragGizmo(value),
       end: (commit) => this.endGizmo(commit),
     };
-    this.viewer.onPathHandle = (i) => this.pickPathPoint(i);
+    this.viewer.pathHandleListener = {
+      pick: (i) => this.pickPathPoint(i),
+      start: (i, ray) => this.startPointDrag(i, ray),
+      drag: (ray, free) => this.dragPoint(ray, free),
+      end: (commit) => this.endPointDrag(commit),
+    };
     this.viewer.partDragListener = {
       grabs: (key) => this.inSelection(key),
       start: (point, ray, key) => this.startPartDrag(point, ray, key),
@@ -1341,6 +1360,103 @@ export class Editor {
     this.changed();
   }
 
+  // Dragging a handle moves its point: an end onto the stud under the pointer
+  // (stud snapping on, ⌥ not held), coming out along it, as a tube goes onto a
+  // nozzle; otherwise (and a via point always) sliding on a plane through it,
+  // in grid steps, keeping its direction.
+
+  private startPointDrag(index: number, ray: LdrawRay) {
+    const flex = this.selectedFlexible();
+    const path = flex ? readPath(flex.file) : null;
+    if (!flex || !path || !path.points[index]) return;
+    const m = this.resolved().m;
+    const view = new Vector3(...directionInContext(m, [ray.direction.x, ray.direction.y, ray.direction.z])).normalize();
+    const from = compose(flex.ref.m, path.points[index].m);
+    this.pathPoint = { ref: flex.ref.id, index };
+    this.pointDrag = {
+      file: flex.file,
+      lines: flex.file.lines,
+      points: path.points,
+      index,
+      ref: flex.ref.m.slice(),
+      from,
+      normal: Math.abs(view.y) >= 0.35 ? 1 : Math.abs(view.x) > Math.abs(view.z) ? 0 : 2,
+      shown: from,
+      op: null,
+    };
+  }
+
+  private dragPoint(ray: LdrawRay, free: boolean) {
+    const edit = this.pointDrag;
+    if (!edit) return;
+    const end = edit.index === 0 ? "start" : edit.index === edit.points.length - 1 ? "end" : null;
+    const onto = end && !free ? this.studUnder(ray) : null;
+    if (onto) return this.previewPoint(edit, pathEndOnStud(onto, end!));
+    const m = this.resolved().m;
+    const o = pointInContext(m, [ray.origin.x, ray.origin.y, ray.origin.z]);
+    const d = directionInContext(m, [ray.direction.x, ray.direction.y, ray.direction.z]);
+    const n = edit.normal;
+    if (Math.abs(d[n]) < 1e-6) return;
+    const t = (edit.from[9 + n] - o[n]) / d[n];
+    if (t < 0) return;
+    const g = this.grid;
+    const across = g.snap ? g.across : FREE.move;
+    const vertical = g.snap ? g.vertical : FREE.move;
+    const snap = (v: number, step: number) => clean(Math.round(v / step) * step);
+    const at = [0, 1, 2].map((k) => (k === n ? edit.from[9 + k] : snap(o[k] + d[k] * t, k === 1 ? vertical : across)));
+    this.previewPoint(edit, [...edit.from.slice(0, 9), at[0], at[1], at[2]]);
+  }
+
+  /**
+   * The stud (the context's space, orthonormal) under a ray: on a part other
+   * than the selection, the stud nearest the point hit, within reach. Null
+   * with stud snapping off, or none there.
+   */
+  private studUnder(ray: LdrawRay): Mat | null {
+    if (!this.grid.studs) return null;
+    const hit = this.viewer.pickAlong(ray, (key) => this.inSelection(key));
+    const on = hit ? this.sync.placements.find((p) => p.key === hit.key) : null;
+    if (!hit || !on) return null;
+    const toContext = inverse(this.resolved().m);
+    const point = transformPoint(toContext, hit.point.toArray());
+    let best: Mat | null = null;
+    let bestD = STUD_REACH;
+    for (const s of this.viewer.partStuds(on.part)) {
+      const c = compose(toContext, compose(on.m, s));
+      const d = Math.hypot(c[9] - point[0], c[10] - point[1], c[11] - point[2]);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    return best ? orthonormal(best) : null;
+  }
+
+  /** Shows the dragged point at `at` (the context's space), the part made again; unless it already is there. */
+  private previewPoint(edit: NonNullable<Editor["pointDrag"]>, at: Mat) {
+    const next = at.map(clean);
+    if (next.every((v, i) => v === edit.shown[i])) return;
+    edit.shown = next;
+    edit.op?.revert(this.doc);
+    edit.op = null;
+    if (!next.every((v, i) => v === clean(edit.from[i]))) {
+      const point = compose(inverse(edit.ref), next).map(clean);
+      const file = { ...edit.file, lines: edit.lines };
+      edit.op = new ReplaceFileLines("Move Point", edit.file.key, regenerate(file, withPoint(edit.points, edit.index, point)));
+      edit.op.apply(this.doc);
+    }
+    void this.afterEdit();
+  }
+
+  private endPointDrag(commit: boolean) {
+    const edit = this.pointDrag;
+    this.pointDrag = null;
+    if (!edit?.op) return this.updateSelectionBox();
+    if (commit) this.history.record(edit.op);
+    else edit.op.revert(this.doc);
+    void this.afterEdit();
+  }
+
   private startPointEdit(handle: GizmoHandle): boolean {
     const flex = this.pathPoint ? this.selectedFlexible() : null;
     const path = flex ? readPath(flex.file) : null;
@@ -2147,6 +2263,25 @@ function rotationFromAngles([x, y, z]: [number, number, number]): number[] {
 }
 
 /** An LDraw transform turning `degrees` about `axis` through `centre`. */
+/** A transform with its axes made unit length and square (Gram-Schmidt, Y first), its position kept. */
+function orthonormal(m: Mat): Mat {
+  const y = new Vector3(m[1], m[4], m[7]).normalize();
+  const x = new Vector3(m[0], m[3], m[6]);
+  x.sub(y.clone().multiplyScalar(x.dot(y))).normalize();
+  const z = new Vector3().crossVectors(x, y);
+  return [x.x, y.x, z.x, x.y, y.y, z.y, x.z, y.z, z.z, m[9], m[10], m[11]];
+}
+
+/**
+ * A path end on a stud (both the context's space): at the stud's base, the
+ * path coming out along it (the stud's -Y, its up), as a tube pushed onto
+ * it. A path travels along its points' -Y, so the start takes the stud's
+ * frame and the end takes it turned half round (about X), to arrive.
+ */
+function pathEndOnStud(stud: Mat, end: "start" | "end"): Mat {
+  return end === "start" ? stud.slice() : compose(stud, [1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0]);
+}
+
 function rotationAbout(axis: Vector3, degrees: number, centre: Vector3): Mat {
   const e = new Matrix4().makeRotationAxis(axis, (degrees * Math.PI) / 180).elements;
   const rot = [e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]].map(clean);
