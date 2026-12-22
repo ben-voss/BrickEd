@@ -69,8 +69,16 @@ export interface LinkLayout {
 /**
  * Library parts that may be made of links (by description): only these are
  * read for a layout, so a plate with a row of studs isn't taken for a hose.
+ * Besides the hoses, strings, flexible axles and cables: electric cables
+ * with a plug at each end (9V, 12V/4.5V, NXT: "Electric Cable White with
+ * Plugs …", "… NXT Cable Black with RJ12 Style Plugs"), the thick fibre
+ * optics cables, Circuit Cubes cables and the hose 23221 ("Hose 3 x 32 x
+ * 2.333"). Not the NXT and EV3 cables named by their length ("… NXT Cable 20
+ * cm"), nor the old fibre optics cables: they are drawn curved, as plain
+ * shapes; nor a plug on its own ("Electric Plug … with Cable End").
  */
-export const LINK_PART_NAMES = /ribbed hose|string braided|hose flexible|axle flexible|cable flexible/i;
+export const LINK_PART_NAMES =
+  /ribbed hose|string braided|hose flexible|axle flexible|cable flexible|cable \w+ with (rj12 style )?plugs|fiber optics cable thick|circuit cubes cable|\bhose\s+\d+\s+x\s+\d+\s+x/i;
 
 /** The path's length: from end to end (the run's, and for a split run its end sections' too). */
 export const layoutLength = (l: LinkLayout) => Math.round(len(sub(pos(l.end), pos(l.start))) * 1e6) / 1e6;

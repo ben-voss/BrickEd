@@ -936,3 +936,35 @@ test("a braided string's end goes on a stud as its end plate does: flat on it, t
   expect(back[0] * toward[0] + back[1] * toward[1]).toBeGreaterThan(0);
   expect(errors).toEqual([]);
 });
+
+test("a 9V electric cable is a flexible part: its plugs where the library part has them, counted as itself, its length kept bent", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("567c03.dat", 0, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  expect(await editor(page, `e.selectionProperties().file`)).toBe("567c03.dat");
+  expect(await editor(page, `e.selectionProperties().flex.kind.family`)).toBe("links:993.dat");
+  const length = (await editor(page, `e.selectionProperties().flex.length`)) as number;
+  const count = (file: string) =>
+    editor(
+      page,
+      `e.doc.files.find((f) => f.name === "567c03-flex-1.ldr").lines.filter((l) => l.kind === "ref" && l.file.toLowerCase() === "${file}").length`,
+    );
+  expect(await count("567c02.dat")).toBe(2);
+  const tiles = (await count("993.dat")) as number;
+  expect(tiles).toBeGreaterThan(10);
+  const listed = await editor(page, `e.partsList("model").filter((p) => p.part.startsWith("567"))`);
+  expect(listed.map((p: { part: string; count: number }) => [p.part, p.count])).toEqual([["567c03.dat", 1]]);
+
+  // Its far end moved nearer (along the cable: it runs away from the camera here) and across, by the picked point's fields.
+  await editor(page, `e.pickPathPoint(1)`);
+  await editor(page, `e.movePathPointBy(2, -60)`);
+  await editor(page, `e.movePathPointBy(0, 40)`);
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  expect(await editor(page, `e.selectionProperties().flex.length`)).toBeCloseTo(length, 1);
+  await expect(page.getByTestId("flex-too-short")).toHaveCount(0);
+  expect(await count("567c02.dat")).toBe(2);
+  expect(errors).toEqual([]);
+});
