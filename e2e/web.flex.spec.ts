@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, type Page } from "@playwright/test";
-import { openModel } from "./helpers.ts";
+import { chooseCategory, openModel } from "./helpers.ts";
 
 type Point = { clientX: number; clientY: number };
 
@@ -187,5 +187,71 @@ test("a pneumatic tube stretched further counts as the shortest standard tube th
   // Undone: a 5L again.
   await editor(page, `e.undo()`);
   expect(await editor(page, `e.selectionProperties().file`)).toBe("14653-f1.dat");
+  expect(errors).toEqual([]);
+});
+
+test("a tube dragged in from the Parts panel and shaped survives undo, redo, saving and opening again", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+
+  // From the Parts panel, as the user does it.
+  await chooseCategory(page, "All categories");
+  await page.locator(".library input[type=search]").fill("14653-f1");
+  const item = page.locator(".results li", { has: page.locator(".num", { hasText: /^14653-f1$/i }) });
+  await expect(item).toBeVisible();
+  await item.dragTo(page.locator(".viewport canvas").first(), { targetPosition: { x: box.width * 0.3, y: box.height * 0.6 } });
+  await expect.poll(() => editor(page, `e.doc.files.map((f) => f.name)`)).toContain("14653-f1-flex-1.ldr");
+  expect(await editor(page, `window.brickedStore.undoLabel`)).toBe("Add Part");
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+
+  // Its end onto the top brick's stud.
+  await drag(page, await editor(page, `e.viewer.pathHandleOnScreen(1)`), {
+    clientX: box.x + box.width * 0.5,
+    clientY: box.y + box.height * 0.33,
+  });
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  const shaped = await pointLines(page);
+  const counted = await editor(page, `e.selectionProperties().file`);
+
+  // Undo and redo.
+  await editor(page, `e.undo()`);
+  expect(await pointLines(page)).not.toEqual(shaped);
+  await editor(page, `e.redo()`);
+  expect(await pointLines(page)).toEqual(shaped);
+  expect(await editor(page, `e.selectionProperties().file`)).toBe(counted);
+
+  // Saved: the path subfile in LDCad's layout, then its generated parts; the model refers to it.
+  const text: string = await editor(page, `e.text`);
+  expect(text).toContain("0 FILE 14653-f1-flex-1.ldr");
+  expect(text).toMatch(/^1 4 .* 14653-f1-flex-1\.ldr\s*$/m);
+  expect(text).toMatch(/0 !LDCAD CONTENT \[type=path\]/);
+  for (const line of shaped) expect(text).toContain(line);
+  expect(text).toMatch(/0 !LDCAD PATH_LENGTH .*\[partName=/);
+  expect(text).toMatch(/0 !LDCAD GENERATED \[generator=BrickEd\]/);
+  expect(text).toMatch(/^1 16 .* 71533k03\.dat\s*$/m);
+
+  // Opened again (File > Open): the same text, the same shape, counted once as the same tube.
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Open…" }).click();
+  await (await chooser).setFiles({ name: "flex.mpd", mimeType: "text/plain", buffer: Buffer.from(text) });
+  await expect(page.getByRole("tablist", { name: "Documents" }).getByRole("tab", { name: /flex\.mpd/ })).toBeVisible();
+  await expect.poll(() => editor(page, `e.name`)).toBe("flex.mpd");
+  expect(await editor(page, `e.text`)).toBe(text);
+  expect(await pointLines(page)).toEqual(shaped);
+  // (Counted from what is drawn: once it has loaded.)
+  await expect
+    .poll(async () =>
+      (await editor(page, `e.partsList("model").filter((p) => /14653|71533|-f1|-f2/i.test(p.part))`)).map(
+        (p: { part: string; count: number }) => [p.part, p.count],
+      ),
+    )
+    .toEqual([[counted, 1]]);
+
+  // Still a flexible part: select it, and its handles and status are back.
+  await editor(page, `e.select([e.doc.files[0].lines.find((l) => l.kind === "ref" && l.file.includes("-flex-")).id])`);
+  expect(await editor(page, `e.selectionProperties().file`)).toBe(counted);
+  await expect(page.getByTestId("flex-status")).toContainText("cut to length");
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
   expect(errors).toEqual([]);
 });
