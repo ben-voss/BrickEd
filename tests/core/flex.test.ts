@@ -210,6 +210,26 @@ describe("flexible parts made straight, as the library's own", () => {
     expect(close(pos(ends[1].m), [20, -60, 0])).toBe(true);
     expect(close(yAxis(ends[1].m), [0, 1, 0])).toBe(true);
   });
+
+  it("a tight bend keeps the tube round: each piece's X and Z square to its Y and to each other", () => {
+    const f = newPathFile(kind("14653-f1", "Pneumatic Tube 5L"), "tube-1.ldr");
+    const path = readPath(f)!;
+    // The start turned to head across the tube (-Z) and moved down: an S bend.
+    const start = frameMat([-50, 48, 0], [0, 0, -1], [0, 1, 0]);
+    const bent = { ...f, lines: regenerate(f, withPoint(path.points, 0, start)) };
+    const tube = refs(bent).filter((r) => r.file === "71533k03.dat");
+    expect(tube.length).toBeGreaterThan(10);
+    const col = (m: number[], i: number): V3 => [m[i], m[3 + i], m[6 + i]];
+    const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    for (const r of tube) {
+      const [x, y, z] = [col(r.m, 0), col(r.m, 1), col(r.m, 2)];
+      expect(Math.abs(dot(x, y))).toBeLessThan(1e-9);
+      expect(Math.abs(dot(z, y))).toBeLessThan(1e-9);
+      expect(Math.abs(dot(x, z))).toBeLessThan(1e-9);
+      expect(Math.hypot(...x)).toBeCloseTo(1, 9);
+      expect(Math.hypot(...z)).toBeCloseTo(1, 9);
+    }
+  });
 });
 
 describe("flexible parts in a model", () => {

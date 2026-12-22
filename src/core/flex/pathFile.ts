@@ -7,7 +7,7 @@
  * library part, and the part a path subfile counts as.
  */
 
-import type { ModelFile } from "../document/Document";
+import { findFile, isFlexibleFile, type LdrDocument, type ModelFile } from "../document/Document";
 import { normaliseName } from "../ldraw/parse";
 import { PathCurve } from "./curve";
 import { CONTENT, capsFor, lengthFor, skinFor, straightPoints, type FlexKind } from "./families";
@@ -59,4 +59,13 @@ export function countedPart(file: ModelFile): string | null {
     }
   }
   return normaliseName(getParam(best, "partName")!);
+}
+
+/**
+ * The part a reference to `file` shows as (in the model tree, Properties):
+ * for a flexible part, the library part it counts as; otherwise `file` itself.
+ */
+export function shownPart(doc: LdrDocument, file: string): string {
+  const f = findFile(doc, file);
+  return (f && isFlexibleFile(f) && countedPart(f)) || file;
 }

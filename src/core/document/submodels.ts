@@ -4,17 +4,7 @@
 
 import { compose } from "../ldraw/matrix";
 import { normaliseName } from "../ldraw/parse";
-import {
-  findFile,
-  indexRefs,
-  isEmbeddedPart,
-  mainFile,
-  newRefId,
-  refsOf,
-  type LdrDocument,
-  type ModelFile,
-  type PartRef,
-} from "./Document";
+import { findFile, indexRefs, actsAsPart, mainFile, newRefId, refsOf, type LdrDocument, type ModelFile, type PartRef } from "./Document";
 import type { NewRef, Operation } from "./history";
 
 /**
@@ -27,7 +17,7 @@ import type { NewRef, Operation } from "./history";
 /** The document's submodels (not the main model, not embedded parts), in file order. */
 export function submodelFiles(doc: LdrDocument): ModelFile[] {
   const main = mainFile(doc);
-  return doc.files.filter((f) => f !== main && !isEmbeddedPart(f));
+  return doc.files.filter((f) => f !== main && !actsAsPart(f));
 }
 
 /** Every reference to a file, in any file of the document. */
@@ -258,7 +248,7 @@ export function pathToCopy(doc: LdrDocument, key: string): number[] | null {
     seen.add(file.key);
     for (const ref of refsOf(file)) {
       const sub = findFile(doc, ref.file);
-      if (!sub || isEmbeddedPart(sub) || sub === mainFile(doc)) continue;
+      if (!sub || actsAsPart(sub) || sub === mainFile(doc)) continue;
       if (sub.key === key) return [...path, ref.id];
       const deeper = search(sub, [...path, ref.id]);
       if (deeper) return deeper;

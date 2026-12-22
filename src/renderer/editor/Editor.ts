@@ -5,12 +5,15 @@
 import { Box3, Euler, Matrix4, Vector3, Vector4 } from "three";
 import {
   emptyDocument,
+  findFile,
   indexRefs,
+  isFlexibleFile,
   newRefId,
   refsOf,
   type DocLine,
   type LdrDocument,
   type Mat,
+  type ModelFile,
   type PartRef,
 } from "@core/document/Document";
 import {
@@ -23,7 +26,17 @@ import {
   submodelOf,
   type ResolvedContext,
 } from "@core/document/context";
-import { Compound, History, InsertFiles, InsertRefs, RemoveRefs, ReorderLines, UpdateRefs, type Operation } from "@core/document/history";
+import {
+  Compound,
+  History,
+  InsertFiles,
+  InsertRefs,
+  RemoveRefs,
+  ReorderLines,
+  ReplaceFileLines,
+  UpdateRefs,
+  type Operation,
+} from "@core/document/history";
 import {
   cloneFile,
   freeSubmodelName,
@@ -60,6 +73,10 @@ import { snapToStuds, socketsOf, type Placing } from "@core/ldraw/studSnap";
 import { Obstacles, type Solid } from "@core/ldraw/collision";
 import { clipboardText, filesUsedBy, planPaste, readClipboard, wouldContainItself } from "@core/document/clipboard";
 import { flatten } from "@core/document/flatten";
+import { newPathFile, shownPart } from "@core/flex/pathFile";
+import { flexKindOf } from "@core/flex/families";
+import { regenerate, withPoint } from "@core/flex/generate";
+import { readPath, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
 import type { ViewState } from "@shared/viewState";
@@ -207,6 +224,23 @@ export class Editor {
     op: UpdateRefs | null;
   } | null = null;
   /**
+   * The path point being edited (see "Flexible parts"): point `index` of
+   * the flexible part `ref` (the only one selected). The gizmo is on it.
+   */
+  pathPoint: { ref: number; index: number } | null = null;
+  /** A gizmo drag on a path point: the file as it was, and the edit previewed so far. */
+  private pointEdit: {
+    handle: GizmoHandle;
+    file: ModelFile;
+    lines: DocLine[];
+    points: PathPoint[];
+    index: number;
+    /** The part's placement (the context's space). */
+    ref: Mat;
+    value: number;
+    op: ReplaceFileLines | null;
+  } | null = null;
+  /**
    * A part drag in progress: the selection as it was, the point grabbed and
    * the plane it slides on (both in the context's space), and the edit
    * previewed so far (not yet in the history).
@@ -265,6 +299,7 @@ export class Editor {
       drag: (_handle, value) => this.dragGizmo(value),
       end: (commit) => this.endGizmo(commit),
     };
+    this.viewer.onPathHandle = (i) => this.pickPathPoint(i);
     this.viewer.partDragListener = {
       grabs: (key) => this.inSelection(key),
       start: (point, ray, key) => this.startPartDrag(point, ray, key),
@@ -464,11 +499,14 @@ export class Editor {
   private updateSelectionBox() {
     this.viewer.setContext(contextKey(this.context));
     this.viewer.setSelection(this.selectedKeys());
+    this.updatePathHandles();
     this.updateGizmo();
   }
 
   /** The transform gizmo on the selection, with the context's axes; hidden with nothing selected. */
   private updateGizmo() {
+    const point = this.editedPoint();
+    if (point) return this.viewer.setGizmo(point);
     const refs = this.selectedRefs();
     if (refs.length === 0) return this.viewer.setGizmo(null);
     const m = this.resolved().m;
@@ -1131,7 +1169,7 @@ export class Editor {
       position: [clean(p.x), clean(p.y), clean(p.z)],
       angles: refs.length === 1 ? anglesOf(refs[0].m) : null,
       color: same((r) => r.color),
-      file: same((r) => r.file),
+      file: same((r) => shownPart(this.doc, r.file)),
       step: same((r) => this.globalStepOf(r.id)),
     };
   }
@@ -1173,6 +1211,7 @@ export class Editor {
   // and goes into the history as one step when released; Esc puts it back.
 
   private startGizmo(handle: GizmoHandle) {
+    if (this.startPointEdit(handle)) return;
     const refs = this.selectedRefs();
     if (refs.length === 0) return;
     const pivot = this.pivotOf(refs);
@@ -1189,6 +1228,7 @@ export class Editor {
   }
 
   private dragGizmo(value: number) {
+    if (this.pointEdit) return this.dragPointEdit(value);
     const edit = this.gizmoEdit;
     if (!edit) return;
     const g = this.grid;
@@ -1241,6 +1281,7 @@ export class Editor {
   }
 
   private endGizmo(commit: boolean) {
+    if (this.pointEdit) return this.endPointEdit(commit);
     const edit = this.gizmoEdit;
     this.gizmoEdit = null;
     if (!edit?.op) return this.updateGizmo();
@@ -1248,6 +1289,117 @@ export class Editor {
       this.history.record(edit.op);
       if (edit.handle.kind === "move") this.pivotPoint?.add(edit.shownPivot.clone().sub(edit.pivot));
     } else edit.op.revert(this.doc);
+    void this.afterEdit();
+  }
+
+  // ---- Flexible parts ------------------------------------------------------------
+  // With one flexible part selected, its path points show as handles. Click
+  // one and the gizmo edits it: its arrows move the point, its rings turn it
+  // (which bends the path through it), in its own frame (y along the path).
+  // The part is made again from the path as it goes; one undo step when
+  // released. Click the point again, or select something else, to leave it.
+
+  /** The one flexible part selected, and its path subfile; else null. */
+  private selectedFlexible(): { ref: PartRef; file: ModelFile } | null {
+    const refs = this.selectedRefs();
+    if (refs.length !== 1) return null;
+    const file = findFile(this.doc, refs[0].file);
+    return file && isFlexibleFile(file) ? { ref: refs[0], file } : null;
+  }
+
+  /** The flexible part's path points, placed in the context's space. */
+  private placedPoints(ref: PartRef, file: ModelFile): Mat[] {
+    return (readPath(file)?.points ?? []).map((p) => compose(ref.m, p.m));
+  }
+
+  private updatePathHandles() {
+    const flex = this.selectedFlexible();
+    if (!flex || (this.pathPoint && this.pathPoint.ref !== flex.ref.id)) this.pathPoint = null;
+    if (!flex) return this.viewer.setPathHandles(null, null);
+    const m = this.resolved().m;
+    const points = this.placedPoints(flex.ref, flex.file).map((p) => new Vector3(...transformPoint(m, [p[9], p[10], p[11]])));
+    if (this.pathPoint && this.pathPoint.index >= points.length) this.pathPoint = null;
+    this.viewer.setPathHandles(points, this.pathPoint?.index ?? null);
+  }
+
+  /** The gizmo on the path point being edited (LDraw model space, the point's own axes), or null. */
+  private editedPoint(): { origin: Vector3; basis: number[] } | null {
+    const flex = this.pathPoint ? this.selectedFlexible() : null;
+    if (!flex || !this.pathPoint || flex.ref.id !== this.pathPoint.ref) return null;
+    const p = this.placedPoints(flex.ref, flex.file)[this.pathPoint.index];
+    if (!p) return null;
+    const w = compose(this.resolved().m, p);
+    return { origin: new Vector3(w[9], w[10], w[11]), basis: w.slice(0, 9) };
+  }
+
+  /** Edits path point `index` of the selected flexible part with the gizmo (again: back to the part). */
+  pickPathPoint(index: number | null) {
+    const flex = this.selectedFlexible();
+    const same = this.pathPoint?.ref === flex?.ref.id && this.pathPoint?.index === index;
+    this.pathPoint = flex && index !== null && !same ? { ref: flex.ref.id, index } : null;
+    this.updateSelectionBox();
+    this.changed();
+  }
+
+  private startPointEdit(handle: GizmoHandle): boolean {
+    const flex = this.pathPoint ? this.selectedFlexible() : null;
+    const path = flex ? readPath(flex.file) : null;
+    if (!flex || !path || !this.pathPoint || !path.points[this.pathPoint.index]) return false;
+    this.pointEdit = {
+      handle,
+      file: flex.file,
+      lines: flex.file.lines,
+      points: path.points,
+      index: this.pathPoint.index,
+      ref: flex.ref.m.slice(),
+      value: 0,
+      op: null,
+    };
+    return true;
+  }
+
+  private dragPointEdit(value: number) {
+    const edit = this.pointEdit!;
+    const g = this.grid;
+    const placed = compose(edit.ref, edit.points[edit.index].m);
+    const k = edit.handle.axis;
+    const axis = new Vector3(placed[k], placed[3 + k], placed[6 + k]).normalize();
+    let step: number;
+    if (edit.handle.kind === "move") {
+      // Up and down (nearest the context's y) by the vertical step, across by the across step.
+      const vertical = Math.abs(axis.y) > Math.abs(axis.x) && Math.abs(axis.y) > Math.abs(axis.z);
+      step = g.snap ? (vertical ? g.vertical : g.across) : FREE.move;
+    } else step = g.snap ? g.angle : FREE.angle;
+    const snapped = clean(Math.round(value / step) * step);
+    if (snapped === edit.value) return;
+    edit.value = snapped;
+
+    edit.op?.revert(this.doc);
+    edit.op = null;
+    if (snapped !== 0) {
+      const at = new Vector3(placed[9], placed[10], placed[11]);
+      const moved =
+        edit.handle.kind === "move"
+          ? translated(placed, ...(axis.clone().multiplyScalar(snapped).toArray() as [number, number, number]))
+          : compose(rotationAbout(axis, snapped, at), placed);
+      const point = compose(inverse(edit.ref), moved).map(clean);
+      const file = { ...edit.file, lines: edit.lines };
+      edit.op = new ReplaceFileLines(
+        edit.handle.kind === "move" ? "Move Point" : "Turn Point",
+        edit.file.key,
+        regenerate(file, withPoint(edit.points, edit.index, point)),
+      );
+      edit.op.apply(this.doc);
+    }
+    void this.afterEdit();
+  }
+
+  private endPointEdit(commit: boolean) {
+    const edit = this.pointEdit;
+    this.pointEdit = null;
+    if (!edit?.op) return this.updateGizmo();
+    if (commit) this.history.record(edit.op);
+    else edit.op.revert(this.doc);
     void this.afterEdit();
   }
 
@@ -1531,11 +1683,23 @@ export class Editor {
         liftStep(g.vertical),
       );
     }
-    const op = new InsertRefs("Add Part", ctx.file.key, [{ color, m, file }], this.insertIndex());
-    this.history.apply(op);
+    // A flexible part goes in as a path of its own (see core/flex), straight, as the library's part is.
+    const kind = flexKindOf(part, this.viewer.partDescription(part) ?? "");
+    const flexible = kind ? newPathFile(kind, this.newFlexName(part)) : null;
+    const op = new InsertRefs("Add Part", ctx.file.key, [{ color, m, file: flexible?.name ?? file }], this.insertIndex());
+    this.history.apply(flexible ? new Compound("Add Part", [new InsertFiles("Add Part", [flexible]), op]) : op);
     this.selection.clear();
     this.selection.add(op.refs[0].id);
     await this.afterEdit();
+  }
+
+  /** A name for a new flexible part's path subfile: "<part>-flex-<n>.ldr", not yet in the document. */
+  private newFlexName(part: string): string {
+    const base = partNumber(part).toLowerCase();
+    for (let n = 1; ; n++) {
+      const name = `${base}-flex-${n}.ldr`;
+      if (!findFile(this.doc, name)) return name;
+    }
   }
 
   /** Where new and pasted parts snap to: the grid's lattice, or (snapping off) nearly anywhere. */

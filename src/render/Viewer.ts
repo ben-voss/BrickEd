@@ -68,6 +68,7 @@ import { assemblePart, type PartModel } from "./parts/PartModels";
 import { PartBatch, type BatchContext, type Placement } from "./PartBatch";
 import { Studs, studBounds } from "./Studs";
 import { GizmoDrag, TransformGizmo, type GizmoHandle, type GizmoPlacement } from "./TransformGizmo";
+import { HANDLE_REACH_PX, PathHandles } from "./PathHandles";
 import type { CameraState } from "@shared/viewState";
 
 /**
@@ -258,6 +259,10 @@ export class Viewer {
   /** A gizmo drag just ended: the click that follows it isn't a pick. */
   private swallowClick = false;
   gizmoListener: GizmoListener | null = null;
+  /** A flexible part's path points (see setPathHandles). */
+  private readonly pathHandles = new PathHandles();
+  /** A press on a path handle: the Editor edits that point with the gizmo. */
+  onPathHandle: ((index: number) => void) | null = null;
   partDragListener: PartDragListener | null = null;
   /** A part drag in progress (the cursor shows it). */
   private partDragging = false;
@@ -435,6 +440,7 @@ export class Viewer {
     this.selectionBox.visible = false;
     this.overlayRoot.add(this.contextBox);
     this.contextBox.visible = false;
+    this.overlayRoot.add(this.pathHandles.root);
     this.overlayRoot.add(this.gizmo.root);
     this.overlay.add(this.overlayRoot);
     renderHub.add(this);
@@ -684,6 +690,7 @@ export class Viewer {
     r.autoClear = false;
     this.overlayRoot.updateMatrixWorld();
     this.gizmo.fitTo(cam, v.height, this.overlayRoot.matrixWorld);
+    this.pathHandles.fitTo(cam, v.height, this.overlayRoot.matrixWorld);
     r.render(this.overlay, cam);
     this.drawIndicator(v);
     r.autoClear = true;
@@ -2063,6 +2070,16 @@ export class Viewer {
         // (⇧⌃-drag is still a box, one that takes away.)
         if (e.ctrlKey && !e.shiftKey && navigator.platform.startsWith("Mac")) return;
         const handle = this.gizmoAt(v, e.clientX, e.clientY);
+        const point = handle || e.shiftKey ? null : this.pathHandleAt(v, e.clientX, e.clientY);
+        if (point !== null) {
+          // A path point: it becomes the gizmo's (the click that follows isn't a pick).
+          e.stopPropagation();
+          e.preventDefault();
+          this.active = v;
+          this.swallowClick = true;
+          this.onPathHandle?.(point);
+          return;
+        }
         if (!handle && e.shiftKey) {
           // ⇧-drag: a selection box (instead of the orbit controls' pan, which right-drag also does).
           e.stopPropagation();
@@ -2147,6 +2164,46 @@ export class Viewer {
     this.gizmo.set(p);
     if (!p) this.gizmo.highlight(null, null);
     this.invalidate();
+  }
+
+  /**
+   * Shows a flexible part's path points (LDraw model space), the one being
+   * edited (`selected`) highlighted; or hides them (null).
+   */
+  setPathHandles(points: readonly Vector3[] | null, selected: number | null) {
+    if (this.pathHandles.set(points, selected)) this.invalidate();
+  }
+
+  /** The path handle nearest a point of view `v`, within reach, or null. */
+  private pathHandleAt(v: ModelView, clientX: number, clientY: number): number | null {
+    let best: number | null = null;
+    let bestPx = HANDLE_REACH_PX;
+    this.pathHandles.shown.forEach((p, i) => {
+      const s = this.onScreen(v, p);
+      if (!s) return;
+      const d = Math.hypot(s.clientX - clientX, s.clientY - clientY);
+      if (d <= bestPx) {
+        bestPx = d;
+        best = i;
+      }
+    });
+    return best;
+  }
+
+  /** Where a point (LDraw model space) is on screen in view `v`, or null behind the camera. */
+  private onScreen(v: ModelView, p: Vector3): { clientX: number; clientY: number } | null {
+    this.overlayRoot.updateMatrixWorld();
+    v.camera.updateMatrixWorld();
+    const q = p.clone().applyMatrix4(this.overlayRoot.matrixWorld).project(v.camera);
+    if (q.z < -1 || q.z > 1) return null;
+    const r = v.canvas.getBoundingClientRect();
+    return { clientX: r.left + ((q.x + 1) / 2) * r.width, clientY: r.top + ((1 - q.y) / 2) * r.height };
+  }
+
+  /** Where path handle `i` is on screen in the active view, or null. For tests. */
+  pathHandleOnScreen(i: number): { clientX: number; clientY: number } | null {
+    const p = this.pathHandles.shown[i];
+    return this.active && p ? this.onScreen(this.active, p) : null;
   }
 
   /** The gizmo handle under a point of view `v`. */
@@ -2663,6 +2720,7 @@ export class Viewer {
     for (const id of [...this.views.keys()]) this.removeView(id);
     this.indicatorStage?.dispose();
     this.gizmo.dispose();
+    this.pathHandles.dispose();
     this.sky?.dispose();
     this.probes?.dispose();
     this.forgetPartOcclusion();

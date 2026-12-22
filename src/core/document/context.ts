@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 import { compose, IDENTITY } from "../ldraw/matrix";
-import { findFile, isEmbeddedPart, mainFile, type LdrDocument, type Mat, type ModelFile, type PartRef } from "./Document";
+import { actsAsPart, findFile, mainFile, type LdrDocument, type Mat, type ModelFile, type PartRef } from "./Document";
 
 /**
  * The editing context: which submodel copy edits apply to, as the reference
@@ -25,7 +25,7 @@ export interface ResolvedContext {
 /** The submodel a reference points at, if it is one (not a part, not missing). */
 export function submodelOf(doc: LdrDocument, ref: PartRef): ModelFile | null {
   const f = findFile(doc, ref.file);
-  return f && f !== mainFile(doc) && !isEmbeddedPart(f) ? f : null;
+  return f && f !== mainFile(doc) && !actsAsPart(f) ? f : null;
 }
 
 /**

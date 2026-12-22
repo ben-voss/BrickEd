@@ -48,12 +48,15 @@ export class FakeViewer {
   /** What setSelection and setGizmo were last given. */
   selectionKeys: string[] = [];
   gizmo: { origin: Vector3; basis: number[] } | null = null;
+  /** What setPathHandles was last given. */
+  pathHandles: { points: readonly Vector3[] | null; selected: number | null } = { points: null, selected: null };
   faded: ((key: string) => boolean) | null = null;
 
   onPick: unknown;
   onContextPick: unknown;
   onBoxSelect: unknown;
   gizmoListener: unknown;
+  onPathHandle: unknown;
   partDragListener: unknown;
 
   private readonly geometry = new Set<string>();
@@ -97,6 +100,9 @@ export class FakeViewer {
   }
   setGizmo(g: { origin: Vector3; basis: number[] } | null) {
     this.gizmo = g;
+  }
+  setPathHandles(points: readonly Vector3[] | null, selected: number | null) {
+    this.pathHandles = { points, selected };
   }
   setBaseplate() {}
   frameModel() {}

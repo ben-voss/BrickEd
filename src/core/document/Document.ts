@@ -2,6 +2,7 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
+import { isPathFile } from "../flex/ldcadPath";
 import { normaliseName } from "../ldraw/parse";
 
 /**
@@ -119,4 +120,23 @@ export function isEmbeddedPart(file: ModelFile): boolean {
     if (/^[2-5]\s/.test(t)) geometry = true;
   }
   return geometry;
+}
+
+/** Whether each file is a flexible part's path, by its lines (a file's kind never changes while its lines stay). */
+const flexible = new WeakMap<DocLine[], boolean>();
+
+/** Whether a file of the document is a flexible part's path subfile (see core/flex). */
+export function isFlexibleFile(file: ModelFile): boolean {
+  let f = flexible.get(file.lines);
+  if (f === undefined) flexible.set(file.lines, (f = isPathFile(file)));
+  return f;
+}
+
+/**
+ * Whether a file of the document is used as one part, not as a submodel to
+ * go into: an embedded part, or a flexible part's path (whose generated
+ * pieces are still drawn, see flatten).
+ */
+export function actsAsPart(file: ModelFile): boolean {
+  return isEmbeddedPart(file) || isFlexibleFile(file);
 }

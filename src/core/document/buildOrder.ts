@@ -2,7 +2,7 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
-import { isEmbeddedPart, type LdrDocument, type ModelFile, type PartRef } from "./Document";
+import { actsAsPart, type LdrDocument, type ModelFile, type PartRef } from "./Document";
 import { normaliseName } from "../ldraw/parse";
 import { stepsOf } from "./steps";
 
@@ -59,7 +59,7 @@ export function buildOrder(doc: LdrDocument): BuildOrder {
 
   const submodelOf = (r: PartRef): ModelFile | null => {
     const f = files.get(normaliseName(r.file));
-    return f && f !== main && !isEmbeddedPart(f) ? f : null;
+    return f && f !== main && !actsAsPart(f) ? f : null;
   };
 
   const visit = (file: ModelFile, path: number[], prefix: string) => {

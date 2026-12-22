@@ -8,9 +8,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Boxes, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Footprints, Pencil, Plus, Trash2 } from "lucide-vue-next";
 import { normaliseName } from "@core/ldraw/parse";
-import { isEmbeddedPart, type PartRef } from "@core/document/Document";
+import { actsAsPart, type PartRef } from "@core/document/Document";
 import { isStepLine, stepsOf } from "@core/document/steps";
 import { globalStep } from "@core/document/buildOrder";
+import { shownPart } from "@core/flex/pathFile";
 import { useEditorStore, type DocTree } from "../stores/editor";
 import { useLibraryStore } from "../stores/library";
 import { colorLabel, cssColor } from "../colors";
@@ -172,7 +173,7 @@ const rows = computed<Row[]>(() => {
         if (head.collapsed) continue;
       }
       const sub = files.get(normaliseName(r.file));
-      const submodel = !!sub && sub !== doc.files[0] && !isEmbeddedPart(sub);
+      const submodel = !!sub && sub !== doc.files[0] && !actsAsPart(sub);
       const path = key.slice(1);
       const hidden = ed.isHiddenItself(path) ? "itself" : ed.isHidden(path) ? "inside" : null;
       const later = ed.pastStep(path);
@@ -181,7 +182,8 @@ const rows = computed<Row[]>(() => {
         kind: "part",
         id: r.id,
         // A submodel by its own name (its 0 FILE line), whatever case the reference spells it in.
-        file: submodel ? sub!.name : r.file,
+        // A flexible part as the library part it is.
+        file: submodel ? sub!.name : shownPart(doc, r.file),
         color: r.color,
         depth,
         submodel,

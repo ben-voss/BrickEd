@@ -55,8 +55,13 @@ function perpendicular(t: V3): V3 {
   return across(a, t);
 }
 
-/** A frame (Mat) at position p, going along unit tangent t, with its X axis x (unit, across t). */
-export function frameMat(p: V3, t: V3, x: V3): Mat {
+/**
+ * A frame (Mat) at position p, going along unit tangent t, with its X axis
+ * x made square to t (a segment laid along a chord on a tight bend would
+ * otherwise be sheared, and look flattened).
+ */
+export function frameMat(p: V3, t: V3, xNear: V3): Mat {
+  const x = across(xNear, t, perpendicular(t));
   const y = scale(t, -1);
   const z = cross(x, y);
   return [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2], p[0], p[1], p[2]];
