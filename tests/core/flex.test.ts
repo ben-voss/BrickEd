@@ -12,7 +12,16 @@ import { PathCurve, frameMat, type V3 } from "@core/flex/curve";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { regenerate, withPoint } from "@core/flex/generate";
 import { formatMeta, headerLines, isPathFile, parseMeta, readPath, unitParam } from "@core/flex/ldcadPath";
-import { countedPart, flexStatus, newPathFile, reshape, shortestReaching, withKind, type Candidate } from "@core/flex/pathFile";
+import {
+  countedPart,
+  countedTube,
+  flexStatus,
+  newPathFile,
+  reshape,
+  shortestReaching,
+  withKind,
+  type Candidate,
+} from "@core/flex/pathFile";
 
 const refs = (f: ModelFile) => f.lines.filter((l): l is PartRef => l.kind === "ref");
 const pos = (m: number[]): V3 => [m[9], m[10], m[11]];
@@ -348,5 +357,50 @@ describe("the automatic curve", () => {
     const before = pointsOf(f).map((p) => [p.prev, p.next]);
     const lines = reshape(f, pointsOf(f));
     expect(pointsOf({ ...f, lines }).map((p) => [p.prev, p.next])).toEqual(before);
+  });
+});
+
+describe("pneumatic tubing counts as the shortest standard tube long enough", () => {
+  const tubes: Candidate[] = [4, 5, 6, 7, 10].flatMap((n) => [
+    { part: `plain${n}.dat`, description: `Technic Pneumatic Tube ${n}L` },
+    { part: `bulged${n}.dat`, description: `Technic Pneumatic Tube ${n}L with End Bulges` },
+  ]);
+  tubes.push({ part: "76250.dat", description: "Technic Flex-System Hose 4L (80LDU)" });
+
+  it("picks by family, ends and length; past the longest, the longest", () => {
+    const plain = kind("14653-f1", "Pneumatic Tube 5L");
+    const bulged = kind("14653-f2", "Pneumatic Tube 5L with End Bulges");
+    expect(countedTube(tubes, plain, 100)?.part).toBe("plain5.dat");
+    expect(countedTube(tubes, plain, 100.3)?.part).toBe("plain5.dat"); // measured to a fraction
+    expect(countedTube(tubes, plain, 101)?.part).toBe("plain6.dat");
+    expect(countedTube(tubes, bulged, 101)?.part).toBe("bulged6.dat");
+    expect(countedTube(tubes, plain, 30)?.part).toBe("plain4.dat");
+    expect(countedTube(tubes, plain, 500)?.part).toBe("plain10.dat");
+    expect(countedTube([], plain, 100)).toBeNull();
+  });
+
+  it("follows the path's length as its ends move, in the file (PATH_LENGTH, description) and the parts list", () => {
+    const f = newPathFile(kind("14653-f1", "Pneumatic Tube 5L"), "14653-f1-flex-1.ldr");
+    const points = readPath(f)!.points;
+    // The far end 30 further on: 130 long, so a 7L (140).
+    const longer = { ...f, lines: reshape(f, withPoint(points, 1, frameMat([80, 0, 0], [1, 0, 0], [0, 1, 0])), {}, tubes) };
+    expect(new PathCurve(readPath(longer)!.points).length).toBeCloseTo(130, 3);
+    expect(countedPart(longer)).toBe("plain7.dat");
+    expect(longer.lines[0]).toEqual({ kind: "raw", text: "0 Technic Pneumatic Tube 7L" });
+    expect(flexStatus(longer)).toMatchObject({ length: expect.closeTo(130, 3), target: null, tooShort: false });
+    const doc = parseDocument("0 FILE main.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 14653-f1-flex-1.ldr\n0 NOFILE\n", "m.mpd");
+    doc.files.push(longer);
+    expect(partsList(flatten(doc).placements).map((e) => [e.part, e.count])).toEqual([["plain7.dat", 1]]);
+
+    // Back where it was: a 5L again.
+    const back = { ...longer, lines: reshape(longer, points, {}, tubes) };
+    expect(countedPart(back)).toBe("plain5.dat");
+    expect(back.lines[0]).toEqual({ kind: "raw", text: "0 Technic Pneumatic Tube 5L" });
+  });
+
+  it("leaves a fixed-length hose counted as itself", () => {
+    const f = newPathFile(kind("76250", "Technic Flex-System Hose  4L (80LDU)"), "76250-flex-1.ldr");
+    const lines = reshape(f, withPoint(readPath(f)!.points, 1, frameMat([0, 300, 0], [0, 1, 0], [1, 0, 0])), {}, tubes);
+    expect(countedPart({ ...f, lines })).toBe("76250.dat");
   });
 });

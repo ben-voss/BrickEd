@@ -157,3 +157,35 @@ test("double-click a selected tube to add a point; Delete takes it away", async 
   expect(await editor(page, `e.selection.size`)).toBe(1); // the tube is still there, selected
   expect(errors).toEqual([]);
 });
+
+test("a pneumatic tube stretched further counts as the shortest standard tube that long", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("14653-f1.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  await expect(page.getByTestId("flex-status")).toContainText(
+    "Path 100 LDU long, cut to length: counted as the shortest tube that long (100 LDU).",
+  );
+
+  await drag(page, await editor(page, `e.viewer.pathHandleOnScreen(1)`), {
+    clientX: box.x + box.width * 0.5,
+    clientY: box.y + box.height * 0.33,
+  });
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  const { length, part } = await editor(page, `({ length: e.selectionProperties().flex.length, part: e.selectionProperties().file })`);
+  expect(length).toBeGreaterThan(100);
+  // The shortest standard plain tube (studs long) at least that long, in Properties and the parts list.
+  const studs = Math.ceil((length - 0.5) / 20);
+  const named = await editor(page, `e.doc.files.find((f) => f.name.includes("-flex-")).lines[0].text`);
+  expect(named).toMatch(new RegExp(`Pneumatic Tube\\s+${studs}L$`));
+  const listed = await editor(
+    page,
+    `e.partsList("model").filter((p) => /pneumatic|71533|14653/i.test(p.part) || p.part === ${JSON.stringify(part)})`,
+  );
+  expect(listed.map((p: { part: string; count: number }) => [p.part, p.count])).toEqual([[part, 1]]);
+
+  // Undone: a 5L again.
+  await editor(page, `e.undo()`);
+  expect(await editor(page, `e.selectionProperties().file`)).toBe("14653-f1.dat");
+  expect(errors).toEqual([]);
+});

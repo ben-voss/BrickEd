@@ -390,6 +390,8 @@ export const useEditorStore = defineStore("editor", () => {
     };
     e.onProgress = (m) => (d.progress = m);
     e.onBlocked = (m) => showNotice(m);
+    const library = useLibraryStore();
+    e.flexCandidates = () => library.flexCandidates;
     docs.value = [...docs.value, d];
     // A document opened or made from the Start page takes its place.
     if (startShown.value) startOpen.value = false;

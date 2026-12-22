@@ -10,7 +10,7 @@ import { useEditorStore } from "../stores/editor";
 import { useLibraryStore } from "../stores/library";
 import { colorLabel, cssColor } from "../colors";
 import NumberField from "../components/NumberField.vue";
-import { shortestReaching, type Candidate } from "@core/flex/pathFile";
+import { shortestReaching } from "@core/flex/pathFile";
 
 /**
  * Exact values for the selection: its part, colour, position and rotation,
@@ -47,18 +47,11 @@ const where = computed(() => {
   return trail.length ? trail[trail.length - 1].name : null;
 });
 
-/** Flexible parts of fixed lengths in the library, to offer a longer one when a part is too short for its path. */
-const flexCandidates = computed<Candidate[]>(() => {
-  const out: Candidate[] = [];
-  for (const list of Object.values(library.index))
-    for (const p of list) if (/flex-system hose/i.test(p.d)) out.push({ part: p.f, description: library.describe(p.f) || p.d });
-  return out;
-});
 const flex = computed(() => sel.value?.flex ?? null);
 /** The shortest part of the family long enough for the path, offered when it is too short. */
 const longer = computed(() => {
   const f = flex.value;
-  return f?.tooShort ? shortestReaching(flexCandidates.value, f.kind.family, f.length) : null;
+  return f?.tooShort ? shortestReaching(library.flexCandidates, f.kind.family, f.length) : null;
 });
 const ldu = (v: number) => `${Math.round(v)} LDU`;
 
@@ -99,7 +92,10 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
         <div v-if="flex" class="flex" data-testid="flex-status">
           <p class="muted">
             Path {{ ldu(flex.length) }} long<template v-if="flex.target !== null">; the part is {{ ldu(flex.target) }}</template
-            ><template v-else> (cut to length)</template>.
+            ><template v-else>, cut to length: counted as the shortest tube that long ({{ ldu(flex.kind.length) }})</template>.
+          </p>
+          <p v-if="flex.target === null && flex.length > flex.kind.length + 0.5" class="warn" data-testid="flex-too-long">
+            Longer than any tube in the library: counted as the longest.
           </p>
           <template v-if="flex.tooShort">
             <p class="warn" data-testid="flex-too-short">Too short: its ends are too far apart for it.</p>

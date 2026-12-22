@@ -74,7 +74,7 @@ import { Obstacles, type Solid } from "@core/ldraw/collision";
 import { clipboardText, filesUsedBy, planPaste, readClipboard, wouldContainItself } from "@core/document/clipboard";
 import { flatten } from "@core/document/flatten";
 import { PathCurve } from "@core/flex/curve";
-import { flexStatus, newPathFile, reshape, shownPart, withKind, type FlexStatus } from "@core/flex/pathFile";
+import { flexStatus, newPathFile, reshape, shownPart, withKind, type Candidate, type FlexStatus } from "@core/flex/pathFile";
 import { flexKindOf } from "@core/flex/families";
 import { withPoint } from "@core/flex/generate";
 import { readPath, type PathPoint } from "@core/flex/ldcadPath";
@@ -276,6 +276,11 @@ export class Editor {
     op: UpdateRefs | null;
   } | null = null;
 
+  /**
+   * The library's flexible parts of fixed lengths (tubes, hoses), for the part
+   * tubing cut to length counts as (see pathFile.countedTube). Set by the app.
+   */
+  flexCandidates: () => readonly Candidate[] = () => [];
   /** Something the UI shows changed (document, selection, sync stats, file name). */
   onChange: () => void = () => {};
   /** A move didn't happen: it would have put parts into others (collision detection). */
@@ -1386,7 +1391,7 @@ export class Editor {
       next: 0,
     };
     const points = [...path.points.slice(0, index), point, ...path.points.slice(index)];
-    this.apply(new ReplaceFileLines("Add Point", flex.file.key, reshape(flex.file, points)));
+    this.apply(new ReplaceFileLines("Add Point", flex.file.key, reshape(flex.file, points, {}, this.flexCandidates())));
     this.pathPoint = { ref: flex.ref.id, index };
     this.updateSelectionBox();
     this.changed();
@@ -1405,7 +1410,7 @@ export class Editor {
     }
     const points = path.points.filter((_, i) => i !== index);
     this.pathPoint = null;
-    this.apply(new ReplaceFileLines("Delete Point", flex.file.key, reshape(flex.file, points)));
+    this.apply(new ReplaceFileLines("Delete Point", flex.file.key, reshape(flex.file, points, {}, this.flexCandidates())));
     return true;
   }
 
@@ -1530,7 +1535,11 @@ export class Editor {
     if (!next.every((v, i) => v === clean(edit.from[i]))) {
       const point = compose(inverse(edit.ref), next).map(clean);
       const file = { ...edit.file, lines: edit.lines };
-      edit.op = new ReplaceFileLines("Move Point", edit.file.key, reshape(file, withPoint(edit.points, edit.index, point)));
+      edit.op = new ReplaceFileLines(
+        "Move Point",
+        edit.file.key,
+        reshape(file, withPoint(edit.points, edit.index, point), {}, this.flexCandidates()),
+      );
       edit.op.apply(this.doc);
     }
     void this.afterEdit();
@@ -1591,7 +1600,7 @@ export class Editor {
       edit.op = new ReplaceFileLines(
         edit.handle.kind === "move" ? "Move Point" : "Turn Point",
         edit.file.key,
-        reshape(file, withPoint(edit.points, edit.index, point)),
+        reshape(file, withPoint(edit.points, edit.index, point), {}, this.flexCandidates()),
       );
       edit.op.apply(this.doc);
     }

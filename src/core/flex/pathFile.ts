@@ -74,14 +74,64 @@ export function shownPart(doc: LdrDocument, file: string): string {
 /**
  * A path subfile's lines with its points replaced and the part made again.
  * A path made for a kind BrickEd knows gets the automatic curve (autoCurve.ts);
- * any other (made in LDCad, say) keeps the handle lengths it has.
+ * any other (made in LDCad, say) keeps the handle lengths it has. Tubing cut
+ * to length (pneumatic) then counts as the shortest of `candidates` (the
+ * library's tubes) that is long enough (see countedTube).
  */
-export function reshape(file: ModelFile, points: readonly PathPoint[], options: GenerateOptions = {}): DocLine[] {
+export function reshape(
+  file: ModelFile,
+  points: readonly PathPoint[],
+  options: GenerateOptions = {},
+  candidates: readonly Candidate[] = [],
+): DocLine[] {
   const path = readPath(file);
-  if (!path || !kindOfPath(path)) return regenerate(file, points, undefined, options);
+  const kind = path ? kindOfPath(path) : null;
+  if (!path || !kind) return regenerate(file, points, undefined, options);
   const target = targetLength(path);
   const fitted = fitCurve(points, target, target === null ? 0 : lengthMargin(path, target));
-  return regenerate(file, fitted.points, undefined, options);
+  const counted = kind.freeLength ? countedTube(candidates, kind, fitted.length) : null;
+  const counting = counted ? flexKindOf(counted.part, counted.description) : null;
+  const relabelled = counting && counting.part.toLowerCase() !== kind.part.toLowerCase() ? relabel(file, kind, counting) : file;
+  return regenerate(relabelled, fitted.points, undefined, options);
+}
+
+/** The slack allowed when matching a length to a part's (LDU): the path's length is measured to a fraction. */
+const LENGTH_SLACK = 0.5;
+
+/**
+ * The part tubing cut to `length` (LDU) counts as: of `candidates`, the
+ * shortest of the same family and ends as `kind` at least that long; if
+ * none is, the longest. Null if there is none of them at all.
+ */
+export function countedTube(candidates: readonly Candidate[], kind: FlexKind, length: number): Candidate | null {
+  let reaching: { c: Candidate; length: number } | null = null;
+  let longest: { c: Candidate; length: number } | null = null;
+  for (const c of candidates) {
+    const k = flexKindOf(c.part, c.description);
+    if (!k || k.family !== kind.family || k.end.part !== kind.end.part) continue;
+    if (!longest || k.length > longest.length) longest = { c, length: k.length };
+    if (k.length >= length - LENGTH_SLACK && (!reaching || k.length < reaching.length)) reaching = { c, length: k.length };
+  }
+  return (reaching ?? longest)?.c ?? null;
+}
+
+/** A path subfile's file with its PATH_LENGTH and description line saying `to` instead of `from`. */
+function relabel(file: ModelFile, from: FlexKind, to: FlexKind): ModelFile {
+  const lines: DocLine[] = [];
+  let replaced = false;
+  for (const line of file.lines) {
+    if (line.kind === "raw" && parseMeta(line.text)?.cmd === "PATH_LENGTH") {
+      if (!replaced) lines.push({ kind: "raw", text: formatMeta(lengthFor(to)) });
+      replaced = true;
+      continue;
+    }
+    if (line.kind === "raw" && line.text.trim() === `0 ${from.description}`.trim()) {
+      lines.push({ kind: "raw", text: `0 ${to.description}` });
+      continue;
+    }
+    lines.push(line);
+  }
+  return { ...file, lines };
 }
 
 /** How a flexible part's path stands against the part it is made for. */
@@ -134,19 +184,5 @@ export function withKind(file: ModelFile, kind: FlexKind, options: GenerateOptio
   const path = readPath(file);
   const old = path ? kindOfPath(path) : null;
   if (!path || !old || old.family !== kind.family) return null;
-  const lines: DocLine[] = [];
-  let replaced = false;
-  for (const line of file.lines) {
-    if (line.kind === "raw" && parseMeta(line.text)?.cmd === "PATH_LENGTH") {
-      if (!replaced) lines.push({ kind: "raw", text: formatMeta(lengthFor(kind)) });
-      replaced = true;
-      continue;
-    }
-    if (line.kind === "raw" && line.text.trim() === `0 ${old.description}`.trim()) {
-      lines.push({ kind: "raw", text: `0 ${kind.description}` });
-      continue;
-    }
-    lines.push(line);
-  }
-  return reshape({ ...file, lines }, path.points, options);
+  return reshape(relabel(file, old, kind), path.points, options);
 }

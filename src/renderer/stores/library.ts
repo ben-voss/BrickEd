@@ -19,6 +19,7 @@ import {
 } from "../host";
 import type { PartColourData, RebrickableStatus } from "@shared/rebrickable";
 import { partNumber } from "@core/document/partsList";
+import type { Candidate } from "@core/flex/pathFile";
 import { resetPartGraphics } from "../thumbnails";
 import { useEditorStore } from "./editor";
 
@@ -107,6 +108,21 @@ export const useLibraryStore = defineStore("library", () => {
   }
 
   const colorOf = (code: number) => colors.value.find((c) => c.code === code);
+
+  /**
+   * Pneumatic tubes and Flex-System hoses in the library (not aliases), with
+   * full descriptions: what a flexible part can count as, or be swapped for.
+   */
+  const flexCandidates = computed<Candidate[]>(() => {
+    const out: Candidate[] = [];
+    for (const [category, list] of Object.entries(index.value))
+      for (const p of list) {
+        if (p.iA || !/pneumatic tube|flex-system hose/i.test(p.d)) continue;
+        const description = p.d.toLowerCase().startsWith(category.toLowerCase()) ? p.d : `${category} ${p.d}`;
+        out.push({ part: p.f.toLowerCase().endsWith(".dat") ? p.f : `${p.f}.dat`, description });
+      }
+    return out;
+  });
 
   /**
    * Full description of a part file ("Brick 2 x 2"): the index stores
@@ -206,6 +222,7 @@ export const useLibraryStore = defineStore("library", () => {
 
   return {
     index,
+    flexCandidates,
     colors,
     examples,
     loaded,
