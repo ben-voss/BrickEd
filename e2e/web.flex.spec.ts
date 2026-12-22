@@ -680,3 +680,54 @@ test("a hose laid out with Properties' quick shapes: an arc of the radius given,
   expect(offset(now.at(-1)!)).toEqual([Math.round(40 * Math.sin(2)), Math.round(40 * (1 - Math.cos(2)))]);
   expect(errors).toEqual([]);
 });
+
+test("a picked path point is moved by the arrow keys and turned by R, and Properties shows and sets where it is", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("14653-f1.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  const tube = (await editor(page, `e.selectedRefs()[0].m.slice()`)) as number[];
+  await expect(page.getByTestId("point-heading")).toHaveCount(0);
+
+  // Its far end picked: Properties shows where it is.
+  const handle = (await editor(page, `e.viewer.pathHandleOnScreen(1)`)) as Point;
+  await page.mouse.click(handle.clientX, handle.clientY);
+  await expect(page.getByTestId("point-heading")).toContainText("End");
+  const x = page.getByTestId("point-x");
+  const shown = Number(await x.inputValue());
+  const before = await pointLines(page);
+
+  // An arrow key moves the point, not the tube.
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  expect(await editor(page, `e.selectedRefs()[0].m`)).toEqual(tube);
+  expect(placeOf((await pointLines(page))[1])).not.toBe(placeOf(before[1]));
+  expect(placeOf((await pointLines(page))[0])).toBe(placeOf(before[0]));
+
+  // R turns it where it is.
+  const moved = placeOf((await pointLines(page))[1])
+    .split(" ")
+    .slice(0, 3);
+  await page.keyboard.press("r");
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Turn Point");
+  expect(
+    placeOf((await pointLines(page))[1])
+      .split(" ")
+      .slice(0, 3),
+  ).toEqual(moved);
+
+  // Typed into Properties: there.
+  await x.fill(String(shown + 20));
+  await x.press("Enter");
+  await expect.poll(() => editor(page, `e.selectionProperties().point.position[0]`)).toBe(shown + 20);
+  expect(await editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  await x.blur();
+
+  // Esc: back to the part, and the keys move it again.
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("point-heading")).toHaveCount(0);
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move");
+  expect(await editor(page, `e.selectedRefs()[0].m`)).not.toEqual(tube);
+  expect(errors).toEqual([]);
+});

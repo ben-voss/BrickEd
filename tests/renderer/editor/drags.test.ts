@@ -8,6 +8,7 @@ import { Vector3 } from "three";
 vi.mock("@render/Viewer", () => import("./fakeRender"));
 vi.mock("@render/GeometryClient", () => import("./fakeRender"));
 import type { GizmoHandle } from "@render/TransformGizmo";
+import { snapSteps } from "@renderer/editor/Editor";
 import type { LdrawRay, PickHit } from "@render/Viewer";
 import { at, ldr, open, type Harness } from "./harness";
 
@@ -521,6 +522,89 @@ describe("Editor path handles", () => {
     h.ed.undo();
     await h.settle();
     expect(path()).toEqual(before);
+  });
+
+  it("with a point picked, the arrow keys, R, T and G act on the point, not the part; Properties shows and sets it", async () => {
+    const { h, tube: ref, path, twistLine } = await withTube();
+    const tube = { m: ref.m.slice() }; // (as it was: moves change the reference's own)
+    const at = () => path()[1].split(" ").map(Number);
+    const g = h.ed.grid;
+    expect(h.ed.selectionProperties()!.point).toBeNull();
+    h.ed.pickPathPoint(1);
+    const start = path()[0];
+    const props = () => h.ed.selectionProperties()!.point!;
+    expect(props()).toEqual({ index: 1, count: 2, end: "end", position: [tube.m[9] + 50, tube.m[10], tube.m[11]] });
+
+    // Right (the camera looks along −Z): one step along X; the part stays where it was.
+    h.ed.nudge(1, 0);
+    await h.settle();
+    expect(h.ed.history.undoLabel).toBe("Move Point");
+    expect(at().slice(0, 3)).toEqual([50 + g.across, 0, 0]);
+    expect(path()[0]).toBe(start);
+    expect(h.refs().at(-1)!.m).toEqual(tube.m);
+    // Raised: up (−Y) by the vertical step.
+    h.ed.nudgeVertical(1);
+    await h.settle();
+    expect(at().slice(0, 3)).toEqual([50 + g.across, -g.vertical, 0]);
+    expect(props().position).toEqual([tube.m[9] + 50 + g.across, tube.m[10] - g.vertical, tube.m[11]]);
+
+    // Properties: typed, it goes there (its other values kept).
+    h.ed.movePathPointBy(2, 30);
+    await h.settle();
+    expect(at().slice(0, 3)).toEqual([50 + g.across, -g.vertical, 30]);
+
+    // G: onto the grid.
+    h.ed.movePathPointBy(0, 3);
+    await h.settle();
+    h.ed.snapToGrid();
+    await h.settle();
+    expect(props().position[0] % snapSteps(g).across).toBe(0);
+
+    // R: turned about the vertical, about itself (not the part's centre): where it is, it stays.
+    const before = at();
+    h.ed.rotate(0, 1, 0);
+    await h.settle();
+    expect(h.ed.history.undoLabel).toBe("Turn Point");
+    expect(at().slice(0, 3)).toEqual(before.slice(0, 3));
+    expect(at().slice(3)).not.toEqual(before.slice(3));
+    h.ed.undo();
+    await h.settle();
+
+    // T: about X, the way it goes there: the tube twists, as with the gizmo's ring.
+    expect(twistLine()).toBe("0 !BRICKED TWIST [deg=0]");
+    h.ed.rotate(1, 0, 0);
+    await h.settle();
+    expect(twistLine()).not.toBe("0 !BRICKED TWIST [deg=0]");
+    expect(at().slice(0, 3)).toEqual(before.slice(0, 3));
+
+    // Back to the part (Esc): the keys move the part again.
+    h.ed.pickPathPoint(1);
+    h.ed.nudge(1, 0);
+    await h.settle();
+    expect(h.ed.history.undoLabel).toBe("Move");
+    expect(h.refs().at(-1)!.m[9]).toBe(tube.m[9] + g.across);
+  });
+
+  it("an end moved off the part it was on with the arrow keys comes off it", async () => {
+    const { h, path, drag } = await withTube();
+    const brick = h.refs()[0];
+    drag.start(1, ray([0, -100, 0], [0, 1, 0]));
+    h.viewer.pickAlongResult = { key: String(brick.id), point: new Vector3(212, 0, 8) };
+    drag.drag(ray([212, -100, 8], [0, 1, 0]), false);
+    drag.end(true);
+    await h.settle();
+    const attached = () =>
+      h.ed.doc.files.find((x) => x.name === "14653-f1-flex-1.ldr")!.lines.some((l) => l.kind === "raw" && l.text.includes("PATH_ATTACH"));
+    expect(attached()).toBe(true);
+    expect(h.ed.pathPoint?.index).toBe(1); // (dragged: picked)
+    // Turned about the way it goes (−Y there: into the stud): still on it.
+    h.ed.rotate(0, 1, 0);
+    await h.settle();
+    expect(attached()).toBe(true);
+    h.ed.nudge(1, 0);
+    await h.settle();
+    expect(attached()).toBe(false);
+    expect(path().length).toBe(2);
   });
 
   it("twists the tube by turning an end about the way it goes (the gizmo's ring round it): one undo step", async () => {

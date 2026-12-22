@@ -99,6 +99,27 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
         <p v-if="store.stepCount > 1" class="muted step-of" data-testid="selection-step">
           {{ sel.step === null ? "In several steps" : `In step ${sel.step} of ${store.stepCount}` }}
         </p>
+        <div v-if="sel.point" class="point">
+          <h3 title="The picked path point (the gizmo is on it); Esc goes back to the part" data-testid="point-heading">
+            {{
+              sel.point.end === "start" ? "Start" : sel.point.end === "end" ? "End" : `Point ${sel.point.index + 1} of ${sel.point.count}`
+            }}
+            <span class="unit">LDU</span>
+          </h3>
+          <div class="xyz">
+            <label v-for="a in AXES" :key="a.axis" :class="a.cls" :title="a.axis === 1 ? 'LDraw Y points down: up is negative' : undefined">
+              <span>{{ a.name }}</span>
+              <NumberField
+                :value="sel.point.position[a.axis]"
+                :step="moveStep(a.axis)"
+                :label="`Point ${a.name}`"
+                :data-testid="`point-${a.name.toLowerCase()}`"
+                @commit="(_v, change) => store.editor?.movePathPointBy(a.axis, change)"
+              />
+            </label>
+          </div>
+        </div>
+
         <div v-if="flex" class="flex" data-testid="flex-status">
           <p class="muted">
             Path {{ ldu(flex.length) }} long<template v-if="flex.target !== null">; the part is {{ ldu(flex.target) }}</template
@@ -281,6 +302,9 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
 }
 .hang {
   margin: 0 0 8px;
+}
+.point {
+  margin: 0 0 10px;
 }
 .shapes {
   display: flex;

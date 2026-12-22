@@ -119,9 +119,19 @@ describe("Editor selection", () => {
       file: "3001.dat",
       step: 1,
       flex: null,
+      point: null,
     });
     h.ed.select([h.id(0), h.id(2)]);
-    expect(h.ed.selectionProperties()).toEqual({ count: 2, position: [0, 0, 0], angles: null, color: 4, file: null, step: 1, flex: null });
+    expect(h.ed.selectionProperties()).toEqual({
+      count: 2,
+      position: [0, 0, 0],
+      angles: null,
+      color: 4,
+      file: null,
+      step: 1,
+      flex: null,
+      point: null,
+    });
   });
 
   it("Esc selects nothing, then leaves the submodel being edited", async () => {

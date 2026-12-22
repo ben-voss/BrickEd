@@ -1187,6 +1187,13 @@ export class Editor {
 
   private step(v: Vector3, firstMatrix: Mat) {
     const g = this.grid;
+    if (this.pickedPoint()) {
+      // A path point: up and down by the vertical step, across by the across step (the context's own).
+      const vertical = Math.abs(v.y) > Math.abs(v.x) && Math.abs(v.y) > Math.abs(v.z);
+      const d = v.clone().multiplyScalar(vertical ? g.vertical : g.across);
+      this.transformPickedPoint("Move Point", translated(IDENTITY, d.x, d.y, d.z));
+      return;
+    }
     // In the part's own frame: is this its up/down?
     const r = firstMatrix;
     const local = new Vector3(
@@ -1218,6 +1225,13 @@ export class Editor {
     const refs = this.selectedRefs();
     if (refs.length === 0) return;
     const axis = isolateLargestComponent(new Vector3(...directionInContext(this.resolved().m, [x, y, z])));
+    const picked = this.pickedPoint();
+    if (picked) {
+      // A path point: about itself.
+      const at = new Vector3(picked.placed[9], picked.placed[10], picked.placed[11]);
+      this.transformPickedPoint("Turn Point", rotationAbout(axis, this.grid.angle, at).map(clean), { axis, degrees: this.grid.angle });
+      return;
+    }
     const about = rotationAbout(axis, this.grid.angle, this.pivotOf(refs));
     this.transformSelection("Rotate", (m) => compose(about, m).map(clean), about);
   }
@@ -1243,6 +1257,21 @@ export class Editor {
       file: same((r) => shownPart(this.doc, r.file)),
       step: same((r) => this.globalStepOf(r.id)),
       flex: this.flexStatusOfSelection(),
+      point: this.pointProperties(),
+    };
+  }
+
+  /** The picked path point for the Properties panel, or null. */
+  private pointProperties(): SelectionProperties["point"] {
+    const picked = this.pickedPoint();
+    if (!picked) return null;
+    const p = picked.placed;
+    const last = picked.points.length - 1;
+    return {
+      index: picked.index,
+      count: picked.points.length,
+      end: picked.index === 0 ? "start" : picked.index === last ? "end" : null,
+      position: [clean(p[9]), clean(p[10]), clean(p[11])],
     };
   }
 
@@ -1703,7 +1732,7 @@ export class Editor {
       edit.op = new ReplaceFileLines(
         edit.handle.kind === "move" ? "Move Point" : "Turn Point",
         edit.file.key,
-        reshape(file, withPoint(edit.points, edit.index, point), {}, this.flexCandidates()),
+        this.withPointSet(file, edit.points, edit.index, point, edit.ref),
       );
       edit.op.apply(this.doc);
     }
@@ -1725,6 +1754,63 @@ export class Editor {
     // the end, and gains it at the start.
     const side = index === path.points.length - 1 ? -1 : index === 0 ? 1 : 0;
     return side ? withTwist(file, twistOf(path) + side * degrees) : file;
+  }
+
+  /**
+   * The lines of `file` with point `index` of `points` set to `point` (the
+   * path's own space), the curve fitted again. An end moved off where it
+   * was, or turned to come out another way, comes off the part it was on
+   * (turned about the way it goes, it stays on). `flexM`: the flexible
+   * part's transform.
+   */
+  private withPointSet(file: ModelFile, points: readonly PathPoint[], index: number, point: Mat, flexM: Mat): DocLine[] {
+    const end = index === 0 ? "start" : index === points.length - 1 ? "end" : null;
+    const was = points[index].m;
+    const off =
+      Math.hypot(point[9] - was[9], point[10] - was[10], point[11] - was[11]) > 1e-6 ||
+      Math.abs(point[1] * was[1] + point[4] * was[4] + point[7] * was[7] - 1) > 1e-6;
+    const kept = end && off && attachmentsOf(file).some((a) => a.end === end) ? attach(file, end, flexM, null) : file;
+    return reshape(kept, withPoint(points, index, point), {}, this.flexCandidates());
+  }
+
+  /** The picked path point of the selected flexible part: its index, and where it is in the context's space. */
+  private pickedPoint(): { ref: PartRef; file: ModelFile; points: PathPoint[]; index: number; placed: Mat } | null {
+    const flex = this.pathPoint ? this.selectedFlexible() : null;
+    const path = flex ? readPath(flex.file) : null;
+    if (!flex || !path || !this.pathPoint || flex.ref.id !== this.pathPoint.ref) return null;
+    const index = this.pathPoint.index;
+    const point = path.points[index];
+    return point ? { ref: flex.ref, file: flex.file, points: path.points, index, placed: compose(flex.ref.m, point.m) } : null;
+  }
+
+  /**
+   * Changes the picked path point by `transform` (of the context's space);
+   * `turn`: the turn it is, if one. A turn of an end about the way it goes
+   * changes the twist, as the gizmo's ring does. One undo step. False if no
+   * point is picked.
+   */
+  private transformPickedPoint(label: "Move Point" | "Turn Point", transform: Mat, turn?: { axis: Vector3; degrees: number }): boolean {
+    const picked = this.pickedPoint();
+    if (!picked) return false;
+    const point = compose(inverse(picked.ref.m), compose(transform, picked.placed)).map(clean);
+    let file = picked.file;
+    if (turn) {
+      // About its own Y (the way it goes, the gizmo's ring round it)? Then the twist, as that ring turns it.
+      const y = new Vector3(picked.placed[1], picked.placed[4], picked.placed[7]).normalize();
+      const along = turn.axis.clone().normalize().dot(y);
+      if (Math.abs(along) > 1 - 1e-6)
+        file = this.turnedEnd(file, picked.index, { kind: "rotate", axis: 1 }, Math.sign(along) * turn.degrees);
+    }
+    this.apply(new ReplaceFileLines(label, picked.file.key, this.withPointSet(file, picked.points, picked.index, point, picked.ref.m)));
+    return true;
+  }
+
+  /** Moves the picked path point `d` LDU along an axis of the context (Properties' point position). */
+  movePathPointBy(axis: 0 | 1 | 2, d: number): boolean {
+    if (!Number.isFinite(d) || d === 0) return false;
+    const v: [number, number, number] = [0, 0, 0];
+    v[axis] = d;
+    return this.transformPickedPoint("Move Point", translated(IDENTITY, ...v));
   }
 
   /**
@@ -2071,10 +2157,18 @@ export class Editor {
     return moved;
   }
 
-  /** Rounds the selection's positions to the grid. */
+  /** Rounds the selection's positions to the grid (a picked path point's, if one is). */
   snapToGrid() {
     const g = snapSteps(this.grid);
     const snap = (v: number, step: number) => clean(Math.round(v / step) * step);
+    const picked = this.pickedPoint();
+    if (picked) {
+      // A path point: its position (the context's).
+      const [x, y, z] = [picked.placed[9], picked.placed[10], picked.placed[11]];
+      const d: [number, number, number] = [snap(x, g.across) - x, snap(y, g.vertical) - y, snap(z, g.across) - z];
+      if (d.some((v) => Math.abs(v) > 1e-9)) this.transformPickedPoint("Move Point", translated(IDENTITY, ...d));
+      return;
+    }
     this.transformSelection("Snap to Grid", (m) => {
       const out = m.slice();
       out[9] = snap(out[9], g.across);
@@ -2590,6 +2684,8 @@ export interface SelectionProperties {
   step: number | null;
   /** One flexible part selected: how its path stands (length, too short); else null. */
   flex: FlexStatus | null;
+  /** Its path point picked: which (from 0, of how many; an end?) and where (LDU, in the context's space); else null. */
+  point: { index: number; count: number; end: "start" | "end" | null; position: [number, number, number] } | null;
 }
 
 /** An LDraw matrix's rotation as angles in degrees: about X, then Y, then Z (three.js "XYZ" order). */
