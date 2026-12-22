@@ -521,3 +521,36 @@ test("a tube's end put on a brick's stud stays on it when the brick is moved wit
   await expect.poll(endAt).toEqual(before);
   expect(errors).toEqual([]);
 });
+
+test("an LSynth hose is shown as LSynth made it: its constraints aren't drawn, listed or missing; the file is kept", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const at = (color: number, x: number, part: string) => `1 ${color} ${x} 0 0 1 0 0 0 1 0 0 0 1 ${part}`;
+  // Made up here: plain parts stand in for what LSynth makes.
+  const model = [
+    "0 With a hose",
+    at(4, -80, "3001.dat"),
+    "0 SYNTH BEGIN TECHNIC_PNEUMATIC_HOSE 16",
+    at(0, -40, "LS02.dat"),
+    at(0, 40, "LS02.dat"),
+    "0 SYNTH SYNTHESIZED BEGIN",
+    at(16, -20, "3062b.dat"),
+    at(16, 20, "3062b.dat"),
+    "0 SYNTH SYNTHESIZED END",
+    "0 SYNTH END",
+    at(1, 80, "3001.dat"),
+    "",
+  ].join("\n");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Open…" }).click();
+  await (await chooser).setFiles({ name: "hose.ldr", mimeType: "text/plain", buffer: Buffer.from(model) });
+  await expect.poll(() => editor(page, `e.doc.files[0].name`)).toBe("hose.ldr");
+  await page.waitForFunction(`!document.querySelector(".overlay") && !!window.brickedStore.editor.lastSync`);
+
+  expect(await editor(page, `e.lastSync.missing`)).toEqual([]);
+  expect(await editor(page, `e.sync.placements.map((p) => p.part)`)).toEqual(["3001.dat", "3062b.dat", "3062b.dat", "3001.dat"]);
+  const tree = page.locator(".panel").filter({ hasText: "hose.ldr" }).first();
+  await expect(tree).not.toContainText("LS02");
+  expect(await editor(page, `e.text`)).toBe(model);
+  expect(errors).toEqual([]);
+});

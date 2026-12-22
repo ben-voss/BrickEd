@@ -7,6 +7,7 @@ import { isPathFile } from "../flex/ldcadPath";
 import { compose, IDENTITY } from "../ldraw/matrix";
 import { normaliseName } from "../ldraw/parse";
 import { isEmbeddedPart, mainFile, type LdrDocument, type Mat, type ModelFile } from "./Document";
+import { lsynthConstraints } from "./lsynth";
 
 /** One drawn copy of a part. */
 export interface FlatPlacement {
@@ -76,8 +77,10 @@ export function flatten(doc: LdrDocument, root: ModelFile = mainFile(doc)): Flat
     depth: number,
     counted: CountedAs | undefined,
   ) => {
+    // LSynth's constraints aren't parts of the model (see lsynth.ts).
+    const constraints = lsynthConstraints(file);
     for (const line of file.lines) {
-      if (line.kind !== "ref") continue;
+      if (line.kind !== "ref" || constraints.has(line)) continue;
       const name = normaliseName(line.file);
       const cm = compose(m, line.m);
       const c = line.color === 16 || line.color === 24 ? color : line.color;

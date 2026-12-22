@@ -5,6 +5,7 @@
 -->
 
 <script setup lang="ts">
+import { lsynthConstraints } from "@core/document/lsynth";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Boxes, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Footprints, Pencil, Plus, Trash2 } from "lucide-vue-next";
 import { normaliseName } from "@core/ldraw/parse";
@@ -157,7 +158,10 @@ const rows = computed<Row[]>(() => {
       out.push(head);
     };
     header();
+    // LSynth's constraints aren't parts of the model (see core/document/lsynth.ts).
+    const constraints = lsynthConstraints(f);
     for (const l of f.lines) {
+      if (l.kind === "ref" && constraints.has(l)) continue;
       if (l.kind !== "ref") {
         if (isStepLine(l) && local < count) {
           local++;
