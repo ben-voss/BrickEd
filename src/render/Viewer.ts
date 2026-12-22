@@ -2,6 +2,7 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
+import { unpackPorts, type Port } from "@core/ldraw/ports";
 import {
   Box3,
   Box3Helper,
@@ -1488,6 +1489,16 @@ export class Viewer {
     return out;
   }
 
+  /**
+   * Where a flexible part's end can go on a part beyond its studs
+   * (PartGeometryData.ports): pin holes, axle holes, pneumatic nozzles. Empty
+   * if its geometry isn't loaded.
+   */
+  partPorts(part: string): Port[] {
+    const p = this.partData.get(part)?.ports;
+    return p ? unpackPorts(p) : [];
+  }
+
   /** A part's collision shape (PartGeometryData.collision), or null if its geometry isn't loaded. */
   partShape(part: string): Float32Array | null {
     return this.partData.get(part)?.collision ?? null;
@@ -2217,6 +2228,11 @@ export class Viewer {
   pathHandleOnScreen(i: number): { clientX: number; clientY: number } | null {
     const p = this.pathHandles.shown[i];
     return this.active && p ? this.onScreen(this.active, p) : null;
+  }
+
+  /** Where a point (LDraw model space) is on screen in the active view, or null. For tests. */
+  modelPointOnScreen(x: number, y: number, z: number): { clientX: number; clientY: number } | null {
+    return this.active ? this.onScreen(this.active, new Vector3(x, y, z)) : null;
   }
 
   /** The gizmo handle under a point of view `v`. */

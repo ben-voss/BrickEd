@@ -8,6 +8,13 @@ import type { ColorDef, LineData, LodData, PartGeometryData, PartStuds } from "@
 import { isSnapStud } from "@core/ldraw/studSnap";
 import { isJoint } from "@core/ldraw/collision";
 import { collisionBoxes } from "./collisionShape";
+import { isRound, nozzlesOf, packPorts, portsOfPrimitive, uniquePorts, type Port } from "@core/ldraw/ports";
+
+/** What flatten finds for ports (see core/ldraw/ports.ts): the holes, and the round primitives nozzles are made of. */
+interface PortsFound {
+  ports: Port[];
+  rounds: { name: string; m: number[] }[];
+}
 
 /**
  * Builds GPU-ready geometry for ONE part, in the part's own coordinate space.
@@ -197,6 +204,8 @@ function flatten(
   studs: StudRef[] | null = null,
   /** With a list: the transforms of the studs other parts go on (see isSnapStud), wherever they are. */
   connectors: number[][] | null = null,
+  /** With these: the ports found (see PortsFound). */
+  ports: PortsFound | null = null,
 ) {
   /** With connectors: the triangles drawn by those studs and by joints (see isJoint), as [first, end) ranges (left out of the part's body). */
   const studTris: [number, number][] = [];
@@ -225,6 +234,11 @@ function flatten(
         case 1: {
           let name = cmd.file;
           if (connectors && isSnapStud(name)) connectors.push(compose(m, cmd.m));
+          if (ports) {
+            const placed = compose(m, cmd.m);
+            ports.ports.push(...portsOfPrimitive(name, placed));
+            if (isRound(name)) ports.rounds.push({ name, m: placed });
+          }
           if (studs && INSTANCED_STUDS.has(name) && resolve(name)) {
             studs.push({ kind: name, m: compose(m, cmd.m), color: inheritColor(cmd.color, ctx) });
             break;
@@ -345,6 +359,7 @@ export function buildStudGeometry(
     logo: logoFile ? levelOf(flatten(logoFile, resolve, missing, 3)) : null,
     studs: noStuds(),
     connectors: new Float32Array(0),
+    ports: new Float32Array(0),
     collision: new Float32Array(0),
   };
 }
@@ -376,7 +391,11 @@ export function buildPartGeometry(
 ): PartGeometryData {
   const studRefs: StudRef[] = [];
   const found: number[][] = [];
-  const f0 = flatten(part, resolve, missing, 0, studRefs, found);
+  const portsFound: PortsFound = { ports: [], rounds: [] };
+  const f0 = flatten(part, resolve, missing, 0, studRefs, found, portsFound);
+  // Nozzles are drawn plainly: looked for only in pneumatic parts, where they are (not in tubes: their bulged ends look alike).
+  const pneumatic = /pneumatic/i.test(part.description) && !/pneumatic tube/i.test(part.description);
+  const nozzles = pneumatic ? nozzlesOf(portsFound.rounds) : [];
   const levelOf = (f: Flat): LodData => ({
     ...smoothMesh(f.tri.a, f.triKey.a, f.triKey.n, f.lin.a, f.linKey.n, colors, true, f.triCert.a),
     ...linesOf(f, colors),
@@ -407,6 +426,7 @@ export function buildPartGeometry(
     logo: null,
     studs,
     connectors: connectorsOf(found),
+    ports: packPorts(uniquePorts([...portsFound.ports, ...nozzles])),
     collision: collisionOf(f0),
   };
 }

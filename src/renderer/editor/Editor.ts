@@ -93,6 +93,7 @@ import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
 import type { ViewState } from "@shared/viewState";
 import { normaliseName } from "@core/ldraw/parse";
+import type { PortKind } from "@core/ldraw/ports";
 import { GeometryClient } from "@render/GeometryClient";
 import { SceneSync, type SyncReport } from "@render/SceneSync";
 import { INDICATOR_PART, Viewer, type LdrawRay, type PickHit } from "@render/Viewer";
@@ -1514,10 +1515,10 @@ export class Editor {
     this.changed();
   }
 
-  // Dragging a handle moves its point: an end onto the stud under the pointer
-  // (stud snapping on, ⌥ not held), coming out along it, as a tube goes onto a
-  // nozzle; otherwise (and a via point always) sliding on a plane through it,
-  // in grid steps, keeping its direction.
+  // Dragging a handle moves its point: an end onto the connector under the
+  // pointer that it fits (stud snapping on, ⌥ not held: see endFits), coming
+  // out along it, as a tube goes onto a nozzle; otherwise (and a via point
+  // always) sliding on a plane through it, in grid steps, keeping its direction.
 
   private startPointDrag(index: number, ray: LdrawRay) {
     const flex = this.selectedFlexible();
@@ -1544,7 +1545,7 @@ export class Editor {
     const edit = this.pointDrag;
     if (!edit) return;
     const end = edit.index === 0 ? "start" : edit.index === edit.points.length - 1 ? "end" : null;
-    const onto = end && !free ? this.studUnder(ray) : null;
+    const onto = end && !free ? this.connectorUnder(ray, endFits(edit.file)) : null;
     if (onto) return this.previewPoint(edit, pathEndOnStud(onto, end!));
     const m = this.resolved().m;
     const o = pointInContext(m, [ray.origin.x, ray.origin.y, ray.origin.z]);
@@ -1562,20 +1563,28 @@ export class Editor {
   }
 
   /**
-   * The stud (the context's space, orthonormal) under a ray: on a part other
-   * than the selection, the stud nearest the point hit, within reach. Null
-   * with stud snapping off, or none there.
+   * The connector (the context's space, orthonormal) under a ray that an end
+   * fits (`fits`: studs, pin holes, …): on a part other than the selection,
+   * the one nearest the point hit, within reach. Null with stud snapping
+   * off, or none there.
    */
-  private studUnder(ray: LdrawRay): Mat | null {
+  private connectorUnder(ray: LdrawRay, fits: ReadonlySet<Connector>): Mat | null {
     if (!this.grid.studs) return null;
     const hit = this.viewer.pickAlong(ray, (key) => this.inSelection(key));
     const on = hit ? this.sync.placements.find((p) => p.key === hit.key) : null;
     if (!hit || !on) return null;
     const toContext = inverse(this.resolved().m);
     const point = transformPoint(toContext, hit.point.toArray());
+    const frames = [
+      ...(fits.has("stud") ? this.viewer.partStuds(on.part) : []),
+      ...this.viewer
+        .partPorts(on.part)
+        .filter((p) => fits.has(p.kind))
+        .map((p) => p.m),
+    ];
     let best: Mat | null = null;
     let bestD = STUD_REACH;
-    for (const s of this.viewer.partStuds(on.part)) {
+    for (const s of frames) {
       const c = compose(toContext, compose(on.m, s));
       const d = Math.hypot(c[9] - point[0], c[10] - point[1], c[11] - point[2]);
       if (d < bestD) {
@@ -2493,4 +2502,22 @@ function isolateLargestComponent(v: Vector3): Vector3 {
   else if (ay >= az) v.set(0, Math.sign(v.y), 0);
   else v.set(0, 0, Math.sign(v.z));
   return v;
+}
+
+/** What a flexible part's end can go onto: a stud, or a port (core/ldraw/ports.ts). */
+type Connector = "stud" | PortKind;
+
+const ALL_CONNECTORS: ReadonlySet<Connector> = new Set(["stud", "pinHole", "axleHole", "nozzle"]);
+const TUBE_ENDS: ReadonlySet<Connector> = new Set(["stud", "nozzle"]);
+const PLUG_ENDS: ReadonlySet<Connector> = new Set(["stud", "pinHole", "axleHole"]);
+
+/**
+ * What the ends of a flexible part fit: a pneumatic tube a nozzle (or a
+ * stud, as before); the others (hoses, axles, cables, string) a stud, pin
+ * hole or axle hole; one BrickEd didn't make, anything.
+ */
+function endFits(file: ModelFile): ReadonlySet<Connector> {
+  const family = flexStatus(file)?.kind.family;
+  if (!family) return ALL_CONNECTORS;
+  return family === "pneumatic" ? TUBE_ENDS : PLUG_ENDS;
 }

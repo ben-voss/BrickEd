@@ -439,3 +439,36 @@ test("a rubber band round two circle points: a pulley moved, the band goes round
   await expect.poll(pieces).toBe(0);
   expect(errors).toEqual([]);
 });
+
+test("a tube's end dragged over a pneumatic valve goes onto the nozzle nearest the pointer", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Open…" }).click();
+  const valve = "1 7 0 0 0 1 0 0 0 1 0 0 0 1 4694c01-f1.dat\n";
+  await (await chooser).setFiles({ name: "valve.ldr", mimeType: "text/plain", buffer: Buffer.from(valve) });
+  await expect.poll(() => editor(page, `e.doc.files[0].lines.filter((l) => l.kind === "ref").length`)).toBe(1);
+  await page.waitForFunction(`!document.querySelector(".overlay") && !!window.brickedStore.editor.lastSync`);
+  // The valve's nozzles (part space = model space here: it is at the origin, unturned).
+  const nozzles = (await editor(
+    page,
+    `e.viewer.partPorts("4694c01-f1.dat").filter((p) => p.kind === "nozzle").map((p) => p.m)`,
+  )) as number[][];
+  expect(nozzles.length).toBe(3);
+
+  const box = (await page.locator(".viewport canvas").last().boundingBox())!;
+  await editor(page, `e.addPartAt("14653-f1.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.8})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  const tube = (await editor(page, `e.selectedRefs()[0].m`)) as number[];
+
+  // Over the middle of the first nozzle (7 LDU out from where a tube stops on it).
+  const n = nozzles[0];
+  const over = (await editor(page, `e.viewer.modelPointOnScreen(${n[9] - n[1] * 7}, ${n[10] - n[4] * 7}, ${n[11] - n[7] * 7})`)) as Point;
+  await drag(page, (await editor(page, `e.viewer.pathHandleOnScreen(1)`)) as Point, over);
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  const end = placeOf((await pointLines(page))[1])
+    .split(" ")
+    .map(Number);
+  expect(end.slice(0, 3).map((v, k) => Math.round(v + tube[9 + k]))).toEqual([n[9], n[10], n[11]].map((v) => Math.round(v)));
+  expect(errors).toEqual([]);
+});

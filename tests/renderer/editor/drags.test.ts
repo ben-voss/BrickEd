@@ -317,6 +317,58 @@ describe("Editor path handles", () => {
     expect(path()).toEqual(before);
   });
 
+  it("puts a tube's end onto a nozzle under the pointer (pointing out of it), not into a pin hole", async () => {
+    const { h, tube, path, drag } = await withTube();
+    // On the brick: a nozzle at (230, -10, 0) pointing +X, and a pin hole's opening at (190, -10, 0) pointing -X.
+    h.viewer.ports["3001.dat"] = [
+      { kind: "nozzle", m: [0, -1, 0, 1, 0, 0, 0, 0, 1, 30, -10, 0] },
+      { kind: "pinHole", m: [0, 1, 0, -1, 0, 0, 0, 0, 1, -10, -10, 0] },
+    ];
+    const brick = String(h.refs()[0].id);
+    drag.start(1, ray([0, -100, 0], [0, 1, 0]));
+    h.viewer.pickAlongResult = { key: brick, point: new Vector3(228, -10, 2) };
+    drag.drag(ray([228, -100, 2], [0, 1, 0]), false);
+    drag.end(true);
+    await h.settle();
+    const end = path()[1].split(" ").map(Number);
+    expect(end.slice(0, 3)).toEqual([230 - tube.m[9], -10 - tube.m[10], 0 - tube.m[11]].map((v) => v + 0));
+    // Arriving onto it: the way the path goes there (its -Y) is into the nozzle, -X.
+    expect([end[4], end[7], end[10]].map((v) => v + 0)).toEqual([1, 0, 0]);
+
+    // By the pin hole: a tube doesn't go in, so the start stays where it slides to.
+    drag.start(0, ray([0, -100, 0], [0, 1, 0]));
+    h.viewer.pickAlongResult = { key: brick, point: new Vector3(192, -10, 2) };
+    drag.drag(ray([192, -100, 2], [0, 1, 0]), false);
+    drag.end(true);
+    await h.settle();
+    const start = path()[0].split(" ").map(Number);
+    expect(start.slice(0, 3)).not.toEqual([190 - tube.m[9], -10 - tube.m[10], 0 - tube.m[11]].map((v) => v + 0));
+  });
+
+  it("puts a Flex-System hose's end into a pin hole", async () => {
+    const h = await open(ldr(at(1, 200, 0, 0, "3001.dat")));
+    h.viewer.descriptions["76250.dat"] = "Technic Flex-System Hose  4L (80LDU)";
+    h.viewer.ports["3001.dat"] = [{ kind: "pinHole", m: [0, 1, 0, -1, 0, 0, 0, 0, 1, -10, -10, 0] }];
+    h.viewer.pickResult = null;
+    await h.ed.addPartAt("76250.dat", 0, 1, 1);
+    await h.settle();
+    h.ed.select([h.refs().at(-1)!.id]);
+    const hose = h.refs().at(-1)!;
+    const file = () => h.ed.doc.files.find((x) => x.name === "76250-flex-1.ldr")!;
+    const drag = listeners(h).pathHandleListener;
+    drag.start(1, ray([0, -100, 0], [0, 1, 0]));
+    h.viewer.pickAlongResult = { key: String(h.refs()[0].id), point: new Vector3(192, -10, 2) };
+    drag.drag(ray([192, -100, 2], [0, 1, 0]), false);
+    drag.end(true);
+    await h.settle();
+    const end = file()
+      .lines.flatMap((l) => (l.kind === "raw" && l.text.includes("PATH_POINT") ? [l.text.match(/posOri=([^\]]*)/)![1]] : []))[1]
+      .split(" ")
+      .map(Number);
+    expect(end.slice(0, 3)).toEqual([190 - hose.m[9], -10 - hose.m[10], 0 - hose.m[11]].map((v) => v + 0));
+    expect([end[4], end[7], end[10]].map((v) => v + 0)).toEqual([-1, 0, 0]); // into the hole, +X
+  });
+
   it("twists the tube by turning an end about the way it goes (the gizmo's ring round it): one undo step", async () => {
     const { h, path, twistLine } = await withTube();
     const g = listeners(h).gizmoListener;

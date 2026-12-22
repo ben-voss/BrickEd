@@ -19,6 +19,7 @@
 import { Box3, Matrix4, PerspectiveCamera, Vector3 } from "three";
 import type { ColorDef, PartGeometryData, PartsRequest, PartsResult } from "@core/types";
 import type { Placement } from "@render/PartBatch";
+import type { Port } from "@core/ldraw/ports";
 
 export const INDICATOR_PART = "3001.dat";
 
@@ -43,6 +44,8 @@ export class FakeViewer {
   pickAlongResult: { key: string; point: Vector3 } | null = null;
   /** Parts' studs (part space, as transforms), by part: none unless a test gives some. */
   studs: Record<string, number[][]> = {};
+  /** Parts' ports (pin holes, nozzles, …), by part: none unless a test gives some. */
+  ports: Record<string, Port[]> = {};
   /** What partDescription() gives, by part (null for the rest). */
   descriptions: Record<string, string> = {};
   /** Where pointOnPlane() lands, or null for nowhere. */
@@ -133,6 +136,9 @@ export class FakeViewer {
   }
   partStuds(part: string): number[][] {
     return this.studs[part] ?? [];
+  }
+  partPorts(part: string): Port[] {
+    return this.ports[part] ?? [];
   }
   partShape(part: string) {
     return new Float32Array(boxOf(part));
