@@ -831,3 +831,46 @@ test("an 8.5L flexible hose (its tube two mirrored halves of ribs) is a flexible
   expect(await counts()).toEqual([50, 1, 2, 2]);
   expect(errors).toEqual([]);
 });
+
+test("a hose's end piece sits on the stud it is put on (its face on the stud's base); an end that is a stud doesn't go on one", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  const attached = async (name: string) =>
+    (await editor(
+      page,
+      `e.doc.files.find((f) => f.name === "${name}").lines.filter((l) => l.kind === "raw" && l.text.includes("PATH_ATTACH")).map((l) => l.text)`,
+    )) as string[];
+  // The 8.5L hose (73590a): its end piece 752's open face is 18 LDU past the path's end.
+  await editor(page, `e.addPartAt("73590a.dat", 0, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  // Its end pieces drawn (their bounds give where their faces are).
+  await expect.poll(() => editor(page, `e.viewer.partBounds("752.dat").isEmpty()`)).toBe(false);
+  await drag(page, await editor(page, `e.viewer.pathHandleOnScreen(1)`), {
+    clientX: box.x + box.width * 0.5,
+    clientY: box.y + box.height * 0.45,
+  });
+  await expect.poll(() => attached("73590a-flex-1.ldr")).toHaveLength(1);
+  const [line] = await attached("73590a-flex-1.ldr");
+  const part = /\[part=([^\]]*)\]/.exec(line)![1];
+  const at = /\[at=([^\]]*)\]/.exec(line)![1].trim().split(/\s+/).map(Number);
+  // In the brick's space: over one of its studs, 18 up (-Y) from its base.
+  const studs = (await editor(page, `e.viewer.partStuds("${part}")`)) as number[][];
+  const under = studs.find((s) => Math.hypot(s[9] - at[0], s[11] - at[2]) < 1e-3)!;
+  expect(under).toBeDefined();
+  expect(at[1]).toBeCloseTo(under[10] - 18, 3);
+
+  // The 12L hose (30527c01): its start is the end piece 757, a stud itself: over a stud it slides on, not on it.
+  await editor(page, `e.addPartAt("30527c01.dat", 0, ${box.x + box.width * 0.15}, ${box.y + box.height * 0.85})`);
+  await expect.poll(() => editor(page, `e.selectionProperties().file`)).toBe("30527c01.dat");
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(0)`)).not.toBeNull();
+  await expect.poll(() => editor(page, `e.viewer.partBounds("757.dat").isEmpty()`)).toBe(false);
+  await drag(page, await editor(page, `e.viewer.pathHandleOnScreen(0)`), {
+    clientX: box.x + box.width * 0.5,
+    clientY: box.y + box.height * 0.45,
+  });
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  expect(await attached("30527c01-flex-1.ldr")).toEqual([]);
+  expect(errors).toEqual([]);
+});

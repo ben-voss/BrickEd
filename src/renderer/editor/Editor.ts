@@ -93,7 +93,7 @@ import { drooped, hang } from "@core/flex/hang";
 import type { V3 } from "@core/flex/curve";
 import { boxesOf, pushedOut, type Obb } from "@core/flex/avoid";
 import { quickShape, type QuickShape } from "@core/flex/shapes";
-import { getParam, readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
+import { getParam, matrixParam, readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
 import type { ViewState } from "@shared/viewState";
@@ -154,6 +154,8 @@ export function snapSteps(g: GridSettings): { across: number; vertical: number }
 
 /** How near a stud (LDU) the pointer must be on a part for stud snapping: about a stud and a half. */
 const STUD_REACH = 30;
+/** A stud's height, LDU. */
+const STUD_HEIGHT = 4;
 
 /** Whether moving parts by a transform (of the context's space) would put them into others: see Editor.blocker. */
 type Blocker = (moved: Mat) => boolean;
@@ -1623,8 +1625,11 @@ export class Editor {
     const edit = this.pointDrag;
     if (!edit) return;
     const end = edit.index === 0 ? "start" : edit.index === edit.points.length - 1 ? "end" : null;
-    const onto = end && !free ? this.connectorUnder(ray, endFits(edit.file)) : null;
-    if (onto) return this.previewPoint(edit, pathEndOnStud(onto.m, end!), onto.ref);
+    // (From the lines as they were: previews change the file's.)
+    const face = end ? this.endFace({ ...edit.file, lines: edit.lines }, edit.points, end) : null;
+    const onto = end && !free ? this.connectorUnder(ray, endFits(edit.file, face?.stud ?? false)) : null;
+    // On a stud: its end piece's face on the stud's base (the path ends that far up from it).
+    if (onto) return this.previewPoint(edit, pathEndOnStud(onto.m, end!, onto.stud ? (face?.reach ?? 0) : 0), onto.ref);
     const m = this.resolved().m;
     const o = pointInContext(m, [ray.origin.x, ray.origin.y, ray.origin.z]);
     const d = directionInContext(m, [ray.direction.x, ray.direction.y, ray.direction.z]);
@@ -1646,7 +1651,7 @@ export class Editor {
    * the one nearest the point hit, within reach; and the reference it is on
    * (of the file being edited). Null with stud snapping off, or none there.
    */
-  private connectorUnder(ray: LdrawRay, fits: ReadonlySet<Connector>): { m: Mat; ref: PartRef | null } | null {
+  private connectorUnder(ray: LdrawRay, fits: ReadonlySet<Connector>): { m: Mat; ref: PartRef | null; stud: boolean } | null {
     if (!this.grid.studs) return null;
     const hit = this.viewer.pickAlong(ray, (key) => this.inSelection(key));
     const on = hit ? this.sync.placements.find((p) => p.key === hit.key) : null;
@@ -1654,27 +1659,69 @@ export class Editor {
     const toContext = inverse(this.resolved().m);
     const point = transformPoint(toContext, hit.point.toArray());
     const frames = [
-      ...(fits.has("stud") ? this.viewer.partStuds(on.part) : []),
+      ...(fits.has("stud") ? this.viewer.partStuds(on.part) : []).map((m) => ({ m, stud: true })),
       ...this.viewer
         .partPorts(on.part)
         .filter((p) => fits.has(p.kind))
-        .map((p) => p.m),
+        .map((p) => ({ m: p.m, stud: false })),
     ];
     let best: Mat | null = null;
+    let stud = false;
     let bestD = STUD_REACH;
     for (const s of frames) {
-      const c = compose(toContext, compose(on.m, s));
+      const c = compose(toContext, compose(on.m, s.m));
       const d = Math.hypot(c[9] - point[0], c[10] - point[1], c[11] - point[2]);
       if (d < bestD) {
         bestD = d;
         best = c;
+        stud = s.stud;
       }
     }
     if (!best) return null;
     // The reference of the file being edited it is on (the part, or the submodel it is in).
     const id = childInContext(hit.key, this.context);
     const ref = this.resolved().file.lines.find((l): l is PartRef => l.kind === "ref" && l.id === id) ?? null;
-    return { m: orthonormal(best), ref };
+    return { m: orthonormal(best), ref, stud };
+  }
+
+  /**
+   * How an end of a part made of links (layout.ts) meets what it goes on,
+   * from its end pieces (its caps, where the library part has them): how far
+   * past the path's end their outer face is (LDU: what sits on a stud's
+   * base), and whether that face is a stud pointing out (as the 12L hose's
+   * 757: it goes under a brick or into a hole, not onto a stud). Nothing for
+   * the other families (their ends are placed as families.ts says), or if
+   * its end pieces' geometry isn't loaded.
+   */
+  private endFace(file: ModelFile, points: readonly PathPoint[], end: "start" | "end"): { reach: number; stud: boolean } {
+    const path = readPath(file);
+    const family = flexStatus(file)?.kind.family ?? "";
+    const p = end === "start" ? points[0] : points.at(-1);
+    if (!path || !p || !family.startsWith("links:")) return { reach: 0, stud: false };
+    // Out of the path at this end: against the travel (a point's -Y) at the start, along it at the end.
+    const k = end === "start" ? 1 : -1;
+    const out: V3 = [p.m[1] * k, p.m[4] * k, p.m[7] * k];
+    const along = (v: readonly number[]) => (v[0] - p.m[9]) * out[0] + (v[1] - p.m[10]) * out[1] + (v[2] - p.m[11]) * out[2];
+    let reach = 0;
+    const studs: number[] = [];
+    for (const cap of path.caps) {
+      if ((getParam(cap, "group") ?? "start").toLowerCase() !== end) continue;
+      const part = getParam(cap, "part");
+      const m = matrixParam(cap, "posOri");
+      if (!part || !m) continue;
+      const b = this.viewer.partBounds(part);
+      if (b.isEmpty()) continue;
+      for (const x of [b.min.x, b.max.x])
+        for (const y of [b.min.y, b.max.y])
+          for (const z of [b.min.z, b.max.z]) reach = Math.max(reach, along(transformPoint(m, [x, y, z])));
+      for (const s of this.viewer.partStuds(part)) {
+        const c = compose(m, s);
+        // Pointing out (along its -Y).
+        if (-(c[1] * out[0] + c[4] * out[1] + c[7] * out[2]) > 0.99) studs.push(along([c[9], c[10], c[11]]));
+      }
+    }
+    // A stud pointing out at its outer face (a stud is 4 LDU tall).
+    return { reach, stud: studs.some((a) => a >= reach - STUD_HEIGHT - 0.5) };
   }
 
   /**
@@ -2817,8 +2864,15 @@ function orthonormal(m: Mat): Mat {
  * it. A path travels along its points' -Y, so the start takes the stud's
  * frame and the end takes it turned half round (about X), to arrive.
  */
-function pathEndOnStud(stud: Mat, end: "start" | "end"): Mat {
-  return end === "start" ? stud.slice() : compose(stud, [1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0]);
+/**
+ * A path's end on a stud (or port), `up` LDU out along it (its end piece's
+ * face on the stud's base: see Editor.endFace), coming out of it at the
+ * start, going into it at the end.
+ */
+function pathEndOnStud(stud: Mat, end: "start" | "end", up = 0): Mat {
+  const at = stud.slice();
+  for (let i = 0; i < 3; i++) at[9 + i] -= stud[1 + 3 * i] * up;
+  return end === "start" ? at : compose(at, [1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0]);
 }
 
 function rotationAbout(axis: Vector3, degrees: number, centre: Vector3): Mat {
@@ -2848,14 +2902,17 @@ type Connector = "stud" | PortKind;
 const ALL_CONNECTORS: ReadonlySet<Connector> = new Set(["stud", "pinHole", "axleHole", "nozzle"]);
 const TUBE_ENDS: ReadonlySet<Connector> = new Set(["stud", "nozzle"]);
 const PLUG_ENDS: ReadonlySet<Connector> = new Set(["stud", "pinHole", "axleHole"]);
+/** An end that is a stud itself (Editor.endFace): not onto a stud. */
+const HOLE_ENDS: ReadonlySet<Connector> = new Set(["pinHole", "axleHole"]);
 
 /**
  * What the ends of a flexible part fit: a pneumatic tube a nozzle (or a
  * stud, as before); the others (hoses, axles, cables, string) a stud, pin
- * hole or axle hole; one BrickEd didn't make, anything.
+ * hole or axle hole (an end that is itself a stud, `studEnd`, a hole only);
+ * one BrickEd didn't make, anything.
  */
-function endFits(file: ModelFile): ReadonlySet<Connector> {
+function endFits(file: ModelFile, studEnd = false): ReadonlySet<Connector> {
   const family = flexStatus(file)?.kind.family;
   if (!family) return ALL_CONNECTORS;
-  return family === "pneumatic" ? TUBE_ENDS : PLUG_ENDS;
+  return family === "pneumatic" ? TUBE_ENDS : studEnd ? HOLE_ENDS : PLUG_ENDS;
 }
