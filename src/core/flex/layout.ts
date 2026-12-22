@@ -93,6 +93,30 @@ export function analyseLinks(part: string, description: string, refs: readonly R
 }
 
 /** A run of identical links evenly spaced in a line, and a filler between them if there is one. */
+/**
+ * A part's references with its tube put in place of the reference to it:
+ * for a part drawn as ends and a subpart that is the run of links (a hose
+ * with separate end pieces, as 30527c01: ends 757 and 760, tube 30527). Of
+ * its references whose own (in `subRefs`, by normalised name) make a run,
+ * the one with the most links; its pieces placed as it places them (colour
+ * 16 taking its colour). Null if none of them does (or does with only some
+ * of its links: two halves mirrored, as the 8.5L hoses' 751).
+ */
+export function withTubeExpanded(refs: readonly Ref[], subRefs: ReadonlyMap<string, readonly Ref[]>): Ref[] | null {
+  let best: { ref: Ref; inner: readonly Ref[]; count: number } | null = null;
+  for (const r of refs) {
+    const inner = subRefs.get(normaliseName(r.file));
+    const run = inner ? runLayout(r.file, "", inner) : null;
+    // All its links in the run: not half of them (751, the 8.5L hoses' tube: two mirrored halves, see the plan's 6.10b).
+    const all = run && inner ? inner.filter((x) => normaliseName(x.file) === normaliseName(run.link)).length === run.count : false;
+    if (inner && run && all && (!best || run.count > best.count)) best = { ref: r, inner, count: run.count };
+  }
+  if (!best) return null;
+  const { ref, inner } = best;
+  const placed = inner.map((x) => ({ file: x.file, color: x.color === 16 ? ref.color : x.color, m: compose(ref.m, x.m) }));
+  return refs.flatMap((r) => (r === ref ? placed : [r]));
+}
+
 function runLayout(part: string, description: string, refs: readonly Ref[]): LinkLayout | null {
   // Group by part, colour and turn (to 4 decimals).
   const groups = new Map<string, Ref[]>();

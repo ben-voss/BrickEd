@@ -763,3 +763,38 @@ test("a tube's end put on a stud far off droops to it over the bricks between, r
   await expect.poll(async () => (await pointLines(page)).length).toBe(2);
   expect(errors).toEqual([]);
 });
+
+test("a 12L flexible hose (its links in its tube subpart) is a flexible part: the same pieces straight, its length kept bent", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("30527c01.dat", 0, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  expect(await editor(page, `e.selectionProperties().file`)).toBe("30527c01.dat");
+  expect(await editor(page, `e.selectionProperties().flex.kind.family`)).toBe("links:30527k02.dat");
+  const length = (await editor(page, `e.selectionProperties().flex.length`)) as number;
+  expect(length).toBeCloseTo(33 * 5.161, 0);
+  const count = (file: string) =>
+    editor(
+      page,
+      `e.doc.files.find((f) => f.name === "30527c01-flex-1.ldr").lines.filter((l) => l.kind === "ref" && l.file.toLowerCase() === "${file}").length`,
+    );
+  expect(await count("30527k02.dat")).toBe(33);
+  expect(await count("757.dat")).toBe(1);
+  expect(await count("760.dat")).toBe(1);
+  // Counted as the library part.
+  const listed = await editor(page, `e.partsList("model").filter((p) => p.part.startsWith("30527"))`);
+  expect(listed.map((p: { part: string; count: number }) => [p.part, p.count])).toEqual([["30527c01.dat", 1]]);
+
+  // An end slid nearer (⌥, free): bent, the same length and pieces.
+  const [h0, h1] = (await editor(page, `[e.viewer.pathHandleOnScreen(0), e.viewer.pathHandleOnScreen(1)]`)) as Point[];
+  await page.keyboard.down("Alt");
+  await drag(page, h1, { clientX: (h0.clientX + h1.clientX) / 2 + 40, clientY: h1.clientY - 60 });
+  await page.keyboard.up("Alt");
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  expect(await editor(page, `e.selectionProperties().flex.length`)).toBeCloseTo(length, 1);
+  await expect(page.getByTestId("flex-too-short")).toHaveCount(0);
+  expect(await count("30527k02.dat")).toBe(33);
+  expect(errors).toEqual([]);
+});

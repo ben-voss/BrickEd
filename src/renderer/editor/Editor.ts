@@ -86,7 +86,7 @@ import {
 } from "@core/flex/pathFile";
 import { kindOfPath } from "@core/flex/autoCurve";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
-import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, type LinkLayout } from "@core/flex/layout";
+import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, withTubeExpanded, type LinkLayout } from "@core/flex/layout";
 import { pathCurve, withPoint } from "@core/flex/generate";
 import { attach, attachmentsOf, followed, withAttachments } from "@core/flex/attach";
 import { drooped, hang } from "@core/flex/hang";
@@ -1559,7 +1559,17 @@ export class Editor {
     if (!LINK_PART_NAMES.test(description)) return null;
     const text = (await this.partTexts([key])).get(key) ?? null;
     const file = text ? parseDocument(text, key).files[0] : null;
-    const layout = file ? analyseLinks(key, description, refsOf(file)) : null;
+    const refs = file ? refsOf(file) : [];
+    let layout = file ? analyseLinks(key, description, refs) : null;
+    if (file && !layout && refs.length > 0) {
+      // Its run one level down: a tube between separate end pieces (layout.ts withTubeExpanded).
+      const names = [...new Set(refs.map((r) => normaliseName(r.file)))];
+      const texts = await this.partTexts(names);
+      const sub = new Map<string, PartRef[]>();
+      for (const [name, t] of texts) if (t) sub.set(name, refsOf(parseDocument(t, name).files[0]));
+      const expanded = withTubeExpanded(refs, sub);
+      layout = expanded ? analyseLinks(key, description, expanded) : null;
+    }
     this.layouts.set(key, layout);
     return layout;
   }
