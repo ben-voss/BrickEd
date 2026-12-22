@@ -10,10 +10,10 @@ type Point = { clientX: number; clientY: number };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const editor = (page: Page, f: string) => page.evaluate(`((e) => ${f})(window.brickedStore.editor)`) as Promise<any>;
 
-/** The flexible part's PATH_POINT lines. */
 /** Where a PATH_POINT line puts its point (its posOri), without the handle lengths the automatic curve sets. */
 const placeOf = (line: string) => /posOri=([^\]]*)/.exec(line)![1];
 
+/** The flexible part's PATH_POINT lines. */
 const pointLines = (page: Page) =>
   editor(
     page,
@@ -93,8 +93,8 @@ test("dragging a tube's end puts it onto the stud under the pointer, coming out 
   await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
   const after = await pointLines(page);
   expect(placeOf(after[0])).toBe(placeOf(before[0]));
-  // Arriving straight down into the stud: the point's -Y is down (+Y).
-  expect(after[1]).toMatch(/posOri=\S+ \S+ \S+ 1 0 0 0 -1 0 0 0 -1\]/);
+  // Arriving straight down into the stud: the point's -Y is down (+Y). (Its roll is the twist's: a stud is round.)
+  expect(after[1]).toMatch(/posOri=\S+ \S+ \S+ \S+ 0 \S+ 0 -1 0 \S+ 0 \S+\]/);
   expect(await editor(page, `e.pathPoint && e.pathPoint.index`)).toBe(1); // the gizmo is on it
   expect(errors).toEqual([]);
 });
@@ -363,3 +363,33 @@ for (const [part, links] of [
     expect(errors).toEqual([]);
   });
 }
+
+test("a cable twisted in Properties: a whole turn leaves its ends as they were and turns its middle; one undo step", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("2630.dat", 0, ${box.x + box.width * 0.5}, ${box.y + box.height * 0.85})`);
+  const twist = page.getByTestId("flex-twist");
+  await expect(twist).toHaveValue("0");
+  const ends = (await pointLines(page)).map(placeOf);
+  const middle = () =>
+    editor(
+      page,
+      `e.doc.files.find((f) => f.name === "2630-flex-1.ldr").lines.filter((l) => l.kind === "ref" && l.file === "2630k02.dat").map((l) => l.m.map((v) => v.toFixed(3)).join(" "))`,
+    );
+  const straight = await middle();
+
+  await twist.fill("360");
+  await twist.press("Enter");
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Twist");
+  await expect(twist).toHaveValue("360");
+  expect((await pointLines(page)).map(placeOf)).toEqual(ends);
+  const turned = await middle();
+  expect(turned.length).toBe(straight.length);
+  expect(turned).not.toEqual(straight);
+
+  await twist.blur();
+  await editor(page, `e.undo()`);
+  await expect(twist).toHaveValue("0");
+  expect(await middle()).toEqual(straight);
+  expect(errors).toEqual([]);
+});

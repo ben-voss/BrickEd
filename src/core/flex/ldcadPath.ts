@@ -153,10 +153,37 @@ export interface FlexPath {
    * link's length along the path).
    */
   fill: PathMeta | null;
+  /**
+   * BrickEd's twist (its `0 !BRICKED TWIST [deg=…]` line): degrees of roll
+   * from the start to the end, spread evenly along the path (see PathCurve);
+   * null if there is none (the points' own rolls are kept).
+   */
+  twist: number | null;
 }
 
 const BRICKED_FAMILY = /^0\s+!BRICKED\s+FLEX\b.*\[family=([^\]]*)\]/i;
 const BRICKED_FILL = /^0\s+!BRICKED\s+FLEX_FILL\b(.*)$/i;
+const BRICKED_TWIST = /^0\s+!BRICKED\s+TWIST\b.*\[deg=([^\]]*)\]/i;
+
+/** The twist as a path's curve takes it (radians), or undefined if the path has none. */
+export const twistRadians = (path: FlexPath): number | undefined => (path.twist === null ? undefined : (path.twist * Math.PI) / 180);
+
+/**
+ * A file's lines with its twist line saying `deg` degrees: in place of the
+ * one there, else after the family line (or the CONTENT line).
+ */
+export function withTwist(file: ModelFile, deg: number): ModelFile {
+  const text = `0 !BRICKED TWIST [deg=${num(deg)}]`;
+  const lines = file.lines.slice();
+  const at = lines.findIndex((l) => l.kind === "raw" && /^0\s+!BRICKED\s+TWIST\b/i.test(l.text.trim()));
+  if (at >= 0) lines[at] = { kind: "raw", text };
+  else {
+    const family = lines.findIndex((l) => l.kind === "raw" && BRICKED_FAMILY.test(l.text.trim()));
+    const content = lines.findIndex((l) => l.kind === "raw" && parseMeta(l.text)?.cmd === "CONTENT");
+    lines.splice((family >= 0 ? family : content) + 1, 0, { kind: "raw", text });
+  }
+  return { ...file, lines };
+}
 
 /** A `0 !BRICKED FLEX_FILL` line for a filler. */
 export function formatFill(fill: PathMeta): string {
@@ -188,6 +215,7 @@ export function readPath(file: ModelFile): FlexPath | null {
     generated: -1,
     family: null,
     fill: null,
+    twist: null,
   };
   for (let i = 0; i < file.lines.length; i++) {
     const line = file.lines[i];
@@ -198,6 +226,8 @@ export function readPath(file: ModelFile): FlexPath | null {
       if (family) out.family = family[1].trim();
       const fill = BRICKED_FILL.exec(line.text.trim());
       if (fill) out.fill = { cmd: "FLEX_FILL", params: [...fill[1].matchAll(PARAM)].map((p) => [p[1].trim(), p[2].trim()]) };
+      const twist = BRICKED_TWIST.exec(line.text.trim());
+      if (twist && Number.isFinite(Number(twist[1]))) out.twist = Number(twist[1]);
       continue;
     }
     if (meta.cmd === "GENERATED") {

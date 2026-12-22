@@ -16,6 +16,12 @@
  * point's own frame; whatever roll is left on reaching the next point is
  * spread evenly over the segment, so the frames match every point's.
  *
+ * Given a twist instead (BrickEd's `0 !BRICKED TWIST`), only the first
+ * point's frame counts: the frames are carried along the whole path, turning
+ * as little as possible, and rolled by the twist spread evenly along it (by
+ * distance), so a part can be twisted by any amount, whole turns too; the
+ * other points' rolls follow from it (see twistedPoints).
+ *
  * Frames are LDraw transforms (Mat) laid out as a point's: local -Y along the
  * path, X and Z across it.
  */
@@ -92,8 +98,15 @@ export class PathCurve {
   private readonly samples: CurveSample[] = [];
   /** Where each point is along the curve (LDU). */
   readonly pointAt: number[] = [];
+  /**
+   * The roll from the first point to the last beyond the frames' own
+   * (radians, about the direction of travel): the twist given, or what the
+   * points' own frames make (each segment's left-over roll, added up).
+   */
+  readonly roll: number = 0;
 
-  constructor(points: readonly CurvePoint[]) {
+  /** `twist`: radians from start to end (see above); if not given, every point's own roll is kept. */
+  constructor(points: readonly CurvePoint[], twist?: number) {
     if (points.length === 0) return;
     const first = points[0];
     let x = xAxisOf(first.m);
@@ -151,9 +164,12 @@ export class PathCurve {
         t = tn;
         this.samples.push({ s, p, t, x });
       }
+      this.pointAt.push(s);
+      if (twist !== undefined) continue;
       // The roll left over on reaching point i + 1, spread over this segment.
       const want = across(xAxisOf(b.m), t, x);
       const roll = Math.atan2(dot(cross(x, want), t), dot(x, want));
+      this.roll += roll;
       const s0 = this.samples[start].s;
       const span = s - s0;
       if (Math.abs(roll) > 1e-9 && span > 1e-9) {
@@ -163,8 +179,10 @@ export class PathCurve {
         }
       }
       x = this.samples[this.samples.length - 1].x;
-      this.pointAt.push(s);
     }
+    if (twist === undefined) return;
+    this.roll = twist;
+    if (Math.abs(twist) > 1e-12 && s > 1e-9) for (const q of this.samples) q.x = across(rotate(q.x, q.t, (twist * q.s) / s), q.t, q.x);
   }
 
   /** Total length, LDU. */

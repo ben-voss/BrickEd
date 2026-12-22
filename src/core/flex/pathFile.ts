@@ -9,11 +9,12 @@
 
 import { findFile, isFlexibleFile, newRefId, type DocLine, type LdrDocument, type ModelFile } from "../document/Document";
 import { normaliseName } from "../ldraw/parse";
-import { PathCurve } from "./curve";
+import type { Mat } from "../document/Document";
+import { PathCurve, frameMat, positionOf, yAxisOf } from "./curve";
 import { fitCurve, kindOfPath, lengthMargin, targetLength } from "./autoCurve";
 import { CONTENT, capsFor, flexKindOf, lengthFor, skinFor, straightPoints, type FlexFamilyId, type FlexKind } from "./families";
 import { regenerate, type GenerateOptions } from "./generate";
-import { formatMeta, getParam, parseMeta, readPath, unitParam, type PathMeta, type PathPoint } from "./ldcadPath";
+import { formatMeta, getParam, parseMeta, readPath, unitParam, withTwist, type FlexPath, type PathMeta, type PathPoint } from "./ldcadPath";
 
 /** A new path subfile named `name` for `kind`, straight, as the library's part is. */
 export function newPathFile(kind: FlexKind, name: string, options: GenerateOptions = {}): ModelFile {
@@ -73,10 +74,12 @@ export function shownPart(doc: LdrDocument, file: string): string {
 
 /**
  * A path subfile's lines with its points replaced and the part made again.
- * A path made for a kind BrickEd knows gets the automatic curve (autoCurve.ts);
- * any other (made in LDCad, say) keeps the handle lengths it has. Tubing cut
- * to length (pneumatic) then counts as the shortest of `candidates` (the
- * library's tubes) that is long enough (see countedTube).
+ * A path made for a kind BrickEd knows gets the automatic curve (autoCurve.ts)
+ * and a twist (its own, else the roll its points make: see twistOf), which
+ * sets the roll of every point but the first; any other (made in LDCad, say)
+ * keeps the handle lengths and rolls it has. Tubing cut to length
+ * (pneumatic) then counts as the shortest of `candidates` (the library's
+ * tubes) that is long enough (see countedTube).
  */
 export function reshape(
   file: ModelFile,
@@ -92,8 +95,46 @@ export function reshape(
   const counted = kind.freeLength ? countedTube(candidates, kind, fitted.length) : null;
   const counting = counted ? flexKindOf(counted.part, counted.description) : null;
   const relabelled = counting && counting.part.toLowerCase() !== kind.part.toLowerCase() ? relabel(file, kind, counting) : file;
-  return regenerate(relabelled, fitted.points, undefined, options);
+  const twist = twistOf(path);
+  return regenerate(withTwist(relabelled, twist), twistedPoints(fitted.points, twist), undefined, options);
 }
+
+/**
+ * A path's twist in degrees (see FlexPath.twist): its own, else the roll its
+ * points' frames make from start to end (each segment's, added up), so a
+ * path given a twist for the first time looks as it did.
+ */
+export function twistOf(path: FlexPath): number {
+  if (path.twist !== null) return path.twist;
+  const deg = (new PathCurve(path.points).roll * 180) / Math.PI;
+  return Math.round(deg * 1e4) / 1e4;
+}
+
+/**
+ * The points with the rolls a twist of `deg` degrees gives them (each one's
+ * frame as the twisted curve's there), so the file says the same to a
+ * program that reads only the points (LDCad: as long as no segment rolls
+ * half a turn or more). The first point is as it was.
+ */
+export function twistedPoints(points: readonly PathPoint[], deg: number): PathPoint[] {
+  if (points.length < 2) return points.slice();
+  const curve = new PathCurve(points, (deg * Math.PI) / 180);
+  return points.map((p, i) => {
+    if (i === 0) return p;
+    const x = curve.sample(curve.pointAt[i]).x;
+    const y = yAxisOf(p.m);
+    const l = Math.hypot(y[0], y[1], y[2]) || 1;
+    // Along the point's own direction (its Y as it is), rolled to the curve's X there.
+    const m: Mat = frameMat(positionOf(p.m), [-y[0] / l, -y[1] / l, -y[2] / l], x).map(tidy);
+    return { ...p, m };
+  });
+}
+
+/** Rounded as a file writes it, so a twist doesn't creep from rounding. */
+const tidy = (v: number) => {
+  const r = Math.round(v * 1e6) / 1e6;
+  return Object.is(r, -0) ? 0 : r;
+};
 
 /** The slack allowed when matching a length to a part's (LDU): the path's length is measured to a fraction. */
 const LENGTH_SLACK = 0.5;
@@ -143,6 +184,8 @@ export interface FlexStatus {
   target: number | null;
   /** Its points are too far apart for that length: the path is as short as it goes, and longer than the part. */
   tooShort: boolean;
+  /** Its twist, degrees from start to end (see twistOf). */
+  twist: number;
 }
 
 /** The status of a path subfile made for a kind BrickEd knows; null for others. */
@@ -152,7 +195,8 @@ export function flexStatus(file: ModelFile): FlexStatus | null {
   if (!path || !kind) return null;
   const length = new PathCurve(path.points).length;
   const target = targetLength(path);
-  return { kind, length, target, tooShort: target !== null && length > target + lengthMargin(path, target) + 1e-6 };
+  const tooShort = target !== null && length > target + lengthMargin(path, target) + 1e-6;
+  return { kind, length, target, tooShort, twist: twistOf(path) };
 }
 
 /** A library part that could be used instead: its file and full description. */

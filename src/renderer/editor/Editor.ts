@@ -74,11 +74,22 @@ import { Obstacles, type Solid } from "@core/ldraw/collision";
 import { clipboardText, filesUsedBy, planPaste, readClipboard, wouldContainItself } from "@core/document/clipboard";
 import { flatten } from "@core/document/flatten";
 import { PathCurve } from "@core/flex/curve";
-import { flexStatus, freeFlexName, newPathFile, reshape, shownPart, withKind, type Candidate, type FlexStatus } from "@core/flex/pathFile";
+import {
+  flexStatus,
+  freeFlexName,
+  newPathFile,
+  reshape,
+  shownPart,
+  twistOf,
+  withKind,
+  type Candidate,
+  type FlexStatus,
+} from "@core/flex/pathFile";
+import { kindOfPath } from "@core/flex/autoCurve";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, type LinkLayout } from "@core/flex/layout";
 import { withPoint } from "@core/flex/generate";
-import { readPath, type PathPoint } from "@core/flex/ldcadPath";
+import { readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
 import type { ViewState } from "@shared/viewState";
@@ -1647,7 +1658,7 @@ export class Editor {
           ? translated(placed, ...(axis.clone().multiplyScalar(snapped).toArray() as [number, number, number]))
           : compose(rotationAbout(axis, snapped, at), placed);
       const point = compose(inverse(edit.ref), moved).map(clean);
-      const file = { ...edit.file, lines: edit.lines };
+      const file = this.turnedEnd({ ...edit.file, lines: edit.lines }, edit.index, edit.handle, snapped);
       edit.op = new ReplaceFileLines(
         edit.handle.kind === "move" ? "Move Point" : "Turn Point",
         edit.file.key,
@@ -1656,6 +1667,38 @@ export class Editor {
       edit.op.apply(this.doc);
     }
     void this.afterEdit();
+  }
+
+  /**
+   * The file with its twist changed by turning end `index` by `degrees`
+   * about the way the path goes there (the gizmo's ring round it: its Y),
+   * so the other end stays as it is; any whole number of turns. As it was
+   * for any other turn, a point between the ends, or a path BrickEd didn't
+   * make (its points' own rolls are kept).
+   */
+  private turnedEnd(file: ModelFile, index: number, handle: GizmoHandle, degrees: number): ModelFile {
+    if (handle.kind === "move" || handle.axis !== 1) return file;
+    const path = readPath(file);
+    if (!path || !kindOfPath(path)) return file;
+    // Turning by a about Y rolls by -a about the way it goes (-Y): the twist from start to end loses that at
+    // the end, and gains it at the start.
+    const side = index === path.points.length - 1 ? -1 : index === 0 ? 1 : 0;
+    return side ? withTwist(file, twistOf(path) + side * degrees) : file;
+  }
+
+  /**
+   * Twists the selected flexible part `degrees` from its start to its end
+   * (its start kept), spread evenly along it. One undo step. False if there
+   * is none selected, or it isn't one BrickEd made (its points' rolls are its own).
+   */
+  setFlexTwist(degrees: number): boolean {
+    const flex = this.selectedFlexible();
+    const path = flex ? readPath(flex.file) : null;
+    if (!flex || !path || !kindOfPath(path) || !Number.isFinite(degrees)) return false;
+    if (Math.abs(twistOf(path) - degrees) < 1e-4) return false;
+    const file = withTwist(flex.file, degrees);
+    this.apply(new ReplaceFileLines("Twist", flex.file.key, reshape(file, path.points, {}, this.flexCandidates())));
+    return true;
   }
 
   private endPointEdit(commit: boolean) {

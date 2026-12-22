@@ -276,7 +276,11 @@ describe("Editor path handles", () => {
       const f = h.ed.doc.files.find((x) => x.name === "14653-f1-flex-1.ldr")!;
       return f.lines.flatMap((l) => (l.kind === "raw" && l.text.includes("PATH_POINT") ? [l.text.match(/posOri=([^\]]*)/)![1]] : []));
     };
-    return { h, tube, path, drag: listeners(h).pathHandleListener };
+    const twistLine = () =>
+      h.ed.doc.files
+        .find((x) => x.name === "14653-f1-flex-1.ldr")!
+        .lines.flatMap((l) => (l.kind === "raw" && l.text.includes("TWIST") ? [l.text.trim()] : []))[0];
+    return { h, tube, path, twistLine, drag: listeners(h).pathHandleListener };
   }
 
   it("shows a handle at each end of the selected tube", async () => {
@@ -291,7 +295,7 @@ describe("Editor path handles", () => {
   });
 
   it("drags an end onto the stud under the pointer, coming out along it, as one undo step", async () => {
-    const { h, tube, path, drag } = await withTube();
+    const { h, tube, path, twistLine, drag } = await withTube();
     const before = path();
     drag.start(1, ray([0, -100, 0], [0, 1, 0]));
     // Over the brick, nearest its stud at (210, 0, 10) (the second row, second from the left... of 4 x 2).
@@ -300,13 +304,52 @@ describe("Editor path handles", () => {
     drag.end(true);
     await h.settle();
     const [x, y, z] = [210 - tube.m[9], 0 - tube.m[10], 10 - tube.m[11]];
-    // At the stud, arriving down into it: its -Y (the way the path goes) is +Y.
-    expect(path()[1].split(" ").map(Number)).toEqual([x, y, z, 1, 0, 0, 0, -1, 0, 0, 0, -1].map((v) => v + 0));
+    // At the stud, arriving down into it: its -Y (the way the path goes) is +Y. Its roll (a stud is round) is
+    // the twist's: still none.
+    const end = path()[1].split(" ").map(Number);
+    expect(end.slice(0, 3)).toEqual([x, y, z].map((v) => v + 0));
+    expect([end[4], end[7], end[10]].map((v) => v + 0)).toEqual([0, -1, 0]);
+    expect(twistLine()).toBe("0 !BRICKED TWIST [deg=0]");
     expect(path()[0]).toBe(before[0]);
     expect(h.ed.history.undoLabel).toBe("Move Point");
     h.ed.undo();
     await h.settle();
     expect(path()).toEqual(before);
+  });
+
+  it("twists the tube by turning an end about the way it goes (the gizmo's ring round it): one undo step", async () => {
+    const { h, path, twistLine } = await withTube();
+    const g = listeners(h).gizmoListener;
+    h.ed.pickPathPoint(1);
+    const before = path();
+    const handle: GizmoHandle = { kind: "rotate", axis: 1 };
+    g.start(handle);
+    // Past a whole turn: 450° (in steps of the grid's angle).
+    const step = h.ed.grid.angle;
+    for (let a = step; a <= 450; a += step) g.drag(handle, a);
+    g.end(true);
+    await h.settle();
+    expect(h.ed.history.undoLabel).toBe("Turn Point");
+    expect(twistLine()).toBe("0 !BRICKED TWIST [deg=-450]");
+    expect(path()[0]).toBe(before[0]); // the start as it was
+    const was = before[1].split(" ").map(Number);
+    const now = path()[1].split(" ").map(Number);
+    // The end turned by a quarter (450° less a whole turn) about its Y, as the gizmo turned it: its Y the same,
+    // its X where its -Z was (a right-handed quarter turn about Y).
+    expect([now[4], now[7], now[10]]).toEqual([was[4], was[7], was[10]]);
+    const x = [now[3], now[6], now[9]];
+    const z = [was[5], was[8], was[11]];
+    expect(x[0] * z[0] + x[1] * z[1] + x[2] * z[2]).toBeCloseTo(-1, 4);
+    expect(h.ed.selectionProperties()!.flex!.twist).toBe(-450);
+
+    // Set in Properties: one undo step; undone, as it was.
+    expect(h.ed.setFlexTwist(30)).toBe(true);
+    await h.settle();
+    expect(h.ed.history.undoLabel).toBe("Twist");
+    expect(twistLine()).toBe("0 !BRICKED TWIST [deg=30]");
+    h.ed.undo();
+    await h.settle();
+    expect(twistLine()).toBe("0 !BRICKED TWIST [deg=-450]");
   });
 
   it("slides an end on a level plane in grid steps with ⌥ held, and puts it back on Esc", async () => {

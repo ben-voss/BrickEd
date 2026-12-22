@@ -11,7 +11,7 @@ import type { ModelFile, PartRef } from "@core/document/Document";
 import { PathCurve, frameMat, type V3 } from "@core/flex/curve";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { regenerate, withPoint } from "@core/flex/generate";
-import { formatMeta, headerLines, isPathFile, parseMeta, readPath, unitParam } from "@core/flex/ldcadPath";
+import { formatMeta, headerLines, isPathFile, parseMeta, readPath, unitParam, withTwist } from "@core/flex/ldcadPath";
 import {
   countedPart,
   countedTube,
@@ -19,6 +19,7 @@ import {
   newPathFile,
   reshape,
   shortestReaching,
+  twistOf,
   withKind,
   type Candidate,
 } from "@core/flex/pathFile";
@@ -402,5 +403,79 @@ describe("pneumatic tubing counts as the shortest standard tube long enough", ()
     const f = newPathFile(kind("76250", "Technic Flex-System Hose  4L (80LDU)"), "76250-flex-1.ldr");
     const lines = reshape(f, withPoint(readPath(f)!.points, 1, frameMat([0, 300, 0], [0, 1, 0], [1, 0, 0])), {}, tubes);
     expect(countedPart({ ...f, lines })).toBe("76250.dat");
+  });
+});
+
+describe("twist", () => {
+  const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const xAxis = (m: number[]): V3 => [m[0], m[3], m[6]];
+  // Straight, 100 along +Y (heading +Y: its -Y is +Y), X across.
+  const straight = [
+    { m: frameMat([0, 0, 0], [0, 1, 0], [1, 0, 0]), prev: 0, next: 33 },
+    { m: frameMat([0, 100, 0], [0, 1, 0], [1, 0, 0]), prev: 33, next: 0 },
+  ];
+
+  it("spreads a twist evenly along the path, whole turns and all", () => {
+    const curve = new PathCurve(straight, Math.PI * 3); // 540°
+    const start = curve.sample(0).x;
+    const at = (f: number) => dot(curve.sample(curve.length * f).x, start);
+    expect(at(1 / 6)).toBeCloseTo(0, 3); // 90°
+    expect(at(1 / 3)).toBeCloseTo(-1, 3); // 180°
+    expect(at(2 / 3)).toBeCloseTo(1, 3); // 360°
+    expect(at(1)).toBeCloseTo(-1, 3); // 540°
+    expect(curve.roll).toBe(Math.PI * 3);
+    // Without one, the points' own rolls: none here.
+    expect(new PathCurve(straight).roll).toBeCloseTo(0, 9);
+  });
+
+  const hose4 = () => newPathFile(kind("76250", "Technic Flex-System Hose  4L (80LDU)"), "76250-flex-1.ldr");
+  const pointsOf = (f: ModelFile) => readPath(f)!.points;
+  const middle = (f: ModelFile) => refs(f).map((r) => r.m.map((v) => Math.round(v * 1000) / 1000).join(" "));
+
+  it("starts from the roll the points make, and writes it", () => {
+    const f = hose4();
+    const [a, b] = pointsOf(f);
+    // The far end rolled a quarter turn about the way it goes.
+    const y = yAxis(b.m);
+    const rolled = frameMat(pos(b.m), [-y[0], -y[1], -y[2]], [a.m[2], a.m[5], a.m[8]]);
+    const before = { ...f, lines: regenerate(f, withPoint(pointsOf(f), 1, rolled)) };
+    expect(Math.abs(twistOf(readPath(before)!))).toBeCloseTo(90, 3);
+    const after = { ...before, lines: reshape(before, pointsOf(before)) };
+    expect(readPath(after)!.twist).toBeCloseTo(twistOf(readPath(before)!), 3);
+    expect(close(pointsOf(after)[1].m, pointsOf(before)[1].m)).toBe(true);
+    expect(flexStatus(after)!.twist).toBeCloseTo(twistOf(readPath(before)!), 3);
+  });
+
+  it("a whole turn more leaves the ends as they were and turns the middle", () => {
+    const f = { ...hose4(), lines: reshape(hose4(), pointsOf(hose4())) };
+    expect(readPath(f)!.twist).toBe(0);
+    const turned = withTwist(f, 360);
+    const g = { ...turned, lines: reshape(turned, pointsOf(turned)) };
+    expect(readPath(g)!.twist).toBe(360);
+    expect(close(pointsOf(g)[1].m, pointsOf(f)[1].m)).toBe(true);
+    expect(middle(g)).not.toEqual(middle(f));
+    // Half a turn: the far end rolled over.
+    const half = withTwist(f, 180);
+    const h = { ...half, lines: reshape(half, pointsOf(half)) };
+    expect(dot(xAxis(pointsOf(h)[1].m), xAxis(pointsOf(f)[1].m))).toBeCloseTo(-1, 3);
+    expect(pointsOf(h)[0].m).toEqual(pointsOf(f)[0].m);
+  });
+
+  it("is kept when an end moves: the end's roll follows it", () => {
+    const f = { ...hose4(), lines: reshape(withTwist(hose4(), 450), pointsOf(hose4())) };
+    const end = frameMat([20, 50, 0], [0, 1, 0], [0, 0, 1]);
+    const bent = { ...f, lines: reshape(f, withPoint(pointsOf(f), 1, end)) };
+    expect(readPath(bent)!.twist).toBe(450);
+    const p = pointsOf(bent);
+    // The end's frame is the twisted curve's there.
+    const curve = new PathCurve(p, (450 * Math.PI) / 180);
+    expect(dot(xAxis(p[1].m), curve.sample(curve.length).x)).toBeCloseTo(1, 4);
+  });
+
+  it("leaves a path it wasn't made for (LDCad's) without one", () => {
+    const doc = parseDocument(LDCAD, "m.mpd");
+    const f = doc.files.find((x) => isPathFile(x))!;
+    const lines = reshape(f, pointsOf(f));
+    expect(readPath({ ...f, lines })!.twist).toBeNull();
   });
 });

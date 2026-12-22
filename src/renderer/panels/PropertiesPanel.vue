@@ -115,6 +115,17 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
             </button>
             <p v-else class="muted">No longer one in the library reaches.</p>
           </template>
+          <label class="row twist" title="Roll from the start to the end, spread evenly along it; the start stays as it is">
+            <span class="label">Twist</span>
+            <NumberField
+              :value="flex.twist"
+              :step="steps.angle"
+              label="Twist"
+              data-testid="flex-twist"
+              @commit="(v) => store.editor?.setFlexTwist(v)"
+            />
+            <span class="unit">degrees</span>
+          </label>
         </div>
         <p class="same muted">
           Select all of the same
@@ -228,6 +239,9 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
 }
 .use-longer {
   margin: 0 0 6px;
+}
+.twist {
+  margin: 4px 0 8px;
 }
 .same {
   margin: 2px 0 0;
