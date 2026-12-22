@@ -21,10 +21,22 @@ export const partNumber = (part: string) => part.replace(/^.*[\\/]/, "").replace
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-/** Counts copies by part and colour, in part number order (3001 before 30010), then colour code. */
-export function partsList(placements: Iterable<{ part: string; color: number }>): PartsListEntry[] {
+/**
+ * Counts copies by part and colour, in part number order (3001 before 30010), then colour code.
+ * The pieces of a flexible part (`counted`, see flatten) count once, as the part they make up.
+ */
+export function partsList(
+  placements: Iterable<{ part: string; color: number; counted?: { key: string; part: string; color: number } }>,
+): PartsListEntry[] {
   const counts = new Map<string, PartsListEntry>();
-  for (const p of placements) {
+  const flexible = new Set<string>();
+  for (const q of placements) {
+    let p: { part: string; color: number } = q;
+    if (q.counted) {
+      if (flexible.has(q.counted.key)) continue;
+      flexible.add(q.counted.key);
+      p = q.counted;
+    }
     const key = `${p.part} ${p.color}`;
     const e = counts.get(key);
     if (e) e.count++;

@@ -13,6 +13,7 @@ import { indexRefs, newRefId, type DocLine, type LdrDocument, type Mat, type Mod
  *   - InsertRefs: add references to a file at given positions
  *   - RemoveRefs: delete references (remembering where they were)
  *   - InsertFiles: add submodel files (pasting a submodel from elsewhere)
+ *   - ReplaceFileLines: replace all of a file's lines (a flexible part regenerated)
  *   - ReorderLines: rearrange a file's lines (steps: add, remove, move parts between them)
  *   - Compound: several of these as one step
  */
@@ -175,6 +176,34 @@ export class ReorderLines implements Operation {
 
   revert(doc: LdrDocument) {
     this.set(doc, this.before);
+  }
+}
+
+/**
+ * Replaces all of one file's lines (a flexible part's path subfile,
+ * regenerated: its points, and every generated part, change together).
+ * The lines are held as given, references and all: nothing outside the file
+ * refers to the references inside it.
+ */
+export class ReplaceFileLines implements Operation {
+  private before: DocLine[] | null = null;
+
+  constructor(
+    readonly label: string,
+    private readonly fileKey: string,
+    private readonly after: readonly DocLine[],
+  ) {}
+
+  apply(doc: LdrDocument) {
+    const f = doc.files.find((x) => x.key === this.fileKey);
+    if (!f) return;
+    this.before ??= f.lines;
+    f.lines = this.after.slice();
+  }
+
+  revert(doc: LdrDocument) {
+    const f = doc.files.find((x) => x.key === this.fileKey);
+    if (f && this.before) f.lines = this.before.slice();
   }
 }
 
