@@ -1054,6 +1054,8 @@ export class Editor {
 
   /** Esc: select nothing; with nothing selected, leave the submodel being edited. */
   escape() {
+    // Editing a path point: back to its part.
+    if (this.pathPoint) return this.pickPathPoint(null);
     if (this.selection.size === 0 && this.context.length) this.leaveSubmodel();
     else this.selectNone();
   }
@@ -1061,7 +1063,8 @@ export class Editor {
   /**
    * Click: select (in the context). Double-click a submodel: edit it.
    * Double-click outside the context (or on nothing): leave it, one level.
-   * Double-click a part: orbit around that point.
+   * Double-click a part: orbit around that point. Double-click a selected
+   * flexible part: a point on its path there (see addPathPoint).
    */
   private handlePick(hit: PickHit | null, e: MouseEvent) {
     const additive = e.shiftKey || e.metaKey || e.ctrlKey;
@@ -1073,6 +1076,7 @@ export class Editor {
       return;
     }
     if (double && !additive && this.enterSubmodel(child)) return;
+    if (double && !additive && this.selection.size === 1 && this.selection.has(child) && this.addPathPoint(hit!.point)) return;
     if (double) this.viewer.centreOn(hit!.point);
     this.select([child], additive ? "toggle" : "replace");
   }
@@ -1347,6 +1351,62 @@ export class Editor {
     const n = Math.max(2, Math.ceil(curve.length / 4));
     const line = Array.from({ length: n + 1 }, (_, k) => place(curve.sample((curve.length * k) / n).p));
     this.viewer.setPathHandles(points, this.pathPoint?.index ?? null, line, flexStatus(flex.file)?.tooShort ?? false);
+  }
+
+  /**
+   * Adds a point to the selected flexible part's path where it is nearest
+   * `at` (LDraw model space), facing along it, and edits it with the gizmo.
+   * One undo step. False if there is no flexible part selected.
+   */
+  addPathPoint(at: Vector3): boolean {
+    const flex = this.selectedFlexible();
+    const path = flex ? readPath(flex.file) : null;
+    if (!flex || !path || path.points.length < 2) return false;
+    const local = transformPoint(inverse(compose(this.resolved().m, flex.ref.m)), at.toArray());
+    const curve = new PathCurve(path.points);
+    // The nearest place on the curve (to about 1 LDU), not right on a point.
+    let best = 0;
+    let bestD = Infinity;
+    const n = Math.max(2, Math.ceil(curve.length));
+    for (let k = 1; k < n; k++) {
+      const s = (curve.length * k) / n;
+      const p = curve.sample(s).p;
+      const d = Math.hypot(p[0] - local[0], p[1] - local[1], p[2] - local[2]);
+      if (d < bestD) {
+        bestD = d;
+        best = s;
+      }
+    }
+    const after = curve.pointAt.findIndex((s, i) => i + 1 < curve.pointAt.length && best >= s && best < curve.pointAt[i + 1]);
+    const index = (after < 0 ? path.points.length - 2 : after) + 1;
+    const point: PathPoint = {
+      meta: { cmd: "PATH_POINT", params: [["type", "bezier"]] },
+      m: curve.frame(best).map(clean),
+      prev: 0,
+      next: 0,
+    };
+    const points = [...path.points.slice(0, index), point, ...path.points.slice(index)];
+    this.apply(new ReplaceFileLines("Add Point", flex.file.key, reshape(flex.file, points)));
+    this.pathPoint = { ref: flex.ref.id, index };
+    this.updateSelectionBox();
+    this.changed();
+    return true;
+  }
+
+  /** Removes the path point being edited, if it isn't an end (a path keeps its two). One undo step. */
+  deletePathPoint(): boolean {
+    const flex = this.selectedFlexible();
+    const path = flex ? readPath(flex.file) : null;
+    const index = this.pathPoint?.index ?? -1;
+    if (!flex || !path || index < 0) return false;
+    if (index === 0 || index === path.points.length - 1) {
+      this.onBlocked("An end of a flexible part can't be removed: only a point between its ends.");
+      return false;
+    }
+    const points = path.points.filter((_, i) => i !== index);
+    this.pathPoint = null;
+    this.apply(new ReplaceFileLines("Delete Point", flex.file.key, reshape(flex.file, points)));
+    return true;
   }
 
   /** How the one flexible part selected stands (see FlexStatus), else null. */
@@ -1768,6 +1828,8 @@ export class Editor {
   }
 
   deleteSelection() {
+    // Editing a path point: that point goes (not an end), not the part.
+    if (this.pathPoint) return void this.deletePathPoint();
     const ids = this.selectedRefs().map((r) => r.id);
     if (ids.length === 0) return;
     this.apply(new RemoveRefs(ids.length === 1 ? "Delete Part" : "Delete Parts", ids));

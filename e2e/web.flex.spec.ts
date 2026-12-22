@@ -125,3 +125,35 @@ test("a hose dragged too far is too short: Properties offers the next length tha
   expect(await editor(page, `e.selectionProperties().file`)).toBe("76250.dat");
   expect(errors).toEqual([]);
 });
+
+test("double-click a selected tube to add a point; Delete takes it away", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("14653-f1.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  const a = (await editor(page, `e.viewer.pathHandleOnScreen(0)`)) as Point;
+  const b = (await editor(page, `e.viewer.pathHandleOnScreen(1)`)) as Point;
+
+  // Between its ends (where the straight tube is).
+  await page.mouse.dblclick((a.clientX * 2 + b.clientX) / 3, (a.clientY * 2 + b.clientY) / 3);
+  await expect.poll(async () => (await pointLines(page)).length).toBe(3);
+  expect(await editor(page, `window.brickedStore.undoLabel`)).toBe("Add Point");
+  expect(await editor(page, `e.pathPoint && e.pathPoint.index`)).toBe(1);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(2)`)).not.toBeNull();
+
+  // The gizmo is on it: move it (its x arrow, across the tube), and the tube bends through it.
+  const middle = placeOf((await pointLines(page))[1]);
+  await drag(
+    page,
+    await editor(page, `e.viewer.gizmoPointOnScreen(1.2, 0, 0)`),
+    await editor(page, `e.viewer.gizmoPointOnScreen(3.5, 0, 0)`),
+  );
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  expect(placeOf((await pointLines(page))[1])).not.toBe(middle);
+
+  await page.keyboard.press("Delete");
+  await expect.poll(async () => (await pointLines(page)).length).toBe(2);
+  expect(await editor(page, `window.brickedStore.undoLabel`)).toBe("Delete Point");
+  expect(await editor(page, `e.selection.size`)).toBe(1); // the tube is still there, selected
+  expect(errors).toEqual([]);
+});

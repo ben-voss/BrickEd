@@ -338,4 +338,45 @@ describe("Editor path handles", () => {
     drag.pick(0);
     expect(h.ed.pathPoint).toBeNull();
   });
+  it("double-click on the selected tube adds a point there, on its curve, facing along it; Delete takes it away", async () => {
+    const { h, tube, path } = await withTube();
+    const l = listeners(h);
+    let blocked = "";
+    h.ed.onBlocked = (m) => (blocked = m);
+    // Near the middle of the tube (it runs from x -50 to 50 of its own space), a little off its axis.
+    l.onPick({ key: String(tube.id), point: new Vector3(tube.m[9] + 10, tube.m[10] + 2, tube.m[11]) } as PickHit, { detail: 2 });
+    await h.settle();
+    expect(path()).toHaveLength(3);
+    const added = path()[1].split(" ").map(Number);
+    expect(added.slice(0, 3).map((v) => Math.round(v))).toEqual([10, 0, 0]);
+    expect(added.slice(3)).toEqual(path()[0].split(" ").map(Number).slice(3)); // facing as the straight tube does
+    expect(h.ed.pathPoint).toEqual({ ref: tube.id, index: 1 });
+    expect(h.viewer.pathHandles.points).toHaveLength(3);
+    expect(h.ed.history.undoLabel).toBe("Add Point");
+
+    // Delete: that point, not the tube.
+    h.ed.deleteSelection();
+    await h.settle();
+    expect(path()).toHaveLength(2);
+    expect(h.ed.history.undoLabel).toBe("Delete Point");
+    expect(h.refs().some((r) => r.id === tube.id)).toBe(true);
+
+    // An end can't go; Esc goes back to the part, and then Delete deletes it.
+    listeners(h).pathHandleListener.pick(0);
+    h.ed.deleteSelection();
+    await h.settle();
+    expect(path()).toHaveLength(2);
+    expect(blocked).toMatch(/end/);
+    h.ed.escape();
+    expect(h.ed.pathPoint).toBeNull();
+    expect(h.ed.selection.size).toBe(1);
+    h.ed.deleteSelection();
+    await h.settle();
+    expect(h.refs().some((r) => r.id === tube.id)).toBe(false);
+
+    h.ed.undo();
+    h.ed.undo();
+    await h.settle();
+    expect(path()).toHaveLength(3);
+  });
 });
