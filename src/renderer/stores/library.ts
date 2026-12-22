@@ -110,14 +110,15 @@ export const useLibraryStore = defineStore("library", () => {
   const colorOf = (code: number) => colors.value.find((c) => c.code === code);
 
   /**
-   * Pneumatic tubes and Flex-System hoses in the library (not aliases), with
-   * full descriptions: what a flexible part can count as, or be swapped for.
+   * Flexible parts in the library (not aliases), with full descriptions:
+   * what a flexible part can count as, or be swapped for. (Loosely chosen:
+   * the Editor reads each for what it is.)
    */
   const flexCandidates = computed<Candidate[]>(() => {
     const out: Candidate[] = [];
     for (const [category, list] of Object.entries(index.value))
       for (const p of list) {
-        if (p.iA || !/pneumatic tube|flex-system hose/i.test(p.d)) continue;
+        if (p.iA || !/pneumatic tube|flex-system hose|ribbed hose|braided|flexible/i.test(p.d)) continue;
         const description = p.d.toLowerCase().startsWith(category.toLowerCase()) ? p.d : `${category} ${p.d}`;
         out.push({ part: p.f.toLowerCase().endsWith(".dat") ? p.f : `${p.f}.dat`, description });
       }

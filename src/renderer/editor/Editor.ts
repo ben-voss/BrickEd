@@ -75,7 +75,8 @@ import { clipboardText, filesUsedBy, planPaste, readClipboard, wouldContainItsel
 import { flatten } from "@core/document/flatten";
 import { PathCurve } from "@core/flex/curve";
 import { flexStatus, freeFlexName, newPathFile, reshape, shownPart, withKind, type Candidate, type FlexStatus } from "@core/flex/pathFile";
-import { flexKindOf } from "@core/flex/families";
+import { flexKindOf, type FlexKind } from "@core/flex/families";
+import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, type LinkLayout } from "@core/flex/layout";
 import { withPoint } from "@core/flex/generate";
 import { readPath, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
@@ -281,6 +282,10 @@ export class Editor {
    * tubing cut to length counts as (see pathFile.countedTube). Set by the app.
    */
   flexCandidates: () => readonly Candidate[] = () => [];
+  /** Library files' text, by normalised name (null for those it hasn't): to read a part made of links. Set by the app. */
+  partTexts: (names: string[]) => Promise<Map<string, string | null>> = async (names) => new Map(names.map((n) => [n, null]));
+  /** Parts read for a layout of links (see core/flex/layout.ts): null for those that aren't. */
+  private readonly layouts = new Map<string, LinkLayout | null>();
   /** Something the UI shows changed (document, selection, sync stats, file name). */
   onChange: () => void = () => {};
   /** A move didn't happen: it would have put parts into others (collision detection). */
@@ -1425,13 +1430,59 @@ export class Editor {
    * hose: `part`, described as `description`), its path fitted to the new
    * length. One undo step. False if it can't be.
    */
-  changeFlexPart(part: string, description: string): boolean {
+  async changeFlexPart(part: string, description: string): Promise<boolean> {
+    const kind = await this.kindOf(part, description);
     const flex = this.selectedFlexible();
-    const kind = flexKindOf(part, description);
     const lines = flex && kind ? withKind(flex.file, kind) : null;
     if (!flex || !lines) return false;
     this.apply(new ReplaceFileLines("Change Length", flex.file.key, lines));
     return true;
+  }
+
+  /**
+   * The shortest library part of the selected flexible part's family that
+   * reaches along its path (to offer when it is too short), or null: none
+   * selected, it isn't too short, or none reaches.
+   */
+  async longerFlexPart(): Promise<Candidate | null> {
+    const flex = this.selectedFlexible();
+    const status = flex ? flexStatus(flex.file) : null;
+    if (!status?.tooShort) return null;
+    // Of the parts with the same name but for their length (others can't be of the family).
+    const like = (d: string) =>
+      d
+        .toLowerCase()
+        .replace(/\d+(\.\d+)?/g, "#")
+        .replace(/\s+/g, " ")
+        .trim();
+    const same = this.flexCandidates().filter((c) => like(c.description) === like(status.kind.description));
+    let best: { c: Candidate; length: number } | null = null;
+    for (const c of same) {
+      const kind = await this.kindOf(c.part, c.description);
+      if (!kind || kind.family !== status.kind.family || kind.length < status.length) continue;
+      if (!best || kind.length < best.length) best = { c, length: kind.length };
+    }
+    return best?.c ?? null;
+  }
+
+  /** The flexible kind of a library part: by name (families.ts), else read from its links (layout.ts); null if neither. */
+  private async kindOf(part: string, description: string): Promise<FlexKind | null> {
+    const named = flexKindOf(part, description);
+    if (named) return named;
+    const layout = await this.layoutOf(part, description);
+    return layout ? kindOfLayout(layout) : null;
+  }
+
+  /** How a library part lies as links (read once, then kept), or null if it isn't made of them. */
+  private async layoutOf(part: string, description: string): Promise<LinkLayout | null> {
+    const key = normaliseName(part);
+    if (this.layouts.has(key)) return this.layouts.get(key)!;
+    if (!LINK_PART_NAMES.test(description)) return null;
+    const text = (await this.partTexts([key])).get(key) ?? null;
+    const file = text ? parseDocument(text, key).files[0] : null;
+    const layout = file ? analyseLinks(key, description, refsOf(file)) : null;
+    this.layouts.set(key, layout);
+    return layout;
   }
 
   /** The gizmo on the path point being edited (LDraw model space, the point's own axes), or null. */
@@ -1899,8 +1950,10 @@ export class Editor {
       );
     }
     // A flexible part goes in as a path of its own (see core/flex), straight, as the library's part is.
-    const kind = flexKindOf(part, this.viewer.partDescription(part) ?? "");
-    const flexible = kind ? newPathFile(kind, this.newFlexName(part)) : null;
+    const description = this.viewer.partDescription(part) ?? "";
+    const kind = flexKindOf(part, description);
+    const layout = kind ? null : await this.layoutOf(part, description);
+    const flexible = kind ? newPathFile(kind, this.newFlexName(part)) : layout ? pathFileFromLayout(layout, this.newFlexName(part)) : null;
     const op = new InsertRefs("Add Part", ctx.file.key, [{ color, m, file: flexible?.name ?? file }], this.insertIndex());
     this.history.apply(flexible ? new Compound("Add Part", [new InsertFiles("Add Part", [flexible]), op]) : op);
     this.selection.clear();

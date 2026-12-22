@@ -5,12 +5,12 @@
 -->
 
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useEditorStore } from "../stores/editor";
 import { useLibraryStore } from "../stores/library";
 import { colorLabel, cssColor } from "../colors";
 import NumberField from "../components/NumberField.vue";
-import { shortestReaching } from "@core/flex/pathFile";
+import type { Candidate } from "@core/flex/pathFile";
 
 /**
  * Exact values for the selection: its part, colour, position and rotation,
@@ -48,11 +48,17 @@ const where = computed(() => {
 });
 
 const flex = computed(() => sel.value?.flex ?? null);
-/** The shortest part of the family long enough for the path, offered when it is too short. */
-const longer = computed(() => {
-  const f = flex.value;
-  return f?.tooShort ? shortestReaching(library.flexCandidates, f.kind.family, f.length) : null;
-});
+/** The shortest part of the family long enough for the path, offered when it is too short (found by the Editor). */
+const longer = ref<Candidate | null>(null);
+watch(
+  () => [flex.value?.tooShort, flex.value?.kind.part, Math.round(flex.value?.length ?? 0)],
+  async () => {
+    longer.value = null;
+    const found = flex.value?.tooShort ? await store.editor?.longerFlexPart() : null;
+    if (flex.value?.tooShort) longer.value = found ?? null;
+  },
+  { immediate: true },
+);
 const ldu = (v: number) => `${Math.round(v)} LDU`;
 
 function onColour(e: Event) {

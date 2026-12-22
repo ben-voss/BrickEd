@@ -144,7 +144,11 @@ export interface FlexPath {
   lengths: PathMeta[];
   /** Index in the file's lines of the GENERATED line (where the generated lines start), or -1. */
   generated: number;
+  /** The family BrickEd made it for (its `0 !BRICKED FLEX [family=…]` line), or null. */
+  family: string | null;
 }
+
+const BRICKED_FAMILY = /^0\s+!BRICKED\s+FLEX\b.*\[family=([^\]]*)\]/i;
 
 const IDENTITY_MAT = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 
@@ -162,12 +166,16 @@ export function isPathFile(file: ModelFile): boolean {
 /** A path subfile's header, or null if the file isn't one. Lines after GENERATED are not read. */
 export function readPath(file: ModelFile): FlexPath | null {
   let content: PathMeta | null = null;
-  const out: Omit<FlexPath, "content"> = { points: [], caps: [], anchors: [], skins: [], lengths: [], generated: -1 };
+  const out: Omit<FlexPath, "content"> = { points: [], caps: [], anchors: [], skins: [], lengths: [], generated: -1, family: null };
   for (let i = 0; i < file.lines.length; i++) {
     const line = file.lines[i];
     if (line.kind !== "raw") continue;
     const meta = parseMeta(line.text);
-    if (!meta) continue;
+    if (!meta) {
+      const family = BRICKED_FAMILY.exec(line.text.trim());
+      if (family && out.generated < 0) out.family = family[1].trim();
+      continue;
+    }
     if (meta.cmd === "GENERATED") {
       out.generated = i;
       break;

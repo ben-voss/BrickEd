@@ -291,3 +291,43 @@ test.describe("copy and paste", () => {
     expect(errors).toEqual([]);
   });
 });
+
+test("a ribbed hose, read from the library part: the same pieces straight, its length kept bent, a longer one offered", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("71944.dat", 14, ${box.x + box.width * 0.7}, ${box.y + box.height * 0.75})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  expect(await editor(page, `e.selectionProperties().file`)).toBe("71944.dat");
+  // Straight, it is the library part: 17 ribs and an end piece at each end.
+  const pieces = () =>
+    editor(
+      page,
+      `e.doc.files.find((f) => f.name === "71944-flex-1.ldr").lines.filter((l) => l.kind === "ref").map((l) => l.file).sort().join(" ")`,
+    );
+  const straight = await pieces();
+  expect(straight).toBe(["71944k01.dat", "71944k01.dat", ...Array(17).fill("71944k02.dat")].sort().join(" "));
+  await expect(page.getByTestId("flex-status")).toContainText("Path 106 LDU long; the part is 106 LDU.");
+
+  // Dragged a little: it bends and keeps its ribs and length.
+  const end = (await editor(page, `e.viewer.pathHandleOnScreen(1)`)) as Point;
+  await drag(page, end, { clientX: end.clientX - 20, clientY: end.clientY - 40 });
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  expect(await pieces()).toBe(straight);
+  await expect(page.getByTestId("flex-too-short")).toHaveCount(0);
+
+  // Dragged far: too short; the next ribbed hose that reaches is offered, and taken.
+  await drag(page, (await editor(page, `e.viewer.pathHandleOnScreen(1)`)) as Point, {
+    clientX: box.x + box.width * 0.08,
+    clientY: box.y + box.height * 0.9,
+  });
+  await expect(page.getByTestId("flex-too-short")).toBeVisible();
+  const use = page.getByTestId("flex-use-longer");
+  await expect(use).toHaveText(/^\s*Use Technic Ribbed Hose\s+\d+L$/);
+  await use.click();
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Change Length");
+  await expect(page.getByTestId("flex-too-short")).toHaveCount(0);
+  expect(await editor(page, `e.selectionProperties().file`)).not.toBe("71944.dat");
+  expect(errors).toEqual([]);
+});

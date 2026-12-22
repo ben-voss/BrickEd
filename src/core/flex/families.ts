@@ -23,7 +23,8 @@ import { compose } from "../ldraw/matrix";
 import { frameMat, type V3 } from "./curve";
 import { formatMm, formatOri, formatPosOri, type PathMeta, type PathPoint } from "./ldcadPath";
 
-export type FlexFamilyId = "pneumatic" | "flexSystem";
+/** "pneumatic", "flexSystem", or "links:<link part>" for one made from a part's own links (layout.ts). */
+export type FlexFamilyId = string;
 
 /** An end piece: placed `offset` LDU in from its end, pointing in (along the part) or out, taking `extra` LDU of the length. */
 interface EndPiece {

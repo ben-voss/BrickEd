@@ -29,7 +29,12 @@ const SAMPLES = 32;
 const K_MIN = 0.02;
 const K_MAX = 6;
 
-/** The flexible kind a path was made for: from its PATH_LENGTH's part and description; null if unknown. */
+/**
+ * The flexible kind a path was made for: from its PATH_LENGTH's part and
+ * description (a family BrickEd knows by name, see families.ts), or, for one
+ * made from a part's own links (layout.ts), its family line and length.
+ * Null if unknown (a path made elsewhere).
+ */
 export function kindOfPath(path: FlexPath): FlexKind | null {
   for (const l of path.lengths) {
     const part = getParam(l, "partName");
@@ -37,7 +42,22 @@ export function kindOfPath(path: FlexPath): FlexKind | null {
     const kind = part && description ? flexKindOf(part, description) : null;
     if (kind) return kind;
   }
-  return null;
+  const named = path.lengths.find((l) => getParam(l, "partName") && getParam(l, "lenTarget"));
+  if (!path.family || !named) return null;
+  const skin = path.skins[0];
+  const ends = path.points.length ? [path.points[0].m, path.points[path.points.length - 1].m] : [];
+  return {
+    family: path.family,
+    part: getParam(named, "partName")!,
+    description: getParam(named, "partDescr") ?? "",
+    length: unitParam(named, "lenTarget", 0),
+    freeLength: false,
+    end: { part: (path.caps[0] && getParam(path.caps[0], "part")) ?? "", offset: 0, extra: 0, outward: false },
+    middle: (skin && getParam(skin, "donPart")) ?? "",
+    segment: skin ? unitParam(skin, "segSize", 1) : 1,
+    from: ends[0] ? [ends[0][9], ends[0][10], ends[0][11]] : [0, 0, 0],
+    to: ends[1] ? [ends[1][9], ends[1][10], ends[1][11]] : [0, 0, 0],
+  };
 }
 
 /** The length a path is to be: its PATH_LENGTH target (LDU) for a fixed-length kind, else null. */
