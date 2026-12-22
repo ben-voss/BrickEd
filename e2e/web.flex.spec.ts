@@ -731,3 +731,35 @@ test("a picked path point is moved by the arrow keys and turned by R, and Proper
   expect(await editor(page, `e.selectedRefs()[0].m`)).not.toEqual(tube);
   expect(errors).toEqual([]);
 });
+
+test("a tube's end put on a stud far off droops to it over the bricks between, rather than arching through them", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("14653-f1.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  // Its ends onto studs on either side of the pyramid.
+  await drag(page, await editor(page, `e.viewer.pathHandleOnScreen(0)`), {
+    clientX: box.x + box.width * 0.3,
+    clientY: box.y + box.height * 0.66,
+  });
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  const last = (await pointLines(page)).length - 1;
+  await drag(page, await editor(page, `e.viewer.pathHandleOnScreen(${last})`), {
+    clientX: box.x + box.width * 0.78,
+    clientY: box.y + box.height * 0.56,
+  });
+  await expect.poll(async () => (await pointLines(page)).length).toBeGreaterThan(2);
+  expect(await editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  const points = await pointLines(page);
+  // Arriving down into its stud, its far end still picked.
+  expect(points.at(-1)).toMatch(/posOri=\S+ \S+ \S+ \S+ 0 \S+ 0 -1 0 \S+ 0 \S+\]/);
+  expect(await editor(page, `e.pathPoint && e.pathPoint.index`)).toBe(points.length - 1);
+  // Through no brick: Push Out finds nothing to push it out of.
+  const blocked = await page.evaluate(
+    `(() => { let said = ""; const e = window.brickedStore.editor; e.onBlocked = (m) => (said = m); e.pickPathPoint(null); e.pushOutFlexPart(); return said; })()`,
+  );
+  expect(blocked).toMatch(/runs into nothing/);
+  await editor(page, `e.undo()`);
+  await expect.poll(async () => (await pointLines(page)).length).toBe(2);
+  expect(errors).toEqual([]);
+});

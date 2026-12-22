@@ -89,7 +89,8 @@ import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, type LinkLayout } from "@core/flex/layout";
 import { pathCurve, withPoint } from "@core/flex/generate";
 import { attach, attachmentsOf, followed, withAttachments } from "@core/flex/attach";
-import { hang } from "@core/flex/hang";
+import { drooped, hang } from "@core/flex/hang";
+import type { V3 } from "@core/flex/curve";
 import { boxesOf, pushedOut, type Obb } from "@core/flex/avoid";
 import { quickShape, type QuickShape } from "@core/flex/shapes";
 import { getParam, readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
@@ -270,6 +271,18 @@ export class Editor {
     /** Where it is shown now (the context's space). */
     shown: Mat;
     op: ReplaceFileLines | null;
+    /** An end onto a connector far off, drooping to it: rested on what's under it when let go. */
+    droop?: {
+      file: ModelFile;
+      points: PathPoint[];
+      length: number;
+      down: V3;
+      end: "start" | "end";
+      on: PartRef;
+      point: Mat;
+      /** The path arching over what is between its ends, before it droops. */
+      from: ModelFile;
+    } | null;
   } | null = null;
   /**
    * A part drag in progress: the selection as it was, the point grabbed and
@@ -1668,21 +1681,77 @@ export class Editor {
     if (!next.every((v, i) => v === clean(edit.from[i]))) {
       const point = compose(inverse(edit.ref), next).map(clean);
       const file = { ...edit.file, lines: edit.lines };
-      const shaped = { ...file, lines: reshape(file, withPoint(edit.points, edit.index, point), {}, this.flexCandidates()) };
+      const points = withPoint(edit.points, edit.index, point);
       const end = edit.index === 0 ? "start" : edit.index === edit.points.length - 1 ? "end" : null;
+      // Onto a connector far off: drooping to it, not arching (core/flex/hang.ts drooped); on release, resting on what's under it.
+      const droop = on && end ? this.droopOf(file, points) : null;
+      // The gentlest curve, arching over what is between: where it drops from when let go.
+      const arch = { ...file, lines: reshape(file, points, {}, this.flexCandidates()) };
+      edit.droop = droop && end ? { ...droop, file, end, on: on!, point, from: arch } : null;
+      const shaped = droop ? { ...file, lines: reshape(file, droop.points, {}, this.flexCandidates(), droop.length) } : arch;
       const lines = end ? attach(shaped, end, edit.ref, on, point).lines : shaped.lines;
       edit.op = new ReplaceFileLines("Move Point", edit.file.key, lines);
       edit.op.apply(this.doc);
-    }
+      this.keepEndPicked(edit, lines);
+    } else this.keepEndPicked(edit, edit.lines);
     void this.afterEdit();
+  }
+
+  /**
+   * A path of the flexible part being edited (`file`, of `points`) drooped
+   * between its ends, if they are far apart and come up out of what they are
+   * on (core/flex/hang.ts drooped): its points, the length it is to be, and
+   * which way is down (its own space). Null if it arches as it is.
+   */
+  private droopOf(file: ModelFile, points: readonly PathPoint[]): { points: PathPoint[]; length: number; down: V3 } | null {
+    const ref = this.selectedFlexible()?.ref;
+    const status = flexStatus(file);
+    if (!ref || !status) return null;
+    const toPart = compose(this.resolved().m, ref.m);
+    const down: V3 = [toPart[3], toPart[4], toPart[5]];
+    const droop = drooped(points, status.kind.freeLength ? null : status.target, down);
+    return droop ? { ...droop, down } : null;
+  }
+
+  /** The dragged point picked still, where it is in `lines` (its far end, if points were put between: drooped). */
+  private keepEndPicked(edit: NonNullable<Editor["pointDrag"]>, lines: DocLine[]) {
+    if (!this.pathPoint || edit.index !== edit.points.length - 1) return;
+    const count = readPath({ ...edit.file, lines })?.points.length ?? 0;
+    if (count > 0) this.pathPoint = { ...this.pathPoint, index: count - 1 };
   }
 
   private endPointDrag(commit: boolean) {
     const edit = this.pointDrag;
     this.pointDrag = null;
+    if (edit?.op && commit && edit.droop) {
+      // Drooped: resting on what's under it, if it can (as Hang does).
+      const { file, points, length, down, end, on, point, from } = edit.droop;
+      const flex = this.selectedFlexible();
+      const path = readPath(from);
+      if (flex && path) {
+        // (Tubing cut to length: as long as it came out.)
+        const free = flexStatus(file)?.kind.freeLength ?? false;
+        const shape = (pts: PathPoint[], got?: number) =>
+          reshape(file, pts, {}, this.flexCandidates(), free && got ? Math.max(got, length) : length);
+        const { lines, clear } = pushedOut(file, points, this.obstacleBoxes(flex.ref), this.flexRadius(file), shape, {
+          down,
+          length,
+          from: pathCurve(path),
+        });
+        // Resting on them, still as long as it is to be; else the gentlest curve, arching over them, as it was.
+        const rested = clear && this.keepsLength({ ...file, lines }) ? lines : from.lines;
+        edit.op.revert(this.doc);
+        edit.op = new ReplaceFileLines("Move Point", file.key, attach({ ...file, lines: rested }, end, edit.ref, on, point).lines);
+        edit.op.apply(this.doc);
+        this.keepEndPicked(edit, rested);
+      }
+    }
     if (!edit?.op) return this.updateSelectionBox();
     if (commit) this.history.record(edit.op);
-    else edit.op.revert(this.doc);
+    else {
+      edit.op.revert(this.doc);
+      this.keepEndPicked(edit, edit.lines);
+    }
     void this.afterEdit();
   }
 
@@ -1817,8 +1886,9 @@ export class Editor {
    * Lets the selected flexible part hang between its ends, as string or a
    * loose tube does (core/flex/hang.ts): sagging down (the model's +Y), as
    * long as the part (tubing cut to length: as the tube it counts as),
-   * resting on parts it would hang through if it can. Its points between the
-   * ends are replaced. One undo step. False, saying
+   * resting on parts it would hang through if it can (if not, it hangs
+   * through them, saying so). Its points between the ends are replaced. One
+   * undo step. False, saying
    * why, if it can't: none selected, or its ends are as far apart as it is long.
    */
   hangFlexPart(): boolean {
@@ -1838,10 +1908,20 @@ export class Editor {
     }
     this.pathPoint = null;
     // Draped over what is under it, not through it.
-    const shape = (pts: PathPoint[]) => reshape(flex.file, pts, {}, this.flexCandidates(), length);
-    // (If it can't be, it hangs through them.)
-    const { lines } = pushedOut(flex.file, points, this.obstacleBoxes(flex.ref), this.flexRadius(flex.file), shape, { down, length });
-    this.apply(new ReplaceFileLines("Hang", flex.file.key, lines));
+    // Tubing cut to length: as long as it came out resting on what's under it.
+    const free = status?.kind.freeLength ?? false;
+    const shape = (pts: PathPoint[], got?: number) =>
+      reshape(flex.file, pts, {}, this.flexCandidates(), free && got ? Math.max(got, length) : length);
+    // (If it can't be, it hangs through them, and says so.)
+    const { lines, clear } = pushedOut(flex.file, points, this.obstacleBoxes(flex.ref), this.flexRadius(flex.file), shape, {
+      down,
+      length,
+      from: pathCurve(path),
+    });
+    // Resting on them, still as long as it is to be? Else hung through them.
+    const rests = clear && this.keepsLength({ ...flex.file, lines });
+    this.apply(new ReplaceFileLines("Hang", flex.file.key, rests ? lines : shape(points)));
+    if (!rests) this.onBlocked("Hung, but through a part under it: it's too short to rest on it.");
     return true;
   }
 
@@ -1902,6 +1982,12 @@ export class Editor {
     this.pathPoint = null;
     this.apply(new ReplaceFileLines("Push Out", flex.file.key, lines));
     return true;
+  }
+
+  /** Whether a flexible part's path is as long as the part is to be (one of a length of its own), within half an LDU. */
+  private keepsLength(file: ModelFile): boolean {
+    const status = flexStatus(file);
+    return !status || status.target === null || Math.abs(status.length - status.target) <= 0.5;
   }
 
   /** The other parts' collision boxes (but hidden ones), in flexible part `ref`'s own space. */

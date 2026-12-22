@@ -10,7 +10,7 @@ import { History, ReplaceFileLines } from "@core/document/history";
 import type { DocLine, ModelFile, PartRef } from "@core/document/Document";
 import { PathCurve, frameMat, type V3 } from "@core/flex/curve";
 import { attach, attachedRefs, attachmentsOf, followed } from "@core/flex/attach";
-import { hang } from "@core/flex/hang";
+import { drooped, hang } from "@core/flex/hang";
 import { boxesOf, pushOut, pushedOut } from "@core/flex/avoid";
 import { quickShape } from "@core/flex/shapes";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
@@ -694,6 +694,25 @@ describe("hanging", () => {
     expect(p[0].m).toEqual(a.m);
     expect(new PathCurve(p).length).toBeCloseTo(80, 0);
     expect(Math.max(...p.map((x) => x.m[10]))).toBeGreaterThan(a.m[10] + 5);
+  });
+
+  it("droops between ends far apart that come up out of what they are on, rather than arching", () => {
+    // Out of a stud (its −Y up: −Y in LDraw) and into another (arriving down), 200 apart.
+    const up = { meta: { cmd: "PATH_POINT", params: [] }, m: frameMat([0, 0, 0], [0, -1, 0], [1, 0, 0]), prev: 10, next: 10 };
+    const into = (x: number) => ({ ...up, m: frameMat([x, 0, 0], [0, 1, 0], [1, 0, 0]) });
+    const d = drooped([up, into(200)], null, DOWN)!;
+    expect(d.length).toBe(240); // tubing: 10% longer, or 40 LDU, whichever is more
+    expect(d.points[0]).toBe(up);
+    expect(Math.max(...d.points.map((p) => p.m[10]))).toBeGreaterThan(20);
+    // A part of a length of its own keeps it; taut, it can't droop.
+    expect(drooped([up, into(200)], 300, DOWN)!.length).toBe(300);
+    expect(drooped([up, into(200)], 200, DOWN)).toBeNull();
+    // Near (under 100 across), or both ends sideways (out of pin holes, say): it arches as it is.
+    expect(drooped([up, into(80)], null, DOWN)).toBeNull();
+    const side = { ...up, m: frameMat([0, 0, 0], [1, 0, 0], [0, 0, 1]) };
+    expect(drooped([side, { ...side, m: frameMat([200, 0, 0], [1, 0, 0], [0, 0, 1]) }], null, DOWN)).toBeNull();
+    // Only a path of its two ends: one shaped already is left as it is.
+    expect(drooped([up, end([100, 0, 0]), into(200)], null, DOWN)).toBeNull();
   });
 
   it("can't when its ends are as far apart as it is long", () => {

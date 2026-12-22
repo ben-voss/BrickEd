@@ -121,13 +121,19 @@ export function pushedOut(
   points: readonly PathPoint[],
   boxes: readonly Obb[],
   radius: number,
-  shape: (points: PathPoint[]) => DocLine[],
-  options: { down?: V3; length?: number } = {},
+  /** The lines for these points; `length`: how long the settled chain came out (tubing cut to length may take it). */
+  shape: (points: PathPoint[], length?: number) => DocLine[],
+  options: {
+    down?: V3;
+    length?: number;
+    /** The curve the chain starts from, if not `points`' (hung: let fall from where it was). */
+    from?: PathCurve;
+  } = {},
 ): { lines: DocLine[]; clear: boolean } {
   const lines = shape(points.slice());
   const path = readPath({ ...file, lines });
   if (!path || path.points.length < 2) return { lines, clear: true };
-  const curve = pathCurve(path);
+  let curve = pathCurve(path);
   const up = options.down ? scale(options.down, -1) : undefined;
   // Only the boxes it could reach: within half its length of the middle of its ends (or of itself now).
   const length = options.length ?? curve.length;
@@ -136,6 +142,8 @@ export function pushedOut(
   const reach = Math.max(length / 2, len(sub(a, mid))) + radius + 8;
   boxes = boxes.filter((b) => len(sub(b.c, mid)) <= reach + len(b.e));
   if (clearOf(curve, boxes, radius)) return { lines, clear: true };
+  // Let fall from there: from above, it lands on the tops of parts rather than in their hollows.
+  if (options.from) curve = options.from;
 
   // Beads kept further out than the curve needs be: the curve through them cuts the corners they go round.
   const beads = settle(curve, length, boxes, radius + Math.max(1, radius / 2), options.down);
@@ -162,7 +170,7 @@ export function pushedOut(
         next: 0,
       });
     }
-    const out = shape([points[0], ...between, points[points.length - 1]]);
+    const out = shape([points[0], ...between, points[points.length - 1]], total);
     const got = readPath({ ...file, lines: out });
     if (got && clearOf(pathCurve(got), boxes, radius, up)) return { lines: out, clear: true };
   }

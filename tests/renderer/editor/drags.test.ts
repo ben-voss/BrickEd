@@ -307,12 +307,20 @@ describe("Editor path handles", () => {
     const [x, y, z] = [210 - tube.m[9], 0 - tube.m[10], 10 - tube.m[11]];
     // At the stud, arriving down into it: its -Y (the way the path goes) is +Y. Its roll (a stud is round) is
     // the twist's: still none.
-    const end = path()[1].split(" ").map(Number);
+    const end = path().at(-1)!.split(" ").map(Number);
     expect(end.slice(0, 3)).toEqual([x, y, z].map((v) => v + 0));
     expect([end[4], end[7], end[10]].map((v) => v + 0)).toEqual([0, -1, 0]);
     expect(twistLine()).toBe("0 !BRICKED TWIST [deg=0]");
     expect(path()[0]).toBe(before[0]);
     expect(h.ed.history.undoLabel).toBe("Move Point");
+    // Far off (260 across), so it droops to it rather than arching: points between, lower (+Y) than both ends.
+    const ys = path().map((p) => Number(p.split(" ")[1]));
+    expect(ys.length).toBeGreaterThan(2);
+    expect(Math.max(...ys.slice(1, -1))).toBeGreaterThan(Math.max(ys[0], ys.at(-1)!));
+    // Tubing: a little longer than the distance between its ends (10%, or 40 LDU); more if it rests on the brick's edge.
+    const chord = Math.hypot(x + 50, y, z);
+    expect(h.ed.selectionProperties()!.flex!.length).toBeGreaterThan(Math.max(chord * 1.1, chord + 40) - 0.5);
+    expect(h.ed.pathPoint?.index).toBe(ys.length - 1); // its far end still picked
     h.ed.undo();
     await h.settle();
     expect(path()).toEqual(before);
@@ -331,7 +339,7 @@ describe("Editor path handles", () => {
     drag.drag(ray([228, -100, 2], [0, 1, 0]), false);
     drag.end(true);
     await h.settle();
-    const end = path()[1].split(" ").map(Number);
+    const end = path().at(-1)!.split(" ").map(Number);
     expect(end.slice(0, 3)).toEqual([230 - tube.m[9], -10 - tube.m[10], 0 - tube.m[11]].map((v) => v + 0));
     // Arriving onto it: the way the path goes there (its -Y) is into the nozzle, -X.
     expect([end[4], end[7], end[10]].map((v) => v + 0)).toEqual([1, 0, 0]);
@@ -363,7 +371,8 @@ describe("Editor path handles", () => {
     drag.end(true);
     await h.settle();
     const end = file()
-      .lines.flatMap((l) => (l.kind === "raw" && l.text.includes("PATH_POINT") ? [l.text.match(/posOri=([^\]]*)/)![1]] : []))[1]
+      .lines.flatMap((l) => (l.kind === "raw" && l.text.includes("PATH_POINT") ? [l.text.match(/posOri=([^\]]*)/)![1]] : []))
+      .at(-1)!
       .split(" ")
       .map(Number);
     expect(end.slice(0, 3)).toEqual([190 - hose.m[9], -10 - hose.m[10], 0 - hose.m[11]].map((v) => v + 0));
@@ -381,7 +390,7 @@ describe("Editor path handles", () => {
     const file = () => h.ed.doc.files.find((x) => x.name === "14653-f1-flex-1.ldr")!;
     const attachLines = () => file().lines.flatMap((l) => (l.kind === "raw" && l.text.includes("PATH_ATTACH") ? [l.text] : []));
     expect(attachLines()).toEqual(["0 !BRICKED PATH_ATTACH [end=end] [part=3001.dat] [at=10 0 10 1 0 0 0 -1 0 0 0 -1]"]);
-    const endAt = () => path()[1].split(" ").map(Number).slice(0, 3);
+    const endAt = () => path().at(-1)!.split(" ").map(Number).slice(0, 3);
     expect(endAt()).toEqual([210 - tube.m[9], 0 - tube.m[10], 10 - tube.m[11]].map((v) => v + 0));
     const start = path()[0];
 
@@ -404,7 +413,9 @@ describe("Editor path handles", () => {
     again.ed.moveSelectionBy(2, -20);
     await again.settle();
     const f = again.ed.doc.files.find((x) => x.name === "14653-f1-flex-1.ldr")!;
-    const end = f.lines.flatMap((l) => (l.kind === "raw" && l.text.includes("PATH_POINT") ? [l.text.match(/posOri=([^\]]*)/)![1]] : []))[1];
+    const end = f.lines
+      .flatMap((l) => (l.kind === "raw" && l.text.includes("PATH_POINT") ? [l.text.match(/posOri=([^\]]*)/)![1]] : []))
+      .at(-1)!;
     expect(end.split(" ").map(Number).slice(0, 3)).toEqual([210 - tube.m[9], 0 - tube.m[10], -10 - tube.m[11]].map((v) => v + 0));
   });
 
@@ -428,9 +439,9 @@ describe("Editor path handles", () => {
     await h.settle();
     expect(path()).toEqual(before); // (no longer on it: not followed)
 
-    // Slid off (⌥): the attachment goes.
+    // Slid off (⌥): the attachment goes. (Its far end: the last point, drooped as it is to the brick.)
     h.ed.select([tube.id]);
-    drag.start(1, ray([0, -100, 0], [0, 1, 0]));
+    drag.start(path().length - 1, ray([0, -100, 0], [0, 1, 0]));
     drag.drag(ray([150, -100, 40], [0, 1, 0]), true);
     drag.end(true);
     await h.settle();
@@ -461,9 +472,22 @@ describe("Editor path handles", () => {
     expect(now[0].slice(0, 3)).toEqual(before[0].split(" ").map(Number).slice(0, 3));
     expect(Math.max(...now.map((p) => p[1]))).toBeGreaterThan(y0 + 10); // down (+Y)
     expect(h.ed.selectionProperties()!.flex!.length).toBeCloseTo(100, 0);
+    expect(blocked).toHaveBeenCalledTimes(1); // (nothing under it)
     h.ed.undo();
     await h.settle();
     expect(path()).toEqual(before);
+
+    // A brick across where it hangs, wider than its ends are apart: it can't rest on it, so it hangs through, saying so.
+    h.ed.select([]);
+    h.viewer.pickResult = null;
+    h.viewer.planePoint = new Vector3(tube.m[9] + x0 - 20, tube.m[10] - 10, tube.m[11] + z0);
+    await h.ed.addPartAt("3001.dat", 4, 1, 1);
+    await h.settle();
+    h.ed.select([tube.id]);
+    expect(h.ed.hangFlexPart()).toBe(true);
+    await h.settle();
+    expect(h.ed.history.undoLabel).toBe("Hang");
+    expect(blocked).toHaveBeenLastCalledWith("Hung, but through a part under it: it's too short to rest on it.");
   });
 
   it("pushes a tube out of a brick it runs through (Properties' Push Out), one undo step", async () => {
@@ -596,7 +620,7 @@ describe("Editor path handles", () => {
     const attached = () =>
       h.ed.doc.files.find((x) => x.name === "14653-f1-flex-1.ldr")!.lines.some((l) => l.kind === "raw" && l.text.includes("PATH_ATTACH"));
     expect(attached()).toBe(true);
-    expect(h.ed.pathPoint?.index).toBe(1); // (dragged: picked)
+    expect(h.ed.pathPoint?.index).toBe(path().length - 1); // (dragged: picked, its far end still, drooped as it is)
     // Turned about the way it goes (−Y there: into the stud): still on it.
     h.ed.rotate(0, 1, 0);
     await h.settle();
@@ -604,7 +628,6 @@ describe("Editor path handles", () => {
     h.ed.nudge(1, 0);
     await h.settle();
     expect(attached()).toBe(false);
-    expect(path().length).toBe(2);
   });
 
   it("twists the tube by turning an end about the way it goes (the gizmo's ring round it): one undo step", async () => {

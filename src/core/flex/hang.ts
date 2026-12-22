@@ -111,3 +111,36 @@ const tidy = (v: number) => {
   const r = Math.round(v * 1e4) / 1e4;
   return Object.is(r, -0) ? 0 : r;
 };
+
+/** Ends at least this far apart across (LDU) droop rather than arch (see drooped). */
+export const DROOP_SPAN = 100;
+/** Tubing cut to length, drooped: this much longer than the distance between its ends (a share, and at least so many LDU). */
+const SLACK_SHARE = 0.1;
+const SLACK_MIN = 40;
+
+/**
+ * A path of just its two ends, far apart across (DROOP_SPAN) with at least
+ * one coming up out of what it is on, drooped between them as a loose part
+ * does, rather than the tall arch the gentlest curve makes there: hung
+ * (see hang), `length` long (a fixed-length part's), or for tubing cut to
+ * length (null) a little longer than the distance between its ends; and
+ * that length. Null if it isn't such a path, or it can't droop (taut).
+ */
+export function drooped(points: readonly PathPoint[], length: number | null, down: V3): { points: PathPoint[]; length: number } | null {
+  if (points.length !== 2) return null;
+  const g = unit(down);
+  const up = scale(g, -1);
+  const a = positionOf(points[0].m);
+  const b = positionOf(points[1].m);
+  const chord = sub(b, a);
+  const span = len(sub(chord, scale(up, dot(chord, up))));
+  if (span < DROOP_SPAN) return null;
+  // Leaving its start upwards (its −Y), or arriving at its end downwards: coming up out of what it is on.
+  const leaves: V3 = [-points[0].m[1], -points[0].m[4], -points[0].m[7]];
+  const arrives: V3 = [-points[1].m[1], -points[1].m[4], -points[1].m[7]];
+  if (dot(leaves, up) < 0.5 && dot(arrives, up) > -0.5) return null;
+  const d = len(chord);
+  const l = length ?? Math.max(d * (1 + SLACK_SHARE), d + SLACK_MIN);
+  const hung = hang(points, l, down);
+  return hung ? { points: hung, length: l } : null;
+}
