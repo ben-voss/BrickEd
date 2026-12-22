@@ -74,7 +74,7 @@ import { Obstacles, type Solid } from "@core/ldraw/collision";
 import { clipboardText, filesUsedBy, planPaste, readClipboard, wouldContainItself } from "@core/document/clipboard";
 import { flatten } from "@core/document/flatten";
 import { PathCurve } from "@core/flex/curve";
-import { flexStatus, newPathFile, reshape, shownPart, withKind, type Candidate, type FlexStatus } from "@core/flex/pathFile";
+import { flexStatus, freeFlexName, newPathFile, reshape, shownPart, withKind, type Candidate, type FlexStatus } from "@core/flex/pathFile";
 import { flexKindOf } from "@core/flex/families";
 import { withPoint } from "@core/flex/generate";
 import { readPath, type PathPoint } from "@core/flex/ldcadPath";
@@ -1910,11 +1910,7 @@ export class Editor {
 
   /** A name for a new flexible part's path subfile: "<part>-flex-<n>.ldr", not yet in the document. */
   private newFlexName(part: string): string {
-    const base = partNumber(part).toLowerCase();
-    for (let n = 1; ; n++) {
-      const name = `${base}-flex-${n}.ldr`;
-      if (!findFile(this.doc, name)) return name;
-    }
+    return freeFlexName(partNumber(part), new Set(this.doc.files.map((f) => f.key)));
   }
 
   /** Where new and pasted parts snap to: the grid's lattice, or (snapping off) nearly anywhere. */

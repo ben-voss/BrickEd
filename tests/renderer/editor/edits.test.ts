@@ -182,6 +182,44 @@ describe("Editor clipboard", () => {
     expect(await from.ed.paste(text, null)).toBe(0);
   });
 
+  it("gives each flexible part pasted a path file of its own, in this document and another", async () => {
+    const h = await open(ldr(at(1, 200, 0, 0, "3001.dat")));
+    h.viewer.descriptions["14653-f1.dat"] = "Technic Pneumatic Tube  5L";
+    await h.ed.addPartAt("14653-f1.dat", 4, 1, 1);
+    await h.settle();
+    const tube = h.refs().at(-1)!;
+    expect(tube.file).toBe("14653-f1-flex-1.ldr");
+    h.ed.select([tube.id]);
+    const text = h.ed.copySelection()!;
+    // Pasted twice: two new files, copies of the first, each used once.
+    await h.ed.paste(text, null);
+    await h.ed.paste(text, null);
+    await h.settle();
+    const flex = h.refs().filter((r) => r.file.includes("-flex-"));
+    expect(flex.map((r) => r.file)).toEqual(["14653-f1-flex-1.ldr", "14653-f1-flex-2.ldr", "14653-f1-flex-3.ldr"]);
+    const fileOf = (name: string) => h.ed.doc.files.find((f) => f.name === name)!;
+    const body = (name: string) =>
+      fileOf(name)
+        .lines.filter((l) => l.kind === "raw" && !/^0 Name:/.test(l.text))
+        .map((l) => (l.kind === "raw" ? l.text : ""));
+    expect(body("14653-f1-flex-2.ldr")).toEqual(body("14653-f1-flex-1.ldr"));
+    expect(fileOf("14653-f1-flex-3.ldr").lines).toContainEqual({ kind: "raw", text: "0 Name: 14653-f1-flex-3.ldr" });
+    // Its generated parts have ids of their own (each copy is a separate thing).
+    const ids = h.ed.doc.files.flatMap((f) => f.lines.flatMap((l) => (l.kind === "ref" ? [l.id] : [])));
+    expect(new Set(ids).size).toBe(ids.length);
+    // Undo takes the paste's file with it.
+    h.ed.undo();
+    await h.settle();
+    expect(h.ed.doc.files.map((f) => f.name)).not.toContain("14653-f1-flex-3.ldr");
+    expect(h.ed.partsList("model").find((p) => p.part === "14653-f1.dat")?.count).toBe(2);
+
+    // Into another document: a file of its own there too, and nothing else.
+    const to = await open(TWO);
+    expect(await to.ed.paste(text, null)).toBe(1);
+    expect(to.ed.doc.files.map((f) => f.name)).toEqual(["model.mpd", "14653-f1-flex-1.ldr"]);
+    expect(to.refs().at(-1)!.file).toBe("14653-f1-flex-1.ldr");
+  });
+
   it("adds another copy of a submodel", async () => {
     const h = await open(WHEELS);
     expect(await h.ed.addSubmodelCopy("wheel.ldr")).toBe(true);

@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MIT
 
 import { normaliseName } from "../ldraw/parse";
-import { findFile, mainFile, refsOf, type LdrDocument, type ModelFile, type PartRef } from "./Document";
+import { findFile, isFlexibleFile, mainFile, refsOf, type LdrDocument, type ModelFile, type PartRef } from "./Document";
+import { copyPathFile, freeFlexName } from "../flex/pathFile";
 import type { NewRef } from "./history";
 import { formatRef, parseDocument, writeDocument } from "./io";
 import { freeName } from "./submodels";
@@ -121,7 +122,10 @@ export function planPaste(doc: LdrDocument, content: ClipboardContent, docId: st
   const taken = new Set(doc.files.map((f) => f.key));
   const renamed = new Map<string, string>(); // clipboard key -> new name
   const added: ModelFile[] = [];
+  // Files a pasted submodel uses (a flexible part in one goes as it is; see below for the rest).
+  const nested = new Set(content.files.flatMap((f) => refsOf(f).map((r) => normaliseName(r.file))));
   for (const f of content.files) {
+    if (isFlexibleFile(f) && !nested.has(f.key)) continue;
     const own = findFile(doc, f.key);
     if (own && (content.source === docId || contentOf(own).join("\n") === contentOf(f).join("\n"))) continue;
     if (own) {
@@ -147,5 +151,17 @@ export function planPaste(doc: LdrDocument, content: ClipboardContent, docId: st
       }),
     };
   });
-  return { refs: content.refs.map((r) => ({ ...r, file: rename(r.file) })), files, renamed };
+  // A flexible part is shaped on its own: each one pasted gets a path subfile of its own (a copy), not
+  // the one it was copied from, which it would share (shaping one would shape both). Inside a submodel
+  // pasted, it stays as it is: every copy of a submodel is meant to be alike.
+  const clipboardFiles = new Map(content.files.map((f) => [f.key, f]));
+  const refs = content.refs.map((r) => {
+    const f = clipboardFiles.get(normaliseName(r.file));
+    if (!f || !isFlexibleFile(f)) return { ...r, file: rename(r.file) };
+    const name = freeFlexName(f.name, taken);
+    taken.add(normaliseName(name));
+    files.push(copyPathFile(f, name));
+    return { ...r, file: name };
+  });
+  return { refs, files, renamed };
 }

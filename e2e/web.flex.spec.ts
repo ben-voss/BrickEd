@@ -255,3 +255,39 @@ test("a tube dragged in from the Parts panel and shaped survives undo, redo, sav
   await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
   expect(errors).toEqual([]);
 });
+
+test.describe("copy and paste", () => {
+  test.use({ permissions: ["clipboard-read", "clipboard-write"] });
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+
+  test("a pasted tube is shaped on its own: the one copied stays as it was", async ({ page }) => {
+    const errors = await openModel(page, "pyramid4");
+    const box = (await page.locator(".viewport canvas").boundingBox())!;
+    await editor(page, `e.addPartAt("14653-f1.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+    await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+    const lines = (name: string) =>
+      editor(
+        page,
+        `e.doc.files.find((f) => f.name === ${JSON.stringify(name)}).lines.filter((l) => l.kind === "raw" && l.text.includes("PATH_POINT")).map((l) => l.text)`,
+      );
+    const original = await lines("14653-f1-flex-1.ldr");
+
+    await page.keyboard.press(`${mod}+c`);
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.85);
+    await page.keyboard.press(`${mod}+v`);
+    await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Paste Part");
+    expect(await editor(page, `e.selectedRefs().map((r) => r.file)`)).toEqual(["14653-f1-flex-2.ldr"]);
+    expect(await lines("14653-f1-flex-2.ldr")).toEqual(original);
+
+    // Shape the copy (selected): the first stays straight.
+    await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+    await drag(page, await editor(page, `e.viewer.pathHandleOnScreen(1)`), {
+      clientX: box.x + box.width * 0.5,
+      clientY: box.y + box.height * 0.33,
+    });
+    await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+    expect(await lines("14653-f1-flex-2.ldr")).not.toEqual(original);
+    expect(await lines("14653-f1-flex-1.ldr")).toEqual(original);
+    expect(errors).toEqual([]);
+  });
+});

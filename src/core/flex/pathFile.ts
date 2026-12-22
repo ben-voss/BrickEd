@@ -7,7 +7,7 @@
  * library part, and the part a path subfile counts as.
  */
 
-import { findFile, isFlexibleFile, type DocLine, type LdrDocument, type ModelFile } from "../document/Document";
+import { findFile, isFlexibleFile, newRefId, type DocLine, type LdrDocument, type ModelFile } from "../document/Document";
 import { normaliseName } from "../ldraw/parse";
 import { PathCurve } from "./curve";
 import { fitCurve, kindOfPath, lengthMargin, targetLength } from "./autoCurve";
@@ -185,4 +185,34 @@ export function withKind(file: ModelFile, kind: FlexKind, options: GenerateOptio
   const old = path ? kindOfPath(path) : null;
   if (!path || !old || old.family !== kind.family) return null;
   return reshape(relabel(file, old, kind), path.points, options);
+}
+
+/**
+ * A name for a new path subfile: `<base>-flex-<n>.ldr`, the first n whose
+ * name isn't in `taken` (normalised names). `base` is a part number, or the
+ * name of a path subfile to copy (its own "-flex-<n>" left off).
+ */
+export function freeFlexName(base: string, taken: ReadonlySet<string>): string {
+  const stem = base
+    .replace(/\.(ldr|dat|mpd)$/i, "")
+    .replace(/-flex-\d+$/i, "")
+    .toLowerCase();
+  for (let n = 1; ; n++) {
+    const name = `${stem}-flex-${n}.ldr`;
+    if (!taken.has(normaliseName(name))) return name;
+  }
+}
+
+/** A copy of a path subfile named `name`: its own name line, and new ids for its generated parts. */
+export function copyPathFile(file: ModelFile, name: string): ModelFile {
+  return {
+    ...file,
+    name,
+    key: normaliseName(name),
+    header: `0 FILE ${name}`,
+    lines: file.lines.map((l): DocLine => {
+      if (l.kind === "ref") return { ...l, id: newRefId() };
+      return /^\s*0\s+Name:/i.test(l.text) ? { kind: "raw", text: `0 Name: ${name}` } : l;
+    }),
+  };
 }
