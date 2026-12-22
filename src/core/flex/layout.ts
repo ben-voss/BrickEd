@@ -26,7 +26,7 @@ import { compose, inverse } from "../ldraw/matrix";
 import { frameMat, type V3 } from "./curve";
 import { CONTENT, type FlexKind } from "./families";
 import { regenerate, type GenerateOptions } from "./generate";
-import { formatMeta, formatMm, formatOri, formatPosOri, type PathMeta, type PathPoint } from "./ldcadPath";
+import { formatFill, formatMeta, formatMm, formatOri, formatPosOri, num, type PathMeta, type PathPoint } from "./ldcadPath";
 
 /** How a library part made of links lies, in its own space. */
 export interface LinkLayout {
@@ -48,16 +48,22 @@ export interface LinkLayout {
   end: Mat;
   /** Everything else, as placed in the library part: the caps, by the end they are nearer. */
   caps: { group: "start" | "end"; part: string; color: number; m: Mat }[];
+  /**
+   * A filler between the links (a cable between its bars), or none: a piece
+   * one LDU long along its Y, stretched over each bare stretch of the path;
+   * `linkLen` is each link's own length along the path.
+   */
+  fill: { part: string; color: number; ori: Mat; linkLen: number } | null;
 }
 
 /**
  * Library parts that may be made of links (by description): only these are
  * read for a layout, so a plate with a row of studs isn't taken for a hose.
  */
-export const LINK_PART_NAMES = /ribbed hose|string braided|hose flexible|axle flexible/i;
+export const LINK_PART_NAMES = /ribbed hose|string braided|hose flexible|axle flexible|cable flexible/i;
 
 /** The path's length: the run's. */
-export const layoutLength = (l: LinkLayout) => l.spacing * l.count;
+export const layoutLength = (l: LinkLayout) => Math.round(l.spacing * l.count * 1e6) / 1e6;
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -69,18 +75,32 @@ const column = (m: Mat, i: number): V3 => [m[i], m[3 + i], m[6 + i]];
 /** The fewest links a run needs to count as one. */
 const MIN_LINKS = 3;
 
+type Ref = Pick<PartRef, "file" | "color" | "m">;
+
+/** Stretched pieces shorter than this along their Y aren't a cable's middle. */
+const MIN_STRETCH = 8;
+/** A stretched middle is laid in pieces about this long (LDU), to follow a bend. */
+const TILE_STEP = 4;
+
 /**
  * How a library part (its references) lies as links, or null if it isn't
- * a run of at least three identical links evenly spaced in a line.
+ * made of them: a run of at least three identical links evenly spaced in a
+ * line (with, between them, a stretched filler if it has one), or else one
+ * long stretched piece (a cable) between its ends.
  */
-export function analyseLinks(part: string, description: string, refs: readonly Pick<PartRef, "file" | "color" | "m">[]): LinkLayout | null {
+export function analyseLinks(part: string, description: string, refs: readonly Ref[]): LinkLayout | null {
+  return runLayout(part, description, refs) ?? stretchedLayout(part, description, refs);
+}
+
+/** A run of identical links evenly spaced in a line, and a filler between them if there is one. */
+function runLayout(part: string, description: string, refs: readonly Ref[]): LinkLayout | null {
   // Group by part, colour and turn (to 4 decimals).
-  const groups = new Map<string, Pick<PartRef, "file" | "color" | "m">[]>();
+  const groups = new Map<string, Ref[]>();
   for (const r of refs) {
     const key = [normaliseName(r.file), r.color, ...r.m.slice(0, 9).map((v) => Math.round(v * 1e4))].join(" ");
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
-  let best: { run: Pick<PartRef, "file" | "color" | "m">[]; u: V3; spacing: number } | null = null;
+  let best: { run: Ref[]; u: V3; spacing: number } | null = null;
   for (const group of groups.values()) {
     if (group.length < MIN_LINKS || (best && group.length <= best.run.length)) continue;
     const run = evenRun(group);
@@ -96,44 +116,107 @@ export function analyseLinks(part: string, description: string, refs: readonly P
   const stretch = len(y);
   const tile = Math.abs(stretch - spacing) < spacing * 0.01 && stretch > 1.01 && dot(y, u) > 0;
   const startAt: V3 = tile ? pos(first.m) : sub(pos(first.m), scale(u, spacing / 2));
-  const endAt: V3 = tile
-    ? [last.m[9] + u[0] * spacing, last.m[10] + u[1] * spacing, last.m[11] + u[2] * spacing]
-    : [last.m[9] + (u[0] * spacing) / 2, last.m[10] + (u[1] * spacing) / 2, last.m[11] + (u[2] * spacing) / 2];
-  // The frames' X: the link's own X (or Z) square to the run, so the links keep their roll.
-  const across = [column(r, 0), column(r, 2), [1, 0, 0] as V3, [0, 1, 0] as V3]
-    .map((c) => sub(c, scale(u, dot(c, u))))
-    .find((c) => len(c) > 1e-6)!;
-  const x = scale(across, 1 / len(across));
-  const start = frameMat(startAt, u, x);
-  const end = frameMat(endAt, u, x);
-  // The link in the frame: its turn relative to the frame's (a tile's stretch taken out: the path stretches it).
-  const rot = (m: Mat) => [...m.slice(0, 9), 0, 0, 0];
-  const ori = compose(inverse(rot(start)), rot(r));
-  if (tile) for (const i of [1, 4, 7]) ori[i] /= stretch;
-  const inRun = new Set(run);
-  const middle = (dot(startAt, u) + dot(endAt, u)) / 2;
-  const caps = refs
-    .filter((x) => !inRun.has(x))
-    .map((c) => ({
-      group: (dot(pos(c.m), u) < middle ? "start" : "end") as "start" | "end",
-      part: c.file,
-      color: c.color,
-      m: c.m.slice(),
-    }));
+  const endAt: V3 = tile ? add(pos(last.m), scale(u, spacing)) : add(pos(last.m), scale(u, spacing / 2));
+  const { start, end, inFrame } = frames(startAt, endAt, u, r);
+  const ori = inFrame(r, tile ? stretch : 1);
+
+  // A filler: pieces of one other part stretched along the run, within it (not with rigid links that tile).
+  const from = dot(startAt, u) - 0.01;
+  const to = dot(endAt, u) + 0.01;
+  const stretched = tile
+    ? []
+    : refs.filter((x) => {
+        const fy = column(x.m, 1);
+        const l = len(fy);
+        const a = dot(pos(x.m), u);
+        return !run.includes(x) && l > 1.01 && dot(fy, u) > l * 0.999 && a >= from && a + l <= to;
+      });
+  const fillPart = mostCommon(stretched.map((x) => normaliseName(x.file)));
+  const fillers = stretched.filter((x) => normaliseName(x.file) === fillPart);
+  const gap = Math.max(0, ...fillers.map((x) => len(column(x.m, 1))));
+  const fill = fillers.length
+    ? { part: fillers[0].file, color: fillers[0].color, ori: inFrame(fillers[0].m, len(column(fillers[0].m, 1))), linkLen: spacing - gap }
+    : null;
+
+  const taken = new Set<Ref>([...run, ...fillers]);
   return {
     part: normaliseName(part),
     description,
     link: first.file,
     color: first.color,
-    ori: ori.map((v) => Math.round(v * 1e6) / 1e6 || 0),
+    ori,
     tile,
     spacing,
     count: run.length,
     start,
     end,
-    caps,
+    caps: capsOf(refs, taken, startAt, endAt, u),
+    fill,
   };
 }
+
+/** One long piece stretched along its Y (a cable) between the ends: laid in short stretched pieces. */
+function stretchedLayout(part: string, description: string, refs: readonly Ref[]): LinkLayout | null {
+  const longest = refs.reduce<Ref | null>((b, x) => (!b || len(column(x.m, 1)) > len(column(b.m, 1)) ? x : b), null);
+  const l = longest ? len(column(longest.m, 1)) : 0;
+  if (!longest || l < MIN_STRETCH) return null;
+  const u = scale(column(longest.m, 1), 1 / l);
+  const startAt = pos(longest.m);
+  const endAt = add(startAt, column(longest.m, 1));
+  const { start, end, inFrame } = frames(startAt, endAt, u, longest.m);
+  const count = Math.max(1, Math.round(l / TILE_STEP));
+  return {
+    part: normaliseName(part),
+    description,
+    link: longest.file,
+    color: longest.color,
+    ori: inFrame(longest.m, l),
+    tile: true,
+    spacing: l / count,
+    count,
+    start,
+    end,
+    caps: capsOf(refs, new Set([longest]), startAt, endAt, u),
+    fill: null,
+  };
+}
+
+/**
+ * The path's end frames, from `startAt` to `endAt` along `u`, their X from
+ * `like`'s own X (or Z) square to the run so its pieces keep their roll; and
+ * a piece's turn in those frames (its stretch along Y, if any, taken out).
+ */
+function frames(startAt: V3, endAt: V3, u: V3, like: Mat) {
+  const across = [column(like, 0), column(like, 2), [1, 0, 0] as V3, [0, 1, 0] as V3]
+    .map((c) => sub(c, scale(u, dot(c, u))))
+    .find((c) => len(c) > 1e-6)!;
+  const x = scale(across, 1 / len(across));
+  const start = frameMat(startAt, u, x);
+  const end = frameMat(endAt, u, x);
+  const rot = (m: Mat) => [...m.slice(0, 9), 0, 0, 0];
+  const inFrame = (m: Mat, stretch: number): Mat => {
+    const o = compose(inverse(rot(start)), rot(m));
+    for (const i of [1, 4, 7]) o[i] /= stretch;
+    return o.map((v) => Math.round(v * 1e6) / 1e6 || 0);
+  };
+  return { start, end, inFrame };
+}
+
+/** The pieces not `taken`, as caps of the end they are nearer. */
+function capsOf(refs: readonly Ref[], taken: ReadonlySet<Ref>, startAt: V3, endAt: V3, u: V3): LinkLayout["caps"] {
+  const middle = (dot(startAt, u) + dot(endAt, u)) / 2;
+  return refs
+    .filter((x) => !taken.has(x))
+    .map((c) => ({ group: dot(pos(c.m), u) < middle ? "start" : "end", part: c.file, color: c.color, m: c.m.slice() }));
+}
+
+function mostCommon(xs: readonly string[]): string | null {
+  const n = new Map<string, number>();
+  for (const x of xs) n.set(x, (n.get(x) ?? 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
+const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 
 /** The direction and step of a group of links if they are evenly spaced in a line, else null. */
 function evenRun(group: readonly Pick<PartRef, "m">[]): { u: V3; spacing: number } | null {
@@ -220,6 +303,21 @@ export function pathFileFromLayout(l: LinkLayout, name: string, options: Generat
       raw(familyLine(kind.family)),
       raw(formatMeta(CONTENT)),
       raw(formatMeta(skinOf(l))),
+      ...(l.fill
+        ? [
+            raw(
+              formatFill({
+                cmd: "FLEX_FILL",
+                params: [
+                  ["part", l.fill.part],
+                  ["color", String(l.fill.color)],
+                  ["ori", formatOri(l.fill.ori)],
+                  ["linkLen", num(l.fill.linkLen)],
+                ],
+              }),
+            ),
+          ]
+        : []),
       raw(
         formatMeta({
           cmd: "PATH_LENGTH",

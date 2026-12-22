@@ -146,9 +146,22 @@ export interface FlexPath {
   generated: number;
   /** The family BrickEd made it for (its `0 !BRICKED FLEX [family=…]` line), or null. */
   family: string | null;
+  /**
+   * BrickEd's filler (its `0 !BRICKED FLEX_FILL` line), or null: a piece
+   * stretched over every stretch of the path its skin's links leave bare
+   * (a cable between its bars). Keys: part, color, ori, linkLen (LDU: each
+   * link's length along the path).
+   */
+  fill: PathMeta | null;
 }
 
 const BRICKED_FAMILY = /^0\s+!BRICKED\s+FLEX\b.*\[family=([^\]]*)\]/i;
+const BRICKED_FILL = /^0\s+!BRICKED\s+FLEX_FILL\b(.*)$/i;
+
+/** A `0 !BRICKED FLEX_FILL` line for a filler. */
+export function formatFill(fill: PathMeta): string {
+  return `0 !BRICKED FLEX_FILL${fill.params.map(([k, v]) => ` [${k}=${v}]`).join("")}`;
+}
 
 const IDENTITY_MAT = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 
@@ -166,14 +179,25 @@ export function isPathFile(file: ModelFile): boolean {
 /** A path subfile's header, or null if the file isn't one. Lines after GENERATED are not read. */
 export function readPath(file: ModelFile): FlexPath | null {
   let content: PathMeta | null = null;
-  const out: Omit<FlexPath, "content"> = { points: [], caps: [], anchors: [], skins: [], lengths: [], generated: -1, family: null };
+  const out: Omit<FlexPath, "content"> = {
+    points: [],
+    caps: [],
+    anchors: [],
+    skins: [],
+    lengths: [],
+    generated: -1,
+    family: null,
+    fill: null,
+  };
   for (let i = 0; i < file.lines.length; i++) {
     const line = file.lines[i];
     if (line.kind !== "raw") continue;
     const meta = parseMeta(line.text);
     if (!meta) {
       const family = BRICKED_FAMILY.exec(line.text.trim());
-      if (family && out.generated < 0) out.family = family[1].trim();
+      if (family) out.family = family[1].trim();
+      const fill = BRICKED_FILL.exec(line.text.trim());
+      if (fill) out.fill = { cmd: "FLEX_FILL", params: [...fill[1].matchAll(PARAM)].map((p) => [p[1].trim(), p[2].trim()]) };
       continue;
     }
     if (meta.cmd === "GENERATED") {

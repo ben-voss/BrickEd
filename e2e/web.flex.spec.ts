@@ -331,3 +331,35 @@ test("a ribbed hose, read from the library part: the same pieces straight, its l
   expect(await editor(page, `e.selectionProperties().file`)).not.toBe("71944.dat");
   expect(errors).toEqual([]);
 });
+
+for (const [part, links] of [
+  ["2630.dat", "2630k02.dat"],
+  ["27965.dat", "27965k02.dat"],
+] as const) {
+  test(`cable ${part}, read from the library part: its length kept bent, the same pieces`, async ({ page }) => {
+    const errors = await openModel(page, "pyramid4");
+    const box = (await page.locator(".viewport canvas").boundingBox())!;
+    await editor(page, `e.addPartAt("${part}", 0, ${box.x + box.width * 0.75}, ${box.y + box.height * 0.9})`);
+    await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+    expect(await editor(page, `e.selectionProperties().file`)).toBe(part);
+    expect(await editor(page, `e.selectionProperties().flex.kind.family`)).toBe(`links:${links}`);
+    await expect(page.getByTestId("flex-status")).toContainText("Path 360 LDU long; the part is 360 LDU.");
+    const count = () =>
+      editor(
+        page,
+        `e.doc.files.find((f) => f.name === "${part.replace(".dat", "-flex-1.ldr")}").lines.filter((l) => l.kind === "ref" && l.file === "${links}").length`,
+      );
+    const straight = await count();
+    expect(straight).toBeGreaterThan(0);
+
+    // Bent up onto the model: the same length, no warning.
+    const ends = (await editor(page, `[e.viewer.pathHandleOnScreen(0), e.viewer.pathHandleOnScreen(1)]`)) as Point[];
+    const end = ends.find((p) => p && p.clientX > box.x && p.clientX < box.x + box.width && p.clientY < box.y + box.height)!;
+    await drag(page, end, { clientX: box.x + box.width * 0.5, clientY: box.y + box.height * 0.33 });
+    await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+    expect(await editor(page, `e.selectionProperties().flex.length`)).toBeCloseTo(360, 1);
+    await expect(page.getByTestId("flex-too-short")).toHaveCount(0);
+    expect(await count()).toBe(straight);
+    expect(errors).toEqual([]);
+  });
+}

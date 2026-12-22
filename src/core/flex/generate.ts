@@ -110,6 +110,8 @@ export function generate(path: FlexPath, options: GenerateOptions = {}): { refs:
   });
 
   let s = startExtra;
+  /** Where the rigid links went (distance along the path), for the filler. */
+  const linkAt: number[] = [];
   for (const { skin, count, size } of laid) {
     const part = getParam(skin, "donPart");
     if (!part) {
@@ -141,6 +143,7 @@ export function generate(path: FlexPath, options: GenerateOptions = {}): { refs:
         frame = frameMat(place === "refsstat" ? pa.p : mid(pa.p, pb.p), t, pa.x);
         yScale = (l > 1e-9 ? l : size) / own;
       } else {
+        linkAt.push(place === "refsstat" ? a : (a + b) / 2);
         frame = curve.frame(place === "refsstat" ? a : (a + b) / 2);
         yScale = donY / own;
       }
@@ -152,8 +155,53 @@ export function generate(path: FlexPath, options: GenerateOptions = {}): { refs:
     }
     s += count * size;
   }
+  if (path.fill) refs.push(...filled(curve, path.fill, linkAt, startExtra, total - endExtra));
   return { refs, length: total };
 }
+
+/** Longest piece of filler laid along a bend (LDU): short enough to follow it. */
+const FILL_STEP = 4;
+
+/**
+ * The filler (see FlexPath.fill) over the stretches of the path from
+ * `from` to `to` that the links (at `linkAt`, each linkLen long) leave bare:
+ * stretched over each one's chord, as one piece where it is straight, else
+ * in pieces of at most FILL_STEP.
+ */
+function filled(curve: PathCurve, fill: PathMeta, linkAt: readonly number[], from: number, to: number): GeneratedRef[] {
+  const part = getParam(fill, "part");
+  if (!part) return [];
+  const color = numberParam(fill, "color", 16);
+  const ori = matrixParam(fill, "ori") ?? IDENTITY;
+  const half = numberParam(fill, "linkLen", 0) / 2;
+  const gaps: [number, number][] = [];
+  let at = from;
+  for (const m of [...linkAt].sort((a, b) => a - b)) {
+    if (m - half > at + 1e-6) gaps.push([at, m - half]);
+    at = Math.max(at, m + half);
+  }
+  if (to > at + 1e-6) gaps.push([at, to]);
+  const out: GeneratedRef[] = [];
+  for (const [a, b] of gaps) {
+    const pa = curve.sample(a).p;
+    const pb = curve.sample(b).p;
+    const pm = curve.sample((a + b) / 2).p;
+    const straight = Math.hypot(...sub3(mid(pa, pb), pm)) < 0.01;
+    const n = straight ? 1 : Math.max(1, Math.ceil((b - a) / FILL_STEP));
+    for (let k = 0; k < n; k++) {
+      const qa = curve.sample(a + ((b - a) * k) / n);
+      const qb = curve.sample(a + ((b - a) * (k + 1)) / n);
+      const chord = sub3(qb.p, qa.p);
+      const l = Math.hypot(...chord);
+      if (l < 1e-9) continue;
+      const frame = frameMat(qa.p, [chord[0] / l, chord[1] / l, chord[2] / l], qa.x);
+      out.push({ color, m: compose(frame, compose(stretchY(l), ori)), file: part });
+    }
+  }
+  return out;
+}
+
+const sub3 = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 
 const mid = (a: V3, b: V3): V3 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
 
