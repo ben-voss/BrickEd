@@ -54,6 +54,16 @@ export interface LinkLayout {
    * `linkLen` is each link's own length along the path.
    */
   fill: { part: string; color: number; ori: Mat; linkLen: number } | null;
+  /**
+   * The run in two halves, or null: after `count` links, a gap, then the
+   * second half's links turned another way (the 8.5L hoses' tube 751: two
+   * mirrored halves of ribs, a centre piece between them). Its `centre` is
+   * the piece in the gap (placed `at` LDU into it), if there is one.
+   */
+  split: { ori: Mat; count: number; gap: number; centre: { part: string; color: number; ori: Mat; at: number } | null } | null;
+  /** How far the path goes on past the links at each end, to an end section on its line (a split run only; else 0). */
+  startExtra: number;
+  endExtra: number;
 }
 
 /**
@@ -62,8 +72,8 @@ export interface LinkLayout {
  */
 export const LINK_PART_NAMES = /ribbed hose|string braided|hose flexible|axle flexible|cable flexible/i;
 
-/** The path's length: the run's. */
-export const layoutLength = (l: LinkLayout) => Math.round(l.spacing * l.count * 1e6) / 1e6;
+/** The path's length: from end to end (the run's, and for a split run its end sections' too). */
+export const layoutLength = (l: LinkLayout) => Math.round(len(sub(pos(l.end), pos(l.start))) * 1e6) / 1e6;
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -99,16 +109,16 @@ export function analyseLinks(part: string, description: string, refs: readonly R
  * with separate end pieces, as 30527c01: ends 757 and 760, tube 30527). Of
  * its references whose own (in `subRefs`, by normalised name) make a run,
  * the one with the most links; its pieces placed as it places them (colour
- * 16 taking its colour). Null if none of them does (or does with only some
- * of its links: two halves mirrored, as the 8.5L hoses' 751).
+ * 16 taking its colour). Null if none of them does (with all its links).
  */
 export function withTubeExpanded(refs: readonly Ref[], subRefs: ReadonlyMap<string, readonly Ref[]>): Ref[] | null {
   let best: { ref: Ref; inner: readonly Ref[]; count: number } | null = null;
   for (const r of refs) {
     const inner = subRefs.get(normaliseName(r.file));
     const run = inner ? runLayout(r.file, "", inner) : null;
-    // All its links in the run: not half of them (751, the 8.5L hoses' tube: two mirrored halves, see the plan's 6.10b).
-    const all = run && inner ? inner.filter((x) => normaliseName(x.file) === normaliseName(run.link)).length === run.count : false;
+    // All its links in the run (both halves of a split one), not some of them.
+    const links = run ? run.count + (run.split?.count ?? 0) : 0;
+    const all = run && inner ? inner.filter((x) => normaliseName(x.file) === normaliseName(run.link)).length === links : false;
     if (inner && run && all && (!best || run.count > best.count)) best = { ref: r, inner, count: run.count };
   }
   if (!best) return null;
@@ -131,30 +141,61 @@ function runLayout(part: string, description: string, refs: readonly Ref[]): Lin
     if (run) best = { run: group.slice().sort((a, b) => dot(pos(a.m), run.u) - dot(pos(b.m), run.u)), ...run };
   }
   if (!best) return null;
-  const { run, u, spacing } = best;
-  const first = run[0];
-  const last = run[run.length - 1];
-  const r = first.m;
+  const { u, spacing } = best;
   // A tile: stretched along the run, one step long, from where it is placed onwards.
-  const y = column(r, 1);
+  const y = column(best.run[0].m, 1);
   const stretch = len(y);
   const tile = Math.abs(stretch - spacing) < spacing * 0.01 && stretch > 1.01 && dot(y, u) > 0;
+  const other = tile ? null : otherHalf(groups, best.run, u, spacing);
+  // A split run: its halves in order along u.
+  const [run, second] = other && dot(pos(other[0].m), u) < dot(pos(best.run[0].m), u) ? [other, best.run] : [best.run, other];
+  const first = run[0];
+  const last = (second ?? run)[(second ?? run).length - 1];
+  const r = first.m;
   const startAt: V3 = tile ? pos(first.m) : sub(pos(first.m), scale(u, spacing / 2));
   const endAt: V3 = tile ? add(pos(last.m), scale(u, spacing)) : add(pos(last.m), scale(u, spacing / 2));
-  const { start, end, inFrame } = frames(startAt, endAt, u, r);
-  const ori = inFrame(r, tile ? stretch : 1);
 
-  // A filler: pieces of one other part stretched along the run, within it (not with rigid links that tile).
+  // Between the halves of a split run: the gap, and the piece on the run's line in it.
+  const halves = new Set<Ref>([...run, ...(second ?? [])]);
+  const onLine = (x: Ref) => len(sub(sub(pos(x.m), pos(first.m)), scale(u, dot(sub(pos(x.m), pos(first.m)), u)))) < 0.01;
+  const gapFrom = dot(pos(run[run.length - 1].m), u) + spacing / 2;
+  const gapTo = second ? dot(pos(second[0].m), u) - spacing / 2 : gapFrom;
+  const inGap = second ? refs.filter((x) => !halves.has(x) && onLine(x) && dot(pos(x.m), u) > gapFrom && dot(pos(x.m), u) < gapTo) : [];
+  const centre = inGap.length === 1 ? inGap[0] : null;
+  // A split run's ends go on to the end sections on its line just past its links, if there are.
+  const beyond = (at: V3, sign: number) => {
+    const d = dot(at, u);
+    const near = refs
+      .filter((x) => second && !halves.has(x) && x !== centre && onLine(x))
+      .map((x) => sign * (dot(pos(x.m), u) - d))
+      .filter((e) => e > 0.01 && e <= MAX_EXTRA * spacing);
+    return near.length ? Math.min(...near) : 0;
+  };
+  const startExtra = beyond(startAt, -1);
+  const endExtra = beyond(endAt, 1);
+  const { start, end, inFrame } = frames(sub(startAt, scale(u, startExtra)), add(endAt, scale(u, endExtra)), u, r);
+  const ori = inFrame(r, tile ? stretch : 1);
+  const split = second
+    ? {
+        ori: inFrame(second[0].m, 1),
+        count: second.length,
+        gap: gapTo - gapFrom,
+        centre: centre ? { part: centre.file, color: centre.color, ori: inFrame(centre.m, 1), at: dot(pos(centre.m), u) - gapFrom } : null,
+      }
+    : null;
+
+  // A filler: pieces of one other part stretched along the run, within it (not with rigid links that tile, nor a split run).
   const from = dot(startAt, u) - 0.01;
   const to = dot(endAt, u) + 0.01;
-  const stretched = tile
-    ? []
-    : refs.filter((x) => {
-        const fy = column(x.m, 1);
-        const l = len(fy);
-        const a = dot(pos(x.m), u);
-        return !run.includes(x) && l > 1.01 && dot(fy, u) > l * 0.999 && a >= from && a + l <= to;
-      });
+  const stretched =
+    tile || second
+      ? []
+      : refs.filter((x) => {
+          const fy = column(x.m, 1);
+          const l = len(fy);
+          const a = dot(pos(x.m), u);
+          return !run.includes(x) && l > 1.01 && dot(fy, u) > l * 0.999 && a >= from && a + l <= to;
+        });
   const fillPart = mostCommon(stretched.map((x) => normaliseName(x.file)));
   const fillers = stretched.filter((x) => normaliseName(x.file) === fillPart);
   const gap = Math.max(0, ...fillers.map((x) => len(column(x.m, 1))));
@@ -162,7 +203,7 @@ function runLayout(part: string, description: string, refs: readonly Ref[]): Lin
     ? { part: fillers[0].file, color: fillers[0].color, ori: inFrame(fillers[0].m, len(column(fillers[0].m, 1))), linkLen: spacing - gap }
     : null;
 
-  const taken = new Set<Ref>([...run, ...fillers]);
+  const taken = new Set<Ref>([...halves, ...fillers, ...(centre ? [centre] : [])]);
   return {
     part: normaliseName(part),
     description,
@@ -176,7 +217,43 @@ function runLayout(part: string, description: string, refs: readonly Ref[]): Lin
     end,
     caps: capsOf(refs, taken, startAt, endAt, u),
     fill,
+    split,
+    startExtra,
+    endExtra,
   };
+}
+
+/** A split run's end sections are at most this many steps past its links. */
+const MAX_EXTRA = 4;
+/** Nor are its halves more than this many steps apart. */
+const MAX_GAP = 4;
+
+/**
+ * The other half of a run split in two (see LinkLayout.split), or null:
+ * another group of the same link and colour, turned another way, evenly
+ * spaced as `run` is on the same line, wholly past one end of it with a gap
+ * (of under MAX_GAP steps) between.
+ */
+function otherHalf(groups: ReadonlyMap<string, Ref[]>, run: readonly Ref[], u: V3, spacing: number): Ref[] | null {
+  const name = normaliseName(run[0].file);
+  const along = (x: Ref) => dot(pos(x.m), u);
+  const lo = Math.min(...run.map(along));
+  const hi = Math.max(...run.map(along));
+  const o = pos(run[0].m);
+  const offLine = (x: Ref) => len(sub(sub(pos(x.m), o), scale(u, dot(sub(pos(x.m), o), u)))) > 0.01;
+  let best: Ref[] | null = null;
+  for (const group of groups.values()) {
+    if (group === run || group.length < MIN_LINKS || normaliseName(group[0].file) !== name || group[0].color !== run[0].color) continue;
+    const even = evenRun(group);
+    if (!even || Math.abs(Math.abs(dot(even.u, u)) - 1) > 1e-6 || Math.abs(even.spacing - spacing) > spacing * 0.005) continue;
+    if (group.some(offLine)) continue;
+    const gLo = Math.min(...group.map(along));
+    const gHi = Math.max(...group.map(along));
+    const gap = gLo > hi ? gLo - hi : lo - gHi;
+    if (gap <= spacing * 1.005 || gap > MAX_GAP * spacing) continue;
+    if (!best || group.length > best.length) best = group.slice().sort((a, b) => along(a) - along(b));
+  }
+  return best;
 }
 
 /** One long piece stretched along its Y (a cable) between the ends: laid in short stretched pieces. */
@@ -202,6 +279,9 @@ function stretchedLayout(part: string, description: string, refs: readonly Ref[]
     end,
     caps: capsOf(refs, new Set([longest]), startAt, endAt, u),
     fill: null,
+    split: null,
+    startExtra: 0,
+    endExtra: 0,
   };
 }
 
@@ -284,24 +364,49 @@ export function kindOfLayout(l: LinkLayout): FlexKind {
 
 /** The `!BRICKED FLEX` line naming a path file's family. */
 export const familyLine = (family: string) => `0 !BRICKED FLEX [family=${family}]`;
-/** The skin of a part made of links: one link per step (as many as fit: the length is kept by the curve). */
-function skinOf(l: LinkLayout): PathMeta {
+/**
+ * The skins of a part made of links: one link per step (as many as fit: the
+ * length is kept by the curve). A split run: its first half, a segment the
+ * gap's length with its centre piece (if any), and the second half, each so
+ * many links.
+ */
+function skinsOf(l: LinkLayout): PathMeta[] {
+  if (!l.split) return [skinOf(l.link, l.color, l.ori, l.tile, l.spacing, 0)];
+  const { split } = l;
+  const c = split.centre;
+  return [
+    skinOf(l.link, l.color, l.ori, false, l.spacing, l.count),
+    // The centre piece at its place in the gap: at the gap's middle, moved along (the frame's Y is against the travel).
+    c
+      ? skinOf(c.part, c.color, c.ori, false, split.gap, 1, split.gap / 2 - c.at)
+      : {
+          cmd: "PATH_SKIN",
+          params: [
+            ["segSize", formatMm(split.gap)],
+            ["segsCnt", "1"],
+          ],
+        },
+    skinOf(l.link, l.color, split.ori, false, l.spacing, split.count),
+  ];
+}
+
+function skinOf(part: string, color: number, ori: Mat, tile: boolean, spacing: number, count: number, yOfs = 0): PathMeta {
   return {
     cmd: "PATH_SKIN",
     params: [
-      ["donCol", String(l.color)],
-      ["donOri", formatOri(l.ori)],
-      ["donPart", l.link],
+      ["donCol", String(color)],
+      ["donOri", formatOri(ori)],
+      ["donPart", part],
       ["donYSize", formatMm(1)],
       ["donCen", "partCen"],
-      ["donCenYOfs", "0"],
-      ["donFinScale", l.tile ? "fitDon2Seg" : "none"],
-      ["donPlace", l.tile ? "refsStat" : "refsDyn"],
+      ["donCenYOfs", num(Math.round(yOfs * 1e6) / 1e6 || 0)],
+      ["donFinScale", tile ? "fitDon2Seg" : "none"],
+      ["donPlace", tile ? "refsStat" : "refsDyn"],
       ["donYAlign", "0"],
       ["donInline", "false"],
-      ["segSize", formatMm(l.spacing)],
+      ["segSize", formatMm(spacing)],
       ["segSizeTol", "0%"],
-      ["segsCnt", "0"],
+      ["segsCnt", String(count)],
       ["segsGrp", "0"],
       ["segsMaxMerge", "1"],
       ["segsMrgAng", "0"],
@@ -326,7 +431,7 @@ export function pathFileFromLayout(l: LinkLayout, name: string, options: Generat
       raw("0 !KEYWORDS flexible"),
       raw(familyLine(kind.family)),
       raw(formatMeta(CONTENT)),
-      raw(formatMeta(skinOf(l))),
+      ...skinsOf(l).map((s) => raw(formatMeta(s))),
       ...(l.fill
         ? [
             raw(
@@ -363,6 +468,9 @@ export function pathFileFromLayout(l: LinkLayout, name: string, options: Generat
     prev: length / 3,
     next: length / 3,
   });
+  // The way on past the links to the end sections (a split run) is the first cap of that end's.
+  const firstOf = (g: "start" | "end") => l.caps.find((c) => c.group === g);
+  const extra = (c: LinkLayout["caps"][number]) => (c === firstOf("start") ? l.startExtra : c === firstOf("end") ? l.endExtra : 0);
   const caps: PathMeta[] = l.caps.map((c) => ({
     cmd: "PATH_CAP",
     params: [
@@ -370,7 +478,7 @@ export function pathFileFromLayout(l: LinkLayout, name: string, options: Generat
       ["color", String(c.color)],
       ["posOri", formatPosOri(c.m)],
       ["part", c.part],
-      ["extraLen", "0"],
+      ["extraLen", extra(c) ? formatMm(extra(c)) : "0"],
     ],
   }));
   return { ...header, lines: regenerate(header, [point(l.start), point(l.end)], caps, options) };

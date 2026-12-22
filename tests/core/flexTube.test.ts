@@ -58,8 +58,23 @@ describe("flexible parts whose run of links is one level down (a tube between se
       expect(pieces(f.lines.filter((x): x is PartRef => x.kind === "ref"))).toEqual(pieces(want));
     });
 
-  it("the 8.5L hoses are not read so (yet): their tube's links are two mirrored halves", async () => {
-    const { refs, sub } = await oneLevelDown("73590a.dat");
-    expect(withTubeExpanded(refs, sub)).toBeNull();
-  });
+  for (const part of ["73590a.dat", "73590ap01.dat", "73590b.dat", "73590bp01.dat"])
+    it(`${part} (8.5L hose): its tube 751's ribs two mirrored halves with a centre piece; 140 LDU end to end; straight, the library part`, async () => {
+      const { refs, sub } = await oneLevelDown(part);
+      const l = analyseLinks(part, "Hose Flexible 8.5L", withTubeExpanded(refs, sub)!)!;
+      expect(l.link.toLowerCase()).toBe("754.dat");
+      expect([l.count, l.split?.count]).toEqual([25, 25]);
+      expect(l.spacing).toBeCloseTo(2.56, 6);
+      expect(normaliseName(l.split!.centre!.part)).toBe("756.dat");
+      expect(l.split!.gap).toBeCloseTo(4.56, 6);
+      // From end section to end section (755s, 140 apart), not just the ribs.
+      expect(layoutLength(l)).toBe(140);
+      expect([l.startExtra, l.endExtra].map((e) => Math.round(e * 1e6) / 1e6)).toEqual([3.72, 3.72]);
+      const tube = refs.find((r) => normaliseName(r.file) === "751.dat")!;
+      const want = refs.flatMap((r) =>
+        r === tube ? sub.get("751.dat")!.map((x) => ({ ...x, color: x.color === 16 ? r.color : x.color, m: compose(r.m, x.m) })) : [r],
+      );
+      const f = pathFileFromLayout(l, "73590a-flex-1.ldr");
+      expect(pieces(f.lines.filter((x): x is PartRef => x.kind === "ref"))).toEqual(pieces(want));
+    });
 });

@@ -798,3 +798,36 @@ test("a 12L flexible hose (its links in its tube subpart) is a flexible part: th
   expect(await count("30527k02.dat")).toBe(33);
   expect(errors).toEqual([]);
 });
+
+test("an 8.5L flexible hose (its tube two mirrored halves of ribs) is a flexible part 140 LDU long, its pieces kept bent", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("73590a.dat", 0, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  expect(await editor(page, `e.selectionProperties().file`)).toBe("73590a.dat");
+  expect(await editor(page, `e.selectionProperties().flex.kind.family`)).toBe("links:754.dat");
+  // End to end, between its end sections.
+  expect(await editor(page, `e.selectionProperties().flex.length`)).toBeCloseTo(140, 3);
+  const count = (file: string) =>
+    editor(
+      page,
+      `e.doc.files.find((f) => f.name === "73590a-flex-1.ldr").lines.filter((l) => l.kind === "ref" && l.file.toLowerCase() === "${file}").length`,
+    );
+  const counts = async () => Promise.all(["754.dat", "756.dat", "755.dat", "752.dat"].map(count));
+  expect(await counts()).toEqual([50, 1, 2, 2]);
+  const listed = await editor(page, `e.partsList("model").filter((p) => p.part.startsWith("73590"))`);
+  expect(listed.map((p: { part: string; count: number }) => [p.part, p.count])).toEqual([["73590a.dat", 1]]);
+
+  // An end slid nearer (⌥, free): bent, the same length and pieces.
+  const [h0, h1] = (await editor(page, `[e.viewer.pathHandleOnScreen(0), e.viewer.pathHandleOnScreen(1)]`)) as Point[];
+  await page.keyboard.down("Alt");
+  await drag(page, h1, { clientX: (h0.clientX + h1.clientX) / 2, clientY: h1.clientY - 30 });
+  await page.keyboard.up("Alt");
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  expect(await editor(page, `e.selectionProperties().flex.length`)).toBeCloseTo(140, 1);
+  await expect(page.getByTestId("flex-too-short")).toHaveCount(0);
+  expect(await counts()).toEqual([50, 1, 2, 2]);
+  expect(errors).toEqual([]);
+});

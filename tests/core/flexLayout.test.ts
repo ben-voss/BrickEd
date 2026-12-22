@@ -68,6 +68,23 @@ function plainCable(): Ref[] {
   ];
 }
 
+/**
+ * A run in two halves (as an 8.5L hose's tube): ribs every 2 along X, the
+ * first half turned back, a centre piece in a gap `gap` steps wide, an end
+ * section 3 past each end rib.
+ */
+function twoHalves(n: number, gap = 2): Ref[] {
+  const back = [0, -1, 0, -1, 0, 0, 0, 0, -1];
+  const on = [0, 1, 0, 1, 0, 0, 0, 0, 1];
+  const out: Ref[] = [];
+  const a = -(gap / 2) * 2 - (n - 1) * 2;
+  for (let i = 0; i < n; i++) out.push(ref("rib.dat", a + 2 * i, 0, back));
+  out.push(ref("centre.dat", 0.5, 0, on));
+  for (let i = 0; i < n; i++) out.push(ref("rib.dat", -a - 2 * (n - 1) + 2 * i, 0, on));
+  out.push(ref("endsec.dat", a - 3, 0, on), ref("endsec.dat", -a + 3, 0, back));
+  return out;
+}
+
 const generated = (f: ModelFile) => f.lines.filter((l): l is PartRef => l.kind === "ref");
 /** The pieces as placed, sorted, to compare with a library part's. */
 const pieces = (refs: readonly Ref[]) =>
@@ -137,6 +154,50 @@ describe("flexible parts made of links, read from the library part", () => {
     expect(xs[0]).toBeCloseTo(-176, 6);
     expect(xs[89]).toBeCloseTo(180, 6);
     expect(cable.every((r) => Math.abs(r.m[1] + 4) < 1e-9 && r.m[10] === 0)).toBe(true); // each 4 long, heading -X
+  });
+
+  it("a run in two halves turned apart, a centre piece between: end section to end section; bent, each piece in its place along it", () => {
+    const base = twoHalves(6);
+    const l = analyseLinks("h.dat", "Hose Flexible", base)!;
+    expect([l.count, l.split?.count, l.split?.gap]).toEqual([6, 6, 2]);
+    expect(l.split!.centre!.part).toBe("centre.dat");
+    // From end section to end section: 2 past the end ribs' steps, 6 steps, the gap, 6 steps, 2.
+    expect(layoutLength(l)).toBe(30);
+    const f = pathFileFromLayout(l, "h-flex-1.ldr");
+    expect(pieces(generated(f))).toEqual(pieces(base));
+
+    // Bent in a quarter turn: the halves either side of the centre, each rib turned as its half is.
+    const points = readPath(f)!.points;
+    const bent = { ...f, lines: reshape(f, withPoint(points, 1, frameMat([-15 + 19.1, -19.1, 0], [0, -1, 0], [1, 0, 0]))) };
+    const curve = new PathCurve(readPath(bent)!.points);
+    expect(curve.length).toBeCloseTo(30, 0);
+    const refs = generated(bent);
+    const nearest = (r: PartRef) => {
+      let best = 0;
+      for (let s = 0; s <= curve.length; s += 0.05) {
+        const p = curve.sample(s).p;
+        const q = curve.sample(best).p;
+        if (Math.hypot(p[0] - r.m[9], p[1] - r.m[10]) < Math.hypot(q[0] - r.m[9], q[1] - r.m[10])) best = s;
+      }
+      return best;
+    };
+    const centre = nearest(refs.find((r) => r.file === "centre.dat")!);
+    const ribs = refs.filter((r) => r.file === "rib.dat");
+    expect(ribs).toHaveLength(12);
+    for (const r of ribs) {
+      const s = nearest(r);
+      // Its own Y as its half has it: back against the travel in the first half, on with it in the second.
+      const t = curve.sample(s).t;
+      const y = [r.m[1], r.m[4], r.m[7]];
+      expect(Math.sign(y[0] * t[0] + y[1] * t[1] + y[2] * t[2])).toBe(s < centre ? -1 : 1);
+    }
+  });
+
+  it("two runs of a link far apart aren't one in two halves", () => {
+    const far = twoHalves(6, 10);
+    const l = analyseLinks("h.dat", "Hose Flexible", far)!;
+    expect(l.split).toBeNull();
+    expect(l.count).toBe(6);
   });
 
   it("isn't fooled by parts that aren't a run of links", () => {
