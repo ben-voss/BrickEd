@@ -11,7 +11,7 @@ import type { ModelFile, PartRef } from "@core/document/Document";
 import { PathCurve, frameMat, type V3 } from "@core/flex/curve";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { regenerate, withPoint } from "@core/flex/generate";
-import { formatMeta, headerLines, isPathFile, parseMeta, readPath, unitParam, withTwist } from "@core/flex/ldcadPath";
+import { circleParam, formatMeta, headerLines, isPathFile, parseMeta, readPath, unitParam, withTwist } from "@core/flex/ldcadPath";
 import {
   countedPart,
   countedTube,
@@ -477,5 +477,126 @@ describe("twist", () => {
     const f = doc.files.find((x) => isPathFile(x))!;
     const lines = reshape(f, pointsOf(f));
     expect(readPath({ ...f, lines })!.twist).toBeNull();
+  });
+});
+
+describe("circle points", () => {
+  const ID = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  // Heading +X: the point's -Y is +X.
+  const heading = (p: V3) => ({ m: frameMat(p, [1, 0, 0], [0, 0, 1]), prev: 20, next: 20 });
+  const circle = (p: V3, r: number, cw: boolean, plane: "xy" | "zy" = "xy") => ({
+    m: [...ID, ...p],
+    prev: 20,
+    next: 20,
+    circle: { r, plane, cw },
+  });
+  const samples = (c: PathCurve, n = 400) => Array.from({ length: n + 1 }, (_, k) => c.sample((c.length * k) / n));
+  /** The sharpest turn between neighbouring samples (radians): small where the curve has no corner. */
+  const sharpest = (c: PathCurve) => {
+    const q = samples(c, 2000);
+    let worst = 0;
+    for (let k = 1; k < q.length; k++) {
+      const d = q[k - 1].t[0] * q[k].t[0] + q[k - 1].t[1] * q[k].t[1] + q[k - 1].t[2] * q[k].t[2];
+      worst = Math.max(worst, Math.acos(Math.min(1, d)));
+    }
+    return worst;
+  };
+
+  it("reads LDCad's circle point parameters, with its defaults", () => {
+    const meta = (text: string) => parseMeta(text)!;
+    expect(circleParam(meta("0 !LDCAD PATH_POINT [type=circle] [posOri=0 0 0 1 0 0 0 1 0 0 0 1] [cirR=12] [cirDir=zyCCW]"))).toEqual({
+      r: 12,
+      plane: "zy",
+      cw: false,
+    });
+    expect(circleParam(meta("0 !LDCAD PATH_POINT [type=circle] [posOri=0 0 0 1 0 0 0 1 0 0 0 1]"))).toEqual({
+      r: 25,
+      plane: "xy",
+      cw: true,
+    });
+    expect(circleParam(meta("0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 1 0 0 0 1 0 0 0 1] [cirR=12]"))).toBeNull();
+  });
+
+  it("passes a circle it only touches on its way (the way round it goes)", () => {
+    // Along y = 20, over a circle of radius 20 at the origin: going +X there is clockwise about +Z.
+    const c = new PathCurve([heading([-60, 20, 0]), circle([0, 0, 0], 20, true), heading([60, 20, 0])]);
+    expect(c.length).toBeCloseTo(120, 3);
+    for (const q of samples(c)) expect(q.p[1]).toBeCloseTo(20, 6);
+  });
+
+  it("goes round under a circle the other way round, on it from where it touches to where it leaves", () => {
+    const c = new PathCurve([heading([-60, 20, 0]), circle([0, 0, 0], 20, false), heading([60, 20, 0])]);
+    const q = samples(c);
+    // Round under it: through (0, -20), not inside it, and on it for over half a turn.
+    const dist = (p: V3) => Math.hypot(p[0], p[1]);
+    expect(Math.min(...q.map((x) => Math.hypot(x.p[0], x.p[1] + 20)))).toBeLessThan(0.5);
+    // (The curve in from the start, heading +X, bends onto the line touching it: it may graze it by a hair.)
+    expect(Math.min(...q.map((x) => dist(x.p)))).toBeGreaterThan(20 - 0.05);
+    // Onto it where the line from the start touches it, (-12, -16), and off it towards the end at (12, -16).
+    const near = (p: V3) => Math.min(...q.map((x) => Math.hypot(x.p[0] - p[0], x.p[1] - p[1])));
+    expect(near([-12, -16, 0])).toBeLessThan(0.5);
+    expect(near([12, -16, 0])).toBeLessThan(0.5);
+    for (const x of q) expect(x.p[2]).toBeCloseTo(0, 6);
+    expect(sharpest(c)).toBeLessThan(0.05); // no corners where it joins the circle
+  });
+
+  it("runs straight from circle to circle, touching both (a belt round two pulleys)", () => {
+    const c = new PathCurve([heading([-60, 20, 0]), circle([0, 0, 0], 20, false), circle([100, 0, 0], 10, false), heading([160, 20, 0])]);
+    // Reaching the second circle: on it, going along it (square to its radius).
+    const at = c.sample(c.pointAt[2]);
+    const r: V3 = [at.p[0] - 100, at.p[1], at.p[2]];
+    expect(Math.hypot(...r)).toBeCloseTo(10, 4);
+    expect(r[0] * at.t[0] + r[1] * at.t[1] + r[2] * at.t[2]).toBeCloseTo(0, 4);
+    // Leaving the first: the straight run from it is a line touching both.
+    const before = c.sample(c.pointAt[2] - 30);
+    const line: V3 = [at.p[0] - before.p[0], at.p[1] - before.p[1], at.p[2] - before.p[2]];
+    const l = Math.hypot(...line);
+    expect(line[0] / l).toBeCloseTo(at.t[0], 4);
+    expect(line[1] / l).toBeCloseTo(at.t[1], 4);
+    expect(sharpest(c)).toBeLessThan(0.05);
+  });
+
+  it("looped round two pulleys, is a belt: as long as one, and back where it started", () => {
+    const c = new PathCurve([circle([0, 0, 0], 20, false), circle([100, 0, 0], 10, false)], undefined, true);
+    // An open belt: two straight runs and the arcs round each pulley.
+    const beta = Math.asin(10 / 100);
+    const belt = 2 * Math.sqrt(100 * 100 - 10 * 10) + 20 * (Math.PI + 2 * beta) + 10 * (Math.PI - 2 * beta);
+    expect(c.length).toBeCloseTo(belt, 0);
+    const [a, b] = [c.sample(0), c.sample(c.length)];
+    expect(close(a.p, b.p)).toBe(true);
+    expect(close(a.t, b.t)).toBe(true);
+    expect(sharpest(c)).toBeLessThan(0.06);
+  });
+
+  it("goes round a circle in its ZY plane when it says so", () => {
+    // The circle's plane is its local ZY: turned so that is the world's XY (local Z along world X, local X along -Z).
+    const m = [0, 0, 1, 0, 1, 0, -1, 0, 0, 0, 0, 0];
+    const c = new PathCurve([
+      heading([-60, 20, 0]),
+      { m, prev: 20, next: 20, circle: { r: 20, plane: "zy" as const, cw: false } },
+      heading([60, 20, 0]),
+    ]);
+    for (const q of samples(c)) expect(q.p[2]).toBeCloseTo(0, 6);
+    expect(c.length).toBeGreaterThan(120 + 20);
+  });
+
+  it("is kept through a file: read, reshaped, written", () => {
+    const f = newPathFile(kind("14653-f1", "Pneumatic Tube 5L"), "tube-1.ldr");
+    const [a, b] = readPath(f)!.points;
+    const wheel = {
+      meta: parseMeta("0 !LDCAD PATH_POINT [type=circle] [cirR=16] [cirDir=xyCCW] [prevYRoll=0]")!,
+      m: [...ID, 0, 30, 0],
+      prev: 20,
+      next: 20,
+      circle: { r: 16, plane: "xy" as const, cw: false },
+    };
+    const lines = regenerate(f, [a, wheel, b]);
+    const again = readPath({ ...f, lines })!;
+    expect(again.points[1].circle).toEqual({ r: 16, plane: "xy", cw: false });
+    expect(lines.some((l) => l.kind === "raw" && /\[type=circle\] \[cirR=16\] \[cirDir=xyCCW\] \[prevYRoll=0\]/.test(l.text))).toBe(true);
+    // Its generated tube goes round the circle: longer than straight past it.
+    expect(new PathCurve(again.points).length).toBeGreaterThan(100);
+    const reshaped = readPath({ ...f, lines: reshape({ ...f, lines }, again.points) })!;
+    expect(reshaped.points[1].m).toEqual(wheel.m);
   });
 });

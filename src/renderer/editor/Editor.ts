@@ -73,7 +73,6 @@ import { snapToStuds, socketsOf, type Placing } from "@core/ldraw/studSnap";
 import { Obstacles, type Solid } from "@core/ldraw/collision";
 import { clipboardText, filesUsedBy, planPaste, readClipboard, wouldContainItself } from "@core/document/clipboard";
 import { flatten } from "@core/document/flatten";
-import { PathCurve } from "@core/flex/curve";
 import {
   flexStatus,
   freeFlexName,
@@ -88,7 +87,7 @@ import {
 import { kindOfPath } from "@core/flex/autoCurve";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, type LinkLayout } from "@core/flex/layout";
-import { withPoint } from "@core/flex/generate";
+import { pathCurve, withPoint } from "@core/flex/generate";
 import { readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
@@ -1368,7 +1367,7 @@ export class Editor {
     const points = path.points.map((p) => place([p.m[9], p.m[10], p.m[11]]));
     if (this.pathPoint && this.pathPoint.index >= points.length) this.pathPoint = null;
     // The curve itself, every 4 LDU or so; red when the part is too short for it.
-    const curve = new PathCurve(path.points);
+    const curve = pathCurve(path);
     const n = Math.max(2, Math.ceil(curve.length / 4));
     const line = Array.from({ length: n + 1 }, (_, k) => place(curve.sample((curve.length * k) / n).p));
     this.viewer.setPathHandles(points, this.pathPoint?.index ?? null, line, flexStatus(flex.file)?.tooShort ?? false);
@@ -1384,7 +1383,7 @@ export class Editor {
     const path = flex ? readPath(flex.file) : null;
     if (!flex || !path || path.points.length < 2) return false;
     const local = transformPoint(inverse(compose(this.resolved().m, flex.ref.m)), at.toArray());
-    const curve = new PathCurve(path.points);
+    const curve = pathCurve(path);
     // The nearest place on the curve (to about 1 LDU), not right on a point.
     let best = 0;
     let bestD = Infinity;

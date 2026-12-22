@@ -68,9 +68,15 @@ const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 const stretchY = (k: number): Mat => [1, 0, 0, 0, k, 0, 0, 0, 1, 0, 0, 0];
 const translateY = (d: number): Mat => [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, d, 0];
 
+/** A path's curve: its points, its twist (if it has one), looped if its CONTENT line says so. */
+export function pathCurve(path: FlexPath): PathCurve {
+  const looped = (getParam(path.content, "looped") ?? "").toLowerCase() === "true";
+  return new PathCurve(path.points, twistRadians(path), looped);
+}
+
 /** The parts of a path: its caps, then its skins' segments, in order along it. */
 export function generate(path: FlexPath, options: GenerateOptions = {}): { refs: GeneratedRef[]; length: number } {
-  const curve = new PathCurve(path.points, twistRadians(path));
+  const curve = pathCurve(path);
   const total = curve.length;
   const refs: GeneratedRef[] = [];
 

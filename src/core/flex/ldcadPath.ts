@@ -27,6 +27,7 @@
  */
 
 import type { DocLine, Mat, ModelFile } from "../document/Document";
+import type { CircleGuide } from "./curve";
 
 /** One `[key=value]` parameter, as written. */
 export type Param = [key: string, value: string];
@@ -131,6 +132,22 @@ export interface PathPoint {
   /** Handle lengths behind and ahead (LDU). */
   prev: number;
   next: number;
+  /** A circle point's circle (`[type=circle]`: cirR, cirDir), else null. */
+  circle?: CircleGuide | null;
+}
+
+/**
+ * A point's circle, from its `[type=circle] [cirR=…] [cirDir=…]` (LDCad's
+ * defaults: radius 25, xyCW), or null if it isn't a circle point.
+ */
+export function circleParam(meta: PathMeta): CircleGuide | null {
+  if ((getParam(meta, "type") ?? "").toLowerCase() !== "circle") return null;
+  const dir = (getParam(meta, "cirDir") ?? "xyCW").toLowerCase();
+  return {
+    r: unitParam(meta, "cirR", 25),
+    plane: dir.startsWith("zy") ? "zy" : "xy",
+    cw: !dir.endsWith("ccw"),
+  };
 }
 
 /** A path subfile's header, read. */
@@ -241,6 +258,7 @@ export function readPath(file: ModelFile): FlexPath | null {
         m: matrixParam(meta, "posOri") ?? IDENTITY_MAT.slice(),
         prev: numberParam(meta, "prevCPDist", 25),
         next: numberParam(meta, "nextCPDist", 25),
+        circle: circleParam(meta),
       });
     } else if (meta.cmd === "PATH_CAP") out.caps.push(meta);
     else if (meta.cmd === "PATH_ANCHOR") out.anchors.push(meta);

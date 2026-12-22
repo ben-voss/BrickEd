@@ -393,3 +393,49 @@ test("a cable twisted in Properties: a whole turn leaves its ends as they were a
   expect(await middle()).toEqual(straight);
   expect(errors).toEqual([]);
 });
+
+/** A rubber band as LDCad would write one: a looped path round two circle points (pulleys), lying level. */
+const BAND = [
+  "0 FILE main.ldr",
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 0 0 -40 0 1 0 0 0 1 0 0 0 1 band-1.ldr",
+  "0 NOFILE",
+  "0 FILE band-1.ldr",
+  "0 Rubber band",
+  "0 !LDCAD CONTENT [type=path] [looped=true]",
+  "0 !LDCAD PATH_POINT [type=circle] [posOri=-40 0 0 1 0 0 0 0 1 0 -1 0] [cirR=30] [cirDir=xyCCW]",
+  "0 !LDCAD PATH_POINT [type=circle] [posOri=60 0 0 1 0 0 0 0 1 0 -1 0] [cirR=15] [cirDir=xyCCW]",
+  "0 !LDCAD PATH_SKIN [donCol=16] [donOri=1 0 0 0 1 0 0 0 1] [donPart=4-4cyli.dat] [donYSize=1] [donFinScale=fitDon2Seg] [donPlace=refsStat] [segSize=4] [segsCnt=0]",
+  "0 !LDCAD GENERATED [generator=test]",
+  "0 NOFILE",
+  "",
+].join("\n");
+
+test("a rubber band round two circle points: a pulley moved, the band goes round both again; one undo step", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Open…" }).click();
+  await (await chooser).setFiles({ name: "belt.mpd", mimeType: "text/plain", buffer: Buffer.from(BAND) });
+  await expect.poll(() => editor(page, `e.doc.files.map((f) => f.name).join(" ")`)).toBe("main.ldr band-1.ldr");
+  // Loaded (its parts' geometry), so it takes the pointer.
+  await page.waitForFunction(`!document.querySelector(".overlay") && !!window.brickedStore.editor.lastSync`);
+  const pieces = () => editor(page, `e.doc.files[1].lines.filter((l) => l.kind === "ref").length`);
+  expect(await pieces()).toBe(0); // as written: none generated
+
+  await editor(page, `e.select([e.doc.files[0].lines.filter((l) => l.kind === "ref")[1].id])`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(0)`)).not.toBeNull();
+  const h = (await editor(page, `e.viewer.pathHandleOnScreen(0)`)) as Point;
+  await drag(page, h, { clientX: h.clientX + 40, clientY: h.clientY + 40 });
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  // Made again round both: about 290-350 LDU of band, in pieces of about 4.
+  expect(await pieces()).toBeGreaterThan(60);
+  const header = await editor(page, `e.doc.files[1].lines.filter((l) => l.kind === "raw").map((l) => l.text).join("\\n")`);
+  expect(header).toContain("[looped=true]");
+  expect(header).toMatch(/\[type=circle\][^\n]*\[cirR=30\] \[cirDir=xyCCW\]/);
+  expect(header).toMatch(/\[type=circle\][^\n]*\[cirR=15\] \[cirDir=xyCCW\]/);
+
+  await editor(page, `e.undo()`);
+  await expect.poll(pieces).toBe(0);
+  expect(errors).toEqual([]);
+});

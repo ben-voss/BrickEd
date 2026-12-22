@@ -13,7 +13,7 @@ import type { Mat } from "../document/Document";
 import { PathCurve, frameMat, positionOf, yAxisOf } from "./curve";
 import { fitCurve, kindOfPath, lengthMargin, targetLength } from "./autoCurve";
 import { CONTENT, capsFor, flexKindOf, lengthFor, skinFor, straightPoints, type FlexFamilyId, type FlexKind } from "./families";
-import { regenerate, type GenerateOptions } from "./generate";
+import { pathCurve, regenerate, type GenerateOptions } from "./generate";
 import { formatMeta, getParam, parseMeta, readPath, unitParam, withTwist, type FlexPath, type PathMeta, type PathPoint } from "./ldcadPath";
 
 /** A new path subfile named `name` for `kind`, straight, as the library's part is. */
@@ -50,7 +50,7 @@ export function countedPart(file: ModelFile): string | null {
   const named = path.lengths.filter((l) => getParam(l, "partName"));
   if (named.length === 0) return null;
   if (named.length === 1) return normaliseName(getParam(named[0], "partName")!);
-  const length = new PathCurve(path.points).length;
+  const length = pathCurve(path).length;
   let best: PathMeta = named[0];
   let bestGap = Infinity;
   for (const l of named) {
@@ -114,13 +114,14 @@ export function twistOf(path: FlexPath): number {
  * The points with the rolls a twist of `deg` degrees gives them (each one's
  * frame as the twisted curve's there), so the file says the same to a
  * program that reads only the points (LDCad: as long as no segment rolls
- * half a turn or more). The first point is as it was.
+ * half a turn or more). The first point, and any circle point, is as it was.
  */
 export function twistedPoints(points: readonly PathPoint[], deg: number): PathPoint[] {
   if (points.length < 2) return points.slice();
   const curve = new PathCurve(points, (deg * Math.PI) / 180);
   return points.map((p, i) => {
-    if (i === 0) return p;
+    // A circle point's frame places its circle: not one of the path's.
+    if (i === 0 || p.circle) return p;
     const x = curve.sample(curve.pointAt[i]).x;
     const y = yAxisOf(p.m);
     const l = Math.hypot(y[0], y[1], y[2]) || 1;
@@ -193,7 +194,7 @@ export function flexStatus(file: ModelFile): FlexStatus | null {
   const path = readPath(file);
   const kind = path ? kindOfPath(path) : null;
   if (!path || !kind) return null;
-  const length = new PathCurve(path.points).length;
+  const length = pathCurve(path).length;
   const target = targetLength(path);
   const tooShort = target !== null && length > target + lengthMargin(path, target) + 1e-6;
   return { kind, length, target, tooShort, twist: twistOf(path) };
