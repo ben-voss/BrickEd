@@ -10,6 +10,7 @@ import { History, ReplaceFileLines } from "@core/document/history";
 import type { ModelFile, PartRef } from "@core/document/Document";
 import { PathCurve, frameMat, type V3 } from "@core/flex/curve";
 import { attach, attachedRefs, attachmentsOf, followed } from "@core/flex/attach";
+import { hang } from "@core/flex/hang";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { regenerate, withPoint } from "@core/flex/generate";
 import { circleParam, formatMeta, headerLines, isPathFile, parseMeta, readPath, unitParam, withTwist } from "@core/flex/ldcadPath";
@@ -647,4 +648,50 @@ describe("ends attached to parts", () => {
   });
 
   const pointsOf = (f: ModelFile) => readPath(f)!.points;
+});
+
+describe("hanging", () => {
+  const end = (p: V3) => ({ meta: { cmd: "PATH_POINT", params: [] }, m: frameMat(p, [1, 0, 0], [0, 1, 0]), prev: 10, next: 10 });
+  const DOWN: V3 = [0, 1, 0]; // LDraw's +Y
+
+  it("sags as a catenary between ends level with each other, as long as it is", () => {
+    const pts = hang([end([0, 0, 0]), end([100, 0, 0])], 150, DOWN)!;
+    expect(pts.length).toBe(2 + 4); // about one point per 40 LDU between the ends
+    // Below the ends (+Y), deepest in the middle, in the upright plane through them.
+    const ys = pts.map((p) => p.m[10]);
+    expect(Math.max(...ys.slice(1, -1))).toBeGreaterThan(0);
+    for (const p of pts) expect(p.m[11]).toBeCloseTo(0, 6);
+    // A catenary of span 100 and length 150: a from 150 = 2a sinh(50/a), sag a (cosh(50/a) - 1).
+    let a = 30;
+    for (let i = 0; i < 100; i++) a -= (2 * a * Math.sinh(50 / a) - 150) / (2 * Math.sinh(50 / a) - (100 / a) * Math.cosh(50 / a));
+    const sag = a * (Math.cosh(50 / a) - 1);
+    // Points at even spacing along it: none deeper than the sag, the middle ones near it.
+    expect(Math.max(...ys)).toBeLessThanOrEqual(sag + 1e-3);
+    expect(Math.max(...ys)).toBeGreaterThan(sag * 0.9);
+  });
+
+  it("is kept to the part's length once made a curve, ends staying as they were", () => {
+    const f = newPathFile(kind("76250", "Technic Flex-System Hose  4L (80LDU)"), "76250-flex-1.ldr");
+    const [a, b] = readPath(f)!.points;
+    // Ends 60 apart, level: an 80 LDU hose sags.
+    const near = withPoint([a, b], 1, frameMat([a.m[9] + 60, a.m[10], a.m[11]], [1, 0, 0], [0, 1, 0]));
+    const hung = hang(near, 80, DOWN)!;
+    const g = { ...f, lines: reshape(f, hung) };
+    const p = readPath(g)!.points;
+    expect(p.length).toBe(4);
+    expect(p[0].m).toEqual(a.m);
+    expect(new PathCurve(p).length).toBeCloseTo(80, 0);
+    expect(Math.max(...p.map((x) => x.m[10]))).toBeGreaterThan(a.m[10] + 5);
+  });
+
+  it("can't when its ends are as far apart as it is long", () => {
+    expect(hang([end([0, 0, 0]), end([100, 0, 0])], 100, DOWN)).toBeNull();
+  });
+
+  it("hangs between ends one above the other too, and between ends at different heights", () => {
+    const upright = hang([end([0, 0, 0]), end([0, -50, 0])], 100, DOWN)!;
+    expect(Math.max(...upright.map((p) => p.m[10]))).toBeGreaterThan(0);
+    const sloped = hang([end([0, 0, 0]), end([100, -60, 0])], 160, DOWN)!;
+    expect(Math.max(...sloped.map((p) => p.m[10]))).toBeGreaterThan(0); // below the lower end
+  });
 });

@@ -86,11 +86,13 @@ export function reshape(
   points: readonly PathPoint[],
   options: GenerateOptions = {},
   candidates: readonly Candidate[] = [],
+  /** Tubing cut to length: fitted to this length (hung, say) rather than the gentlest curve. */
+  length?: number,
 ): DocLine[] {
   const path = readPath(file);
   const kind = path ? kindOfPath(path) : null;
   if (!path || !kind) return regenerate(file, points, undefined, options);
-  const target = targetLength(path);
+  const target = targetLength(path) ?? length ?? null;
   const fitted = fitCurve(points, target, target === null ? 0 : lengthMargin(path, target));
   const counted = kind.freeLength ? countedTube(candidates, kind, fitted.length) : null;
   const counting = counted ? flexKindOf(counted.part, counted.description) : null;

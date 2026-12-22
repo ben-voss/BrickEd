@@ -126,6 +126,14 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
             />
             <span class="unit">degrees</span>
           </label>
+          <button
+            class="hang"
+            data-testid="flex-hang"
+            title="Let it sag between its ends, as string or a loose tube hangs (the points between its ends are replaced)"
+            @click="store.editor?.hangFlexPart()"
+          >
+            Hang
+          </button>
         </div>
         <p class="same muted">
           Select all of the same
@@ -242,6 +250,9 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
 }
 .twist {
   margin: 4px 0 8px;
+}
+.hang {
+  margin: 0 0 8px;
 }
 .same {
   margin: 2px 0 0;

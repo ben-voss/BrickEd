@@ -89,6 +89,7 @@ import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, type LinkLayout } from "@core/flex/layout";
 import { pathCurve, withPoint } from "@core/flex/generate";
 import { attach, attachmentsOf, followed } from "@core/flex/attach";
+import { hang } from "@core/flex/hang";
 import { readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
@@ -1722,6 +1723,33 @@ export class Editor {
     // the end, and gains it at the start.
     const side = index === path.points.length - 1 ? -1 : index === 0 ? 1 : 0;
     return side ? withTwist(file, twistOf(path) + side * degrees) : file;
+  }
+
+  /**
+   * Lets the selected flexible part hang between its ends, as string or a
+   * loose tube does (core/flex/hang.ts): sagging down (the model's +Y), as
+   * long as the part (tubing cut to length: as the tube it counts as). Its
+   * points between the ends are replaced. One undo step. False, saying
+   * why, if it can't: none selected, or its ends are as far apart as it is long.
+   */
+  hangFlexPart(): boolean {
+    const flex = this.selectedFlexible();
+    const path = flex ? readPath(flex.file) : null;
+    if (!flex || !path) return false;
+    const status = flexStatus(flex.file);
+    // Tubing cut to length: as long as the tube it counts as, or as it is if longer.
+    const length = status ? (status.target ?? Math.max(status.length, status.kind.length)) : pathCurve(path).length;
+    // The model's down, in the flexible part's own space.
+    const toPart = compose(this.resolved().m, flex.ref.m);
+    const down: [number, number, number] = [toPart[3], toPart[4], toPart[5]];
+    const points = hang(path.points, length, down);
+    if (!points) {
+      this.onBlocked("Not hung: its ends are as far apart as it is long. Move them closer first.");
+      return false;
+    }
+    this.pathPoint = null;
+    this.apply(new ReplaceFileLines("Hang", flex.file.key, reshape(flex.file, points, {}, this.flexCandidates(), length)));
+    return true;
   }
 
   /**

@@ -437,6 +437,34 @@ describe("Editor path handles", () => {
     expect(f.lines.some((l) => l.kind === "raw" && l.text.includes("PATH_ATTACH"))).toBe(false);
   });
 
+  it("hangs a tube between its ends (Properties' Hang), one undo step; not when it is taut", async () => {
+    const { h, path, drag } = await withTube();
+    const blocked = vi.fn();
+    h.ed.onBlocked = blocked;
+    // Straight, its ends as far apart as it is long (5L, 100 LDU): taut.
+    expect(h.ed.hangFlexPart()).toBe(false);
+    expect(blocked).toHaveBeenCalledWith(expect.stringMatching(/^Not hung/));
+    // An end slid 40 nearer (⌥, free): now it sags.
+    const [x0, y0, z0] = path()[1].split(" ").map(Number);
+    const tube = h.refs().at(-1)!;
+    drag.start(1, ray([0, -100, 0], [0, 1, 0]));
+    drag.drag(ray([tube.m[9] + x0 - 40, -100, tube.m[11] + z0], [0, 1, 0]), true);
+    drag.end(true);
+    await h.settle();
+    const before = path();
+    expect(h.ed.hangFlexPart()).toBe(true);
+    await h.settle();
+    expect(h.ed.history.undoLabel).toBe("Hang");
+    const now = path().map((p) => p.split(" ").map(Number));
+    expect(now.length).toBe(5); // three points between its ends (about one per 40 LDU)
+    expect(now[0].slice(0, 3)).toEqual(before[0].split(" ").map(Number).slice(0, 3));
+    expect(Math.max(...now.map((p) => p[1]))).toBeGreaterThan(y0 + 10); // down (+Y)
+    expect(h.ed.selectionProperties()!.flex!.length).toBeCloseTo(100, 0);
+    h.ed.undo();
+    await h.settle();
+    expect(path()).toEqual(before);
+  });
+
   it("twists the tube by turning an end about the way it goes (the gizmo's ring round it): one undo step", async () => {
     const { h, path, twistLine } = await withTube();
     const g = listeners(h).gizmoListener;

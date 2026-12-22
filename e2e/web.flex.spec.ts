@@ -554,3 +554,32 @@ test("an LSynth hose is shown as LSynth made it: its constraints aren't drawn, l
   expect(await editor(page, `e.text`)).toBe(model);
   expect(errors).toEqual([]);
 });
+
+test("a cable hung (Properties' Hang) sags between its ends, its length kept; one undo step", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("2630.dat", 0, ${box.x + box.width * 0.5}, ${box.y + box.height * 0.2})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  const [h0, h1] = (await editor(page, `[e.viewer.pathHandleOnScreen(0), e.viewer.pathHandleOnScreen(1)]`)) as Point[];
+  // Straight, it is taut: not hung.
+  await page.getByTestId("flex-hang").click();
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Add Part");
+
+  // An end slid nearer (⌥: off the studs), then hung.
+  await page.keyboard.down("Alt");
+  await drag(page, h1, { clientX: (h0.clientX + h1.clientX) / 2 + 80, clientY: h1.clientY });
+  await page.keyboard.up("Alt");
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  const before = await pointLines(page);
+  await page.getByTestId("flex-hang").click();
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Hang");
+  const ys = ((await pointLines(page)) as string[]).map((l) => Number(placeOf(l).split(" ")[1]));
+  expect(ys.length).toBeGreaterThan(2);
+  const endY = Math.max(ys[0], ys[ys.length - 1]);
+  expect(Math.max(...ys)).toBeGreaterThan(endY + 20); // down is +Y
+  expect(await editor(page, `e.selectionProperties().flex.length`)).toBeCloseTo(360, 0);
+
+  await editor(page, `e.undo()`);
+  await expect.poll(() => pointLines(page)).toEqual(before);
+  expect(errors).toEqual([]);
+});
