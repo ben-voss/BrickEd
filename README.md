@@ -218,7 +218,7 @@ A document's 3D views share its tab, in a grid with no tabs of their own. The to
 - **Single view:** one 3D view.
 - **Top and side views:** the 3D view, with a **Top** view and a **Side** view beside it.
 
-Every view is a full 3D view that you can turn, pan and zoom; Top and Side only start looking from above and from the right, and start orthographic (see below).
+Every view is a full 3D view that you can turn, pan and zoom; Top and Side only start looking from above and from the right. Every view starts in perspective (see below).
 
 Each view's name sits in its top-left corner, and is the handle to move it by. Drag the name onto another view: near one of its edges, the view goes beside it on that side (taking half its room); onto its middle, the two swap places and sizes. A highlight shows where it will go, and Esc cancels. The edges between views resize them. The **⋯** beside the name (shown on hover) has **Split right** and **Split below** (a new view beside this one), **Look from** 3D, Top, Front or Side, and **Close view** (not for the last view). **Add 3D view** adds a view next to the active one.
 
@@ -234,7 +234,7 @@ All views draw with one WebGL renderer, each with its own camera and screen-spac
 
 ### Orthographic views
 
-**O** (or **View > Orthographic**, or **Orthographic** in a view's **⋯** menu) switches the active view between perspective and orthographic. An orthographic view has no perspective: parallel edges stay parallel and a part is the same size near or far, which makes lining parts up easier. Switching keeps what's in view. Zooming an orthographic view changes how much it shows rather than moving the camera in. Depth of field is off in orthographic views (there is no lens); reflections, AO and the stud level of detail work as in perspective.
+**O** (or **View > Orthographic**, **Orthographic** in a view's **⋯** menu, or **Projection** in the Render panel) switches the active view between perspective and orthographic. An orthographic view has no perspective: parallel edges stay parallel and a part is the same size near or far, which makes lining parts up easier. Switching keeps what's in view. Zooming an orthographic view changes how much it shows rather than moving the camera in. Depth of field is off in orthographic views (there is no lens); reflections, AO and the stud level of detail work as in perspective.
 
 Each view has both cameras (`ModelView.perspectiveCamera` and `orthographicCamera`; `camera` is the one in use), and the setting is kept in the view's arrangement. An orthographic camera's distance doesn't change the picture, so the Viewer keeps it behind the whole model (`keepInFront`), or its near plane would cut through it. Shaders that need the view direction or a size on screen use the projection rather than assuming perspective: three's `isOrthographic` in the part materials, and `viewDir` and `depthScale` in `ScreenSpaceReflections.ts`.
 

@@ -19,7 +19,7 @@ const views = (page: Page) =>
     }));
   });
 
-test("orthographic views: O and the view menu switch, picking and zoom work, Top + Side starts so", async ({ page }) => {
+test("orthographic views: O and the view menu switch, picking and zoom work, Top + Side starts in perspective", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   const canvas = page.locator(".viewport canvas").first();
   const box = (await canvas.boundingBox())!;
@@ -55,15 +55,40 @@ test("orthographic views: O and the view menu switch, picking and zoom work, Top
   await item.click();
   await expect.poll(async () => (await views(page))[0].cameraOrtho).toBe(false);
 
-  // Top + Side: the Top and Side views are orthographic, the 3D view isn't.
+  // Top + Side: every view starts in perspective.
   await page.getByRole("radio", { name: "Top and side views" }).click();
   await expect.poll(async () => (await views(page)).length).toBe(3);
   const byId = Object.fromEntries((await views(page)).map((v) => [v.id, v.ortho]));
-  expect(byId).toEqual({ viewport: false, "view-top": true, "view-side": true });
+  expect(byId).toEqual({ viewport: false, "view-top": false, "view-side": false });
   // Each draws the model.
   for (const id of ["view-top", "view-side"]) {
     const pic = await page.locator(`[data-slot="${id}"] canvas`).screenshot();
     expect(pic.length).toBeGreaterThan(3000);
   }
+  expect(errors).toEqual([]);
+});
+
+test("the Render panel switches the active view's projection, and says depth of field is off in an orthographic one", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4", "realistic");
+  await page.getByText("Render", { exact: true }).click();
+  const panel = page.getByRole("tabpanel", { name: "Render" });
+  const perspective = panel.getByRole("radio", { name: "Perspective" });
+  const orthographic = panel.getByRole("radio", { name: "Orthographic" });
+  const note = panel.getByText("Not in an orthographic view");
+  await expect(perspective).toHaveAttribute("aria-checked", "true");
+  await expect(note).toHaveCount(0);
+
+  await orthographic.click();
+  await expect.poll(async () => (await views(page))[0].cameraOrtho).toBe(true);
+  await expect(orthographic).toHaveAttribute("aria-checked", "true");
+  await expect(note).toBeVisible();
+
+  // O switches it back, and the panel follows.
+  const box = (await page.locator(".viewport canvas").first().boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  await page.keyboard.press("o");
+  await expect(perspective).toHaveAttribute("aria-checked", "true");
+  await expect.poll(async () => (await views(page))[0].cameraOrtho).toBe(false);
+  await expect(note).toHaveCount(0);
   expect(errors).toEqual([]);
 });

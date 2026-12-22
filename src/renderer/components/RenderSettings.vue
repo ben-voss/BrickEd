@@ -7,6 +7,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { GROUND_COLOURS, useViewStore } from "../stores/view";
+import { useEditorStore } from "../stores/editor";
 
 /**
  * Every render setting: the renderer (editor or realistic) and its
@@ -18,6 +19,12 @@ defineProps<{ detailed?: boolean }>();
 const view = useViewStore();
 const s = view.settings;
 const realistic = computed(() => s.style === "realistic");
+const editors = useEditorStore();
+/** The active view's projection: each view keeps its own (its arrangement saves it), as O and the view menu switch it. */
+const orthographic = computed(() => editors.activeOrthographic);
+const project = (ortho: boolean) => {
+  if (ortho !== orthographic.value) editors.toggleOrthographic();
+};
 const fixed = (v: number, digits = 2) => v.toFixed(digits);
 </script>
 
@@ -39,6 +46,21 @@ const fixed = (v: number, digits = 2) => v.toFixed(digits);
           : "Flat colours with LDraw edge lines, quick to draw: for building."
       }}
     </p>
+
+    <h3>Projection</h3>
+    <div class="segmented" role="radiogroup" aria-label="Projection">
+      <button :class="{ on: !orthographic }" role="radio" :aria-checked="!orthographic" @click="project(false)">Perspective</button>
+      <button
+        :class="{ on: orthographic }"
+        role="radio"
+        :aria-checked="orthographic"
+        title="No perspective: sizes don't shrink with distance (O)"
+        @click="project(true)"
+      >
+        Orthographic
+      </button>
+    </div>
+    <p v-if="detailed" class="note">For the active view: each view keeps its own.</p>
 
     <h3>Display</h3>
     <label :class="{ off: realistic }"
@@ -143,6 +165,7 @@ const fixed = (v: number, digits = 2) => v.toFixed(digits);
         ><input v-model="s.depthOfField" type="checkbox" /> Depth of field
         <small v-if="detailed">Double-click a part to focus on it</small></label
       >
+      <p v-if="s.depthOfField && orthographic" class="note">Not in an orthographic view: it has no lens.</p>
       <label class="row" :class="{ off: !s.depthOfField }"
         >Blur
         <span class="slider"

@@ -30,7 +30,7 @@ export const LAYOUT_PRESETS: { id: LayoutPreset; label: string; title: string }[
 /** A 3D view's params in a document's grid. */
 export interface ViewParams {
   start: ViewStart;
-  /** Orthographic rather than perspective (the Top and Side views start so). */
+  /** Orthographic rather than perspective (every view starts in perspective). */
   ortho?: boolean;
   /** Its name, shown in the view's corner (the handle to move it by). */
   title: string;
@@ -265,13 +265,13 @@ export function buildViews(g: GridviewApi, preset: LayoutPreset) {
     g.addPanel({
       id: "view-top",
       component: "view",
-      params: { start: "top", ortho: true, title: "Top" } satisfies ViewParams,
+      params: { start: "top", title: "Top" } satisfies ViewParams,
       position: { referencePanel: "viewport", direction: "right" },
     });
     g.addPanel({
       id: "view-side",
       component: "view",
-      params: { start: "side", ortho: true, title: "Side" } satisfies ViewParams,
+      params: { start: "side", title: "Side" } satisfies ViewParams,
       position: { referencePanel: "view-top", direction: "below" },
     });
     g.getPanel("view-top")?.api.setSize({ width: Math.round(g.width * 0.4) });
