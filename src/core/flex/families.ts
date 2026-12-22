@@ -78,7 +78,8 @@ export function flexKindOf(part: string, description: string): FlexKind | null {
     };
   }
   const flexSystem = /flex-system hose\s+\d+l\s*\((\d+)\s*ldu\)/i.exec(description);
-  if (flexSystem) {
+  // (Not the pre-curved ones: they aren't straight.)
+  if (flexSystem && !/curved/i.test(description)) {
     const length = Number(flexSystem[1]);
     return {
       family: "flexSystem",

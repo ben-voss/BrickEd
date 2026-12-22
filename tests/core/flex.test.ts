@@ -12,7 +12,7 @@ import { PathCurve, frameMat, type V3 } from "@core/flex/curve";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { regenerate, withPoint } from "@core/flex/generate";
 import { formatMeta, headerLines, isPathFile, parseMeta, readPath, unitParam } from "@core/flex/ldcadPath";
-import { countedPart, newPathFile } from "@core/flex/pathFile";
+import { countedPart, flexStatus, newPathFile, reshape, shortestReaching, withKind, type Candidate } from "@core/flex/pathFile";
 
 const refs = (f: ModelFile) => f.lines.filter((l): l is PartRef => l.kind === "ref");
 const pos = (m: number[]): V3 => [m[9], m[10], m[11]];
@@ -278,5 +278,75 @@ describe("flexible parts in a model", () => {
     expect(writeDocument(doc)).toBe(before);
     history.redo();
     expect(writeDocument(doc)).toBe(bent);
+  });
+});
+
+describe("the automatic curve", () => {
+  const hose4 = () => newPathFile(kind("76250", "Technic Flex-System Hose  4L (80LDU)"), "76250-flex-1.ldr");
+  const pointsOf = (f: ModelFile) => readPath(f)!.points;
+  const lengthOf = (f: ModelFile) => new PathCurve(pointsOf(f)).length;
+
+  it("leaves a straight hose at its length as it is: handles a third each", () => {
+    const f = hose4();
+    const lines = reshape(f, pointsOf(f));
+    const again = { ...f, lines };
+    expect(pointsOf(again).map((p) => [p.prev, p.next])).toEqual(pointsOf(f).map((p) => [p.prev, p.next]));
+    expect(flexStatus(again)).toMatchObject({ length: 80, target: 80, tooShort: false });
+  });
+
+  it("keeps a fixed-length hose its length when its ends come closer, bowing out", () => {
+    const f = hose4();
+    // The far end 50 along and 20 across, still heading the same way.
+    const end = frameMat([20, 50, 0], [0, 1, 0], [1, 0, 0]);
+    const bent = { ...f, lines: reshape(f, withPoint(pointsOf(f), 1, end)) };
+    expect(lengthOf(bent)).toBeCloseTo(80, 0);
+    expect(flexStatus(bent)!.tooShort).toBe(false);
+  });
+
+  it("says a hose is too short when its ends are too far apart, and offers the shortest that reaches", () => {
+    const f = hose4();
+    const end = frameMat([0, 190, 0], [0, 1, 0], [1, 0, 0]);
+    const stretched = { ...f, lines: reshape(f, withPoint(pointsOf(f), 1, end)) };
+    const status = flexStatus(stretched)!;
+    expect(status.tooShort).toBe(true);
+    expect(status.length).toBeCloseTo(190, 3); // as short as it goes: straight
+    const hoses: Candidate[] = [4, 5, 9, 10, 11].map((n) => ({
+      part: `hose${n}.dat`,
+      description: `Technic Flex-System Hose ${n}L (${n * 20}LDU)`,
+    }));
+    hoses.push({ part: "curved.dat", description: "Technic Flex-System Hose 7L (140LDU) - Curved R30" });
+    hoses.push({ part: "14653-f1.dat", description: "Technic Pneumatic Tube 5L" });
+    const offer = shortestReaching(hoses, status.kind.family, status.length)!;
+    expect(offer.part).toBe("hose10.dat");
+
+    // Made into that one: its PATH_LENGTH and description say so, and the path is its length.
+    const longer = { ...stretched, lines: withKind(stretched, flexKindOf(offer.part, offer.description)!)! };
+    expect(countedPart(longer)).toBe("hose10.dat");
+    expect(longer.lines[0]).toEqual({ kind: "raw", text: "0 Technic Flex-System Hose 10L (200LDU)" });
+    expect(flexStatus(longer)).toMatchObject({ target: 200, tooShort: false });
+    expect(lengthOf(longer)).toBeCloseTo(200, 0);
+    // Not into another family.
+    expect(withKind(longer, kind("14653-f1", "Pneumatic Tube 5L"))).toBeNull();
+  });
+
+  it("cut to length (pneumatic): the gentlest bend, about 0.39 of the chord for a quarter turn", () => {
+    const f = newPathFile(kind("14653-f1", "Pneumatic Tube 5L"), "tube-1.ldr");
+    // From (-50, 0, 0) heading +X, to (0, -50, 0) heading up (-Y): a quarter circle of radius 50.
+    const end = frameMat([0, -50, 0], [0, -1, 0], [1, 0, 0]);
+    const bent = { ...f, lines: reshape(f, withPoint(pointsOf(f), 1, end)) };
+    const [a, b] = pointsOf(bent);
+    const chord = Math.hypot(50, 50);
+    expect(a.next / chord).toBeCloseTo(0.4, 1);
+    expect(b.prev / chord).toBeCloseTo(0.4, 1);
+    expect(flexStatus(bent)).toMatchObject({ target: null, tooShort: false });
+    expect(lengthOf(bent)).toBeCloseTo((Math.PI / 2) * 50, 0);
+  });
+
+  it("leaves the handles of a path it wasn't made for (LDCad's) alone", () => {
+    const doc = parseDocument(LDCAD, "m.mpd");
+    const f = doc.files.find((x) => isPathFile(x))!;
+    const before = pointsOf(f).map((p) => [p.prev, p.next]);
+    const lines = reshape(f, pointsOf(f));
+    expect(pointsOf({ ...f, lines }).map((p) => [p.prev, p.next])).toEqual(before);
   });
 });

@@ -2180,10 +2180,11 @@ export class Viewer {
 
   /**
    * Shows a flexible part's path points (LDraw model space), the one being
-   * edited (`selected`) highlighted; or hides them (null).
+   * edited (`selected`) highlighted, and its curve (a polyline), red if
+   * `warn` (the part is too short for it); or hides them (null).
    */
-  setPathHandles(points: readonly Vector3[] | null, selected: number | null) {
-    if (this.pathHandles.set(points, selected)) this.invalidate();
+  setPathHandles(points: readonly Vector3[] | null, selected: number | null, curve: readonly Vector3[] = [], warn = false) {
+    if (this.pathHandles.set(points, selected, curve, warn)) this.invalidate();
   }
 
   /** The path handle nearest a point of view `v`, within reach, or null. */

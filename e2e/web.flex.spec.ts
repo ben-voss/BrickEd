@@ -11,6 +11,9 @@ type Point = { clientX: number; clientY: number };
 const editor = (page: Page, f: string) => page.evaluate(`((e) => ${f})(window.brickedStore.editor)`) as Promise<any>;
 
 /** The flexible part's PATH_POINT lines. */
+/** Where a PATH_POINT line puts its point (its posOri), without the handle lengths the automatic curve sets. */
+const placeOf = (line: string) => /posOri=([^\]]*)/.exec(line)![1];
+
 const pointLines = (page: Page) =>
   editor(
     page,
@@ -51,8 +54,8 @@ test("a dropped pneumatic tube is one part; its path points move and turn with t
   );
   await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
   const moved = await pointLines(page);
-  expect(moved[0]).not.toBe(before[0]);
-  expect(moved[1]).toBe(before[1]);
+  expect(placeOf(moved[0])).not.toBe(placeOf(before[0]));
+  expect(placeOf(moved[1])).toBe(placeOf(before[1]));
 
   // A ring turns it.
   await drag(
@@ -61,7 +64,7 @@ test("a dropped pneumatic tube is one part; its path points move and turn with t
     await editor(page, `e.viewer.gizmoPointOnScreen(0, -0.7071, 0.7071)`),
   );
   await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Turn Point");
-  expect((await pointLines(page))[0]).not.toBe(moved[0]);
+  expect(placeOf((await pointLines(page))[0])).not.toBe(placeOf(moved[0]));
 
   // Each was one step.
   await editor(page, `e.undo()`);
@@ -89,9 +92,36 @@ test("dragging a tube's end puts it onto the stud under the pointer, coming out 
   });
   await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
   const after = await pointLines(page);
-  expect(after[0]).toBe(before[0]);
+  expect(placeOf(after[0])).toBe(placeOf(before[0]));
   // Arriving straight down into the stud: the point's -Y is down (+Y).
   expect(after[1]).toMatch(/posOri=\S+ \S+ \S+ 1 0 0 0 -1 0 0 0 -1\]/);
   expect(await editor(page, `e.pathPoint && e.pathPoint.index`)).toBe(1); // the gizmo is on it
+  expect(errors).toEqual([]);
+});
+
+test("a hose dragged too far is too short: Properties offers the next length that reaches, one undo step", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("76250.dat", 1, ${box.x + box.width * 0.7}, ${box.y + box.height * 0.75})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  await expect(page.getByTestId("flex-status")).toContainText("Path 80 LDU long; the part is 80 LDU.");
+  await expect(page.getByTestId("flex-too-short")).toHaveCount(0);
+
+  await drag(page, await editor(page, `e.viewer.pathHandleOnScreen(1)`), {
+    clientX: box.x + box.width * 0.5,
+    clientY: box.y + box.height * 0.33,
+  });
+  await expect(page.getByTestId("flex-too-short")).toBeVisible();
+  const use = page.getByTestId("flex-use-longer");
+  await expect(use).toHaveText("Use Technic Flex-System Hose 5L (100LDU)");
+  await use.click();
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Change Length");
+  await expect(page.getByTestId("flex-too-short")).toHaveCount(0);
+  await expect(page.getByTestId("flex-status")).toContainText("Path 100 LDU long; the part is 100 LDU.");
+  expect(await editor(page, `e.selectionProperties().file`)).toBe("76307.dat");
+
+  await editor(page, `e.undo()`);
+  await expect(page.getByTestId("flex-too-short")).toBeVisible();
+  expect(await editor(page, `e.selectionProperties().file`)).toBe("76250.dat");
   expect(errors).toEqual([]);
 });

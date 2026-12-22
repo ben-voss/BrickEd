@@ -73,9 +73,10 @@ import { snapToStuds, socketsOf, type Placing } from "@core/ldraw/studSnap";
 import { Obstacles, type Solid } from "@core/ldraw/collision";
 import { clipboardText, filesUsedBy, planPaste, readClipboard, wouldContainItself } from "@core/document/clipboard";
 import { flatten } from "@core/document/flatten";
-import { newPathFile, shownPart } from "@core/flex/pathFile";
+import { PathCurve } from "@core/flex/curve";
+import { flexStatus, newPathFile, reshape, shownPart, withKind, type FlexStatus } from "@core/flex/pathFile";
 import { flexKindOf } from "@core/flex/families";
-import { regenerate, withPoint } from "@core/flex/generate";
+import { withPoint } from "@core/flex/generate";
 import { readPath, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
@@ -1190,6 +1191,7 @@ export class Editor {
       color: same((r) => r.color),
       file: same((r) => shownPart(this.doc, r.file)),
       step: same((r) => this.globalStepOf(r.id)),
+      flex: this.flexStatusOfSelection(),
     };
   }
 
@@ -1335,10 +1337,36 @@ export class Editor {
     const flex = this.selectedFlexible();
     if (!flex || (this.pathPoint && this.pathPoint.ref !== flex.ref.id)) this.pathPoint = null;
     if (!flex) return this.viewer.setPathHandles(null, null);
-    const m = this.resolved().m;
-    const points = this.placedPoints(flex.ref, flex.file).map((p) => new Vector3(...transformPoint(m, [p[9], p[10], p[11]])));
+    const toModel = compose(this.resolved().m, flex.ref.m);
+    const path = readPath(flex.file)!;
+    const place = (p: readonly number[]) => new Vector3(...transformPoint(toModel, p));
+    const points = path.points.map((p) => place([p.m[9], p.m[10], p.m[11]]));
     if (this.pathPoint && this.pathPoint.index >= points.length) this.pathPoint = null;
-    this.viewer.setPathHandles(points, this.pathPoint?.index ?? null);
+    // The curve itself, every 4 LDU or so; red when the part is too short for it.
+    const curve = new PathCurve(path.points);
+    const n = Math.max(2, Math.ceil(curve.length / 4));
+    const line = Array.from({ length: n + 1 }, (_, k) => place(curve.sample((curve.length * k) / n).p));
+    this.viewer.setPathHandles(points, this.pathPoint?.index ?? null, line, flexStatus(flex.file)?.tooShort ?? false);
+  }
+
+  /** How the one flexible part selected stands (see FlexStatus), else null. */
+  private flexStatusOfSelection(): FlexStatus | null {
+    const flex = this.selectedFlexible();
+    return flex ? flexStatus(flex.file) : null;
+  }
+
+  /**
+   * Makes the selected flexible part into another of its family (a longer
+   * hose: `part`, described as `description`), its path fitted to the new
+   * length. One undo step. False if it can't be.
+   */
+  changeFlexPart(part: string, description: string): boolean {
+    const flex = this.selectedFlexible();
+    const kind = flexKindOf(part, description);
+    const lines = flex && kind ? withKind(flex.file, kind) : null;
+    if (!flex || !lines) return false;
+    this.apply(new ReplaceFileLines("Change Length", flex.file.key, lines));
+    return true;
   }
 
   /** The gizmo on the path point being edited (LDraw model space, the point's own axes), or null. */
@@ -1442,7 +1470,7 @@ export class Editor {
     if (!next.every((v, i) => v === clean(edit.from[i]))) {
       const point = compose(inverse(edit.ref), next).map(clean);
       const file = { ...edit.file, lines: edit.lines };
-      edit.op = new ReplaceFileLines("Move Point", edit.file.key, regenerate(file, withPoint(edit.points, edit.index, point)));
+      edit.op = new ReplaceFileLines("Move Point", edit.file.key, reshape(file, withPoint(edit.points, edit.index, point)));
       edit.op.apply(this.doc);
     }
     void this.afterEdit();
@@ -1503,7 +1531,7 @@ export class Editor {
       edit.op = new ReplaceFileLines(
         edit.handle.kind === "move" ? "Move Point" : "Turn Point",
         edit.file.key,
-        regenerate(file, withPoint(edit.points, edit.index, point)),
+        reshape(file, withPoint(edit.points, edit.index, point)),
       );
       edit.op.apply(this.doc);
     }
@@ -2243,6 +2271,8 @@ export interface SelectionProperties {
   file: string | null;
   /** The building step they are all in, or null if they differ. */
   step: number | null;
+  /** One flexible part selected: how its path stands (length, too short); else null. */
+  flex: FlexStatus | null;
 }
 
 /** An LDraw matrix's rotation as angles in degrees: about X, then Y, then Z (three.js "XYZ" order). */

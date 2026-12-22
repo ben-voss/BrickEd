@@ -10,6 +10,7 @@ import { useEditorStore } from "../stores/editor";
 import { useLibraryStore } from "../stores/library";
 import { colorLabel, cssColor } from "../colors";
 import NumberField from "../components/NumberField.vue";
+import { shortestReaching, type Candidate } from "@core/flex/pathFile";
 
 /**
  * Exact values for the selection: its part, colour, position and rotation,
@@ -46,6 +47,21 @@ const where = computed(() => {
   return trail.length ? trail[trail.length - 1].name : null;
 });
 
+/** Flexible parts of fixed lengths in the library, to offer a longer one when a part is too short for its path. */
+const flexCandidates = computed<Candidate[]>(() => {
+  const out: Candidate[] = [];
+  for (const list of Object.values(library.index))
+    for (const p of list) if (/flex-system hose/i.test(p.d)) out.push({ part: p.f, description: library.describe(p.f) || p.d });
+  return out;
+});
+const flex = computed(() => sel.value?.flex ?? null);
+/** The shortest part of the family long enough for the path, offered when it is too short. */
+const longer = computed(() => {
+  const f = flex.value;
+  return f?.tooShort ? shortestReaching(flexCandidates.value, f.kind.family, f.length) : null;
+});
+const ldu = (v: number) => `${Math.round(v)} LDU`;
+
 function onColour(e: Event) {
   const code = Number((e.target as HTMLSelectElement).value);
   if (Number.isFinite(code)) store.editor?.recolourSelection(code);
@@ -80,6 +96,24 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
         <p v-if="store.stepCount > 1" class="muted step-of" data-testid="selection-step">
           {{ sel.step === null ? "In several steps" : `In step ${sel.step} of ${store.stepCount}` }}
         </p>
+        <div v-if="flex" class="flex" data-testid="flex-status">
+          <p class="muted">
+            Path {{ ldu(flex.length) }} long<template v-if="flex.target !== null">; the part is {{ ldu(flex.target) }}</template
+            ><template v-else> (cut to length)</template>.
+          </p>
+          <template v-if="flex.tooShort">
+            <p class="warn" data-testid="flex-too-short">Too short: its ends are too far apart for it.</p>
+            <button
+              v-if="longer"
+              class="use-longer"
+              data-testid="flex-use-longer"
+              @click="store.editor?.changeFlexPart(longer.part, longer.description)"
+            >
+              Use {{ longer.description }}
+            </button>
+            <p v-else class="muted">No longer one in the library reaches.</p>
+          </template>
+        </div>
         <p class="same muted">
           Select all of the same
           <button
@@ -182,6 +216,16 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
 .step-of {
   margin: 0 0 4px;
   font-size: 12px;
+}
+.flex p {
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+.flex .warn {
+  color: #e5484d;
+}
+.use-longer {
+  margin: 0 0 6px;
 }
 .same {
   margin: 2px 0 0;

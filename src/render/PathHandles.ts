@@ -23,17 +23,23 @@ export const HANDLE_REACH_PX = 10;
 const COLOUR = 0xffffff;
 const SELECTED = 0xffb224;
 const OUTLINE = 0x1f2933;
+/** The curve, and everything when the part is too short for its path. */
+const CURVE = 0xffb224;
+const WARN = 0xe5484d;
 
 /**
  * The points of a flexible part's path, drawn over the model (in the
  * Viewer's overlay, LDraw space) as dots of the same size on screen in every
- * view, joined by a thin line: click one to edit it with the gizmo. The one
- * being edited is highlighted.
+ * view, with the curve through them as a thin line: click one to edit it
+ * with the gizmo, or drag it. The one being edited is highlighted. When the
+ * part is too short for its path, the curve and dots are red.
  */
 export class PathHandles {
   readonly root = new Group();
   private points: Vector3[] = [];
   private selected: number | null = null;
+  private curve: Vector3[] = [];
+  private warn = false;
   private readonly dots: { dot: Mesh; ring: Mesh }[] = [];
   private readonly geometry = new SphereGeometry(1, 16, 12);
   private readonly fill = new MeshBasicMaterial({
@@ -59,7 +65,7 @@ export class PathHandles {
   });
   private readonly line = new Line(
     new BufferGeometry(),
-    new LineBasicMaterial({ color: OUTLINE, depthTest: false, depthWrite: false, transparent: true, opacity: 0.6, toneMapped: false }),
+    new LineBasicMaterial({ color: CURVE, depthTest: false, depthWrite: false, transparent: true, opacity: 0.8, toneMapped: false }),
   );
 
   constructor() {
@@ -68,13 +74,28 @@ export class PathHandles {
     this.root.add(this.line);
   }
 
-  /** Shows handles at `points` (LDraw model space), `selected` highlighted; or none (null). */
-  set(points: readonly Vector3[] | null, selected: number | null): boolean {
+  /**
+   * Shows handles at `points` (LDraw model space), `selected` highlighted,
+   * and the polyline `curve`, red with `warn`; or none (null). True if what
+   * is drawn changed.
+   */
+  set(points: readonly Vector3[] | null, selected: number | null, curve: readonly Vector3[] = [], warn = false): boolean {
     const next = points ?? [];
-    const same = next.length === this.points.length && next.every((p, i) => p.equals(this.points[i])) && selected === this.selected;
+    const line = points ? curve : [];
+    const same =
+      next.length === this.points.length &&
+      next.every((p, i) => p.equals(this.points[i])) &&
+      selected === this.selected &&
+      warn === this.warn &&
+      line.length === this.curve.length &&
+      line.every((p, i) => p.equals(this.curve[i]));
     if (same) return false;
     this.points = next.map((p) => p.clone());
+    this.curve = line.map((p) => p.clone());
     this.selected = selected;
+    this.warn = warn;
+    (this.line.material as LineBasicMaterial).color.setHex(warn ? WARN : CURVE);
+    this.fill.color.setHex(warn ? WARN : COLOUR);
     this.root.visible = next.length > 0;
     while (this.dots.length < next.length) {
       const ring = new Mesh(this.geometry, this.outline);
@@ -93,7 +114,7 @@ export class PathHandles {
       dot.material = i === selected ? this.fillSelected : this.fill;
     });
     this.line.geometry.dispose();
-    this.line.geometry = new BufferGeometry().setFromPoints(this.points);
+    this.line.geometry = new BufferGeometry().setFromPoints(this.curve.length ? this.curve : this.points);
     return true;
   }
 
