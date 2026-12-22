@@ -12,6 +12,7 @@ import { PathCurve, frameMat, type V3 } from "@core/flex/curve";
 import { attach, attachedRefs, attachmentsOf, followed } from "@core/flex/attach";
 import { hang } from "@core/flex/hang";
 import { boxesOf, pushOut, pushedOut } from "@core/flex/avoid";
+import { quickShape } from "@core/flex/shapes";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { regenerate, withPoint } from "@core/flex/generate";
 import {
@@ -760,5 +761,56 @@ describe("pushed out of parts", () => {
     expect(clear).toBe(true);
     const text = (ls: DocLine[]) => writeDocument({ preamble: [], files: [{ ...f, lines: ls }] } as never);
     expect(text(lines)).toBe(text(shape(path.points.slice())));
+  });
+});
+
+describe("quick shapes", () => {
+  // A start at the origin going −Y (its X: +X), and some far end.
+  const start = { meta: { cmd: "PATH_POINT", params: [] }, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], prev: 10, next: 10 };
+  const far = { ...start, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 33, 44, 55] };
+  const ends = (pts: PathPoint[]) => {
+    const m = pts[pts.length - 1].m;
+    return {
+      p: [m[9], m[10], m[11]].map((v) => Math.round(v * 100) / 100 + 0),
+      t: [-m[1], -m[4], -m[7]].map((v) => Math.round(v * 1e3) / 1e3 + 0),
+    };
+  };
+
+  it("lays it out from its start, the way it goes: straight, an arc, a U-turn, an S-bend", () => {
+    const straight = quickShape([start, far], "straight", 100, 0) as PathPoint[];
+    expect(straight[0]).toBe(start);
+    expect(ends(straight)).toEqual({ p: [0, -100, 0], t: [0, -1, 0] });
+    // A quarter turn on 40, towards its X: ends facing +X.
+    const arc = quickShape([start, far], "arc", 20 * Math.PI, 40) as PathPoint[];
+    expect(ends(arc)).toEqual({ p: [40, -40, 0], t: [1, 0, 0] });
+    // Half a turn on 20, straight runs of (100 − 20π) / 2 either side: back beside its start, 40 over.
+    const u = quickShape([start, far], "u-turn", 100, 20) as PathPoint[];
+    expect(ends(u)).toEqual({ p: [40, 0, 0], t: [0, 1, 0] });
+    // A quarter turn each way on 20: on, 40 over, the way it started.
+    const sb = quickShape([start, far, far], "s-bend", 100, 20) as PathPoint[];
+    expect(ends(sb)).toEqual({ p: [40, -(100 - 20 * Math.PI) - 40, 0].map((v) => Math.round(v * 100) / 100 + 0), t: [0, -1, 0] });
+    // A point where each piece ends, and none more than a quarter turn apart on an arc.
+    expect(u.length).toBe(1 + 4); // run, two quarter turns, run
+    expect(sb.length).toBe(1 + 4);
+  });
+
+  it("says why it can't: too short for the radius, or round more than once", () => {
+    expect(quickShape([start, far], "u-turn", 50, 20)).toMatch(/^Too short for a U-turn of radius 20: it needs 62.8 LDU/);
+    expect(quickShape([start, far], "s-bend", 50, 20)).toMatch(/^Too short for an S-bend/);
+    expect(quickShape([start, far], "arc", 300, 40)).toMatch(/more than once/);
+    expect(quickShape([start], "straight", 100, 0)).toMatch(/no two ends/);
+  });
+
+  it("is as long as the part once made a curve, and bends as it was told", () => {
+    const f = newPathFile(kind("76250", "Flex-System Hose 4L (80LDU)"), "hose-1.ldr");
+    const pts = quickShape(readPath(f)!.points, "arc", 80, 40) as PathPoint[];
+    const p = readPath({ ...f, lines: reshape(f, pts) })!.points;
+    const curve = new PathCurve(p);
+    expect(curve.length).toBeCloseTo(80, 0);
+    // Two radians round: the middle of it is r (1 − cos 1) off the chord.
+    const a = curve.sample(0);
+    const b = curve.sample(80);
+    const turned = Math.acos(Math.max(-1, Math.min(1, a.t[0] * b.t[0] + a.t[1] * b.t[1] + a.t[2] * b.t[2])));
+    expect(turned).toBeCloseTo(2, 1);
   });
 });

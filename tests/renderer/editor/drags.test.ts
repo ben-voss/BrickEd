@@ -498,6 +498,31 @@ describe("Editor path handles", () => {
     expect(path()).toEqual(before);
   });
 
+  it("lays a tube out as a quick shape (Properties' Shape): from its start, as long as it is; one undo step", async () => {
+    const { h, path } = await withTube();
+    const blocked = vi.fn();
+    h.ed.onBlocked = blocked;
+    const before = path();
+    // 5L, 100 LDU: too short for a U-turn on 40 (it needs 40π).
+    expect(h.ed.shapeFlexPart("u-turn", 40)).toBe(false);
+    expect(blocked).toHaveBeenCalledWith(expect.stringMatching(/^Not shaped: Too short for a U-turn of radius 40/));
+    expect(h.ed.shapeFlexPart("u-turn", 20)).toBe(true);
+    await h.settle();
+    expect(h.ed.history.undoLabel).toBe("Shape");
+    const now = path().map((p) => p.split(" ").map(Number));
+    expect(now[0]).toEqual(before[0].split(" ").map(Number));
+    // Back beside its start, 40 across (its start's X), facing back.
+    const s0 = now[0];
+    const end = now.at(-1)!;
+    const across: number[] = [s0[3], s0[6], s0[9]];
+    const back = [0, 1, 2].map((k) => end[k] - s0[k]);
+    expect(back.map((v, k) => Math.round(v - 40 * across[k]) + 0)).toEqual([0, 0, 0]);
+    expect(h.ed.selectionProperties()!.flex!.length).toBeCloseTo(100, 0);
+    h.ed.undo();
+    await h.settle();
+    expect(path()).toEqual(before);
+  });
+
   it("twists the tube by turning an end about the way it goes (the gizmo's ring round it): one undo step", async () => {
     const { h, path, twistLine } = await withTube();
     const g = listeners(h).gizmoListener;

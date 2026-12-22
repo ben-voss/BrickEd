@@ -88,10 +88,11 @@ import { kindOfPath } from "@core/flex/autoCurve";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, type LinkLayout } from "@core/flex/layout";
 import { pathCurve, withPoint } from "@core/flex/generate";
-import { attach, attachmentsOf, followed } from "@core/flex/attach";
+import { attach, attachmentsOf, followed, withAttachments } from "@core/flex/attach";
 import { hang } from "@core/flex/hang";
 import { boxesOf, pushedOut, type Obb } from "@core/flex/avoid";
-import { readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
+import { quickShape, type QuickShape } from "@core/flex/shapes";
+import { getParam, readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
 import type { ViewState } from "@shared/viewState";
@@ -1755,6 +1756,38 @@ export class Editor {
     // (If it can't be, it hangs through them.)
     const { lines } = pushedOut(flex.file, points, this.obstacleBoxes(flex.ref), this.flexRadius(flex.file), shape, { down, length });
     this.apply(new ReplaceFileLines("Hang", flex.file.key, lines));
+    return true;
+  }
+
+  /**
+   * Lays the selected flexible part out as a quick shape (core/flex/shapes.ts),
+   * `radius` LDU for the bent ones: its start as it is, as long as the part
+   * (tubing cut to length: as long as it is now). Its other end comes off
+   * any part it was on. One undo step. False, saying why, if it can't be:
+   * too short for the radius, or a band (round circle points).
+   */
+  shapeFlexPart(shape: QuickShape, radius = 0): boolean {
+    const flex = this.selectedFlexible();
+    const path = flex ? readPath(flex.file) : null;
+    if (!flex || !path) return false;
+    const curve = pathCurve(path);
+    if ((getParam(path.content, "looped") ?? "").toLowerCase() === "true" || path.points.some((p) => p.circle)) {
+      this.onBlocked("Not shaped: it goes round circle points (a band).");
+      return false;
+    }
+    const status = flexStatus(flex.file);
+    const length = status ? (status.target ?? status.length) : curve.length;
+    const points = quickShape(path.points, shape, length, radius);
+    if (typeof points === "string") {
+      this.onBlocked(`Not shaped: ${points}`);
+      return false;
+    }
+    this.pathPoint = null;
+    const file = withAttachments(
+      flex.file,
+      attachmentsOf(flex.file).filter((a) => a.end !== "end"),
+    );
+    this.apply(new ReplaceFileLines("Shape", flex.file.key, reshape(file, points, {}, this.flexCandidates(), length)));
     return true;
   }
 

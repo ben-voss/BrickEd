@@ -637,3 +637,46 @@ test("a cable hung over a brick rests on it, its length kept; Push Out leaves a 
   expect(await editor(page, `e.selectionProperties().flex.length`)).toBeCloseTo(360, 0);
   expect(errors).toEqual([]);
 });
+
+test("a hose laid out with Properties' quick shapes: an arc of the radius given, then an S-bend; its length kept, one undo step each", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("76250.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  const points = async () => ((await pointLines(page)) as string[]).map((l) => placeOf(l).split(" ").map(Number));
+  const [s0] = await points();
+  // Its start's X (across) and the way it goes (−Y), from its posOri (x y z a b c d e f g h i).
+  const across = [s0[3], s0[6], s0[9]];
+  const on = [-s0[4], -s0[7], -s0[10]];
+  const offset = (p: number[]) => {
+    const d = [0, 1, 2].map((k) => p[k] - s0[k]);
+    return [d[0] * on[0] + d[1] * on[1] + d[2] * on[2], d[0] * across[0] + d[1] * across[1] + d[2] * across[2]].map((v) => Math.round(v));
+  };
+
+  // 80 LDU on a radius of 40: two radians round.
+  const radius = page.getByTestId("flex-radius");
+  await radius.fill("40");
+  await radius.press("Enter");
+  await radius.blur();
+  await page.getByTestId("flex-shape-arc").click();
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Shape");
+  let now = await points();
+  expect(now[0]).toEqual(s0);
+  expect(offset(now.at(-1)!)).toEqual([Math.round(40 * Math.sin(2)), Math.round(40 * (1 - Math.cos(2)))]);
+  await expect(page.getByTestId("flex-status")).toContainText("Path 80 LDU long; the part is 80 LDU.");
+
+  // An S-bend on 10: on 20 + (80 − 10π) and 20 across.
+  await radius.fill("10");
+  await radius.press("Enter");
+  await radius.blur();
+  await page.getByTestId("flex-shape-s-bend").click();
+  await expect.poll(async () => offset((await points()).at(-1)!)).toEqual([Math.round(20 + 80 - 10 * Math.PI), 20]);
+  await expect(page.getByTestId("flex-status")).toContainText("Path 80 LDU long; the part is 80 LDU.");
+
+  await editor(page, `e.undo()`);
+  now = await points();
+  expect(offset(now.at(-1)!)).toEqual([Math.round(40 * Math.sin(2)), Math.round(40 * (1 - Math.cos(2)))]);
+  expect(errors).toEqual([]);
+});

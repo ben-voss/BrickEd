@@ -11,6 +11,10 @@ import { useLibraryStore } from "../stores/library";
 import { colorLabel, cssColor } from "../colors";
 import NumberField from "../components/NumberField.vue";
 import type { Candidate } from "@core/flex/pathFile";
+import { QUICK_SHAPES } from "@core/flex/shapes";
+
+/** The radius the quick shapes bend on, LDU (kept while the panel is open). */
+const shapeRadius = ref(40);
 
 /**
  * Exact values for the selection: its part, colour, position and rotation,
@@ -142,6 +146,22 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
           >
             Push Out
           </button>
+          <label class="row twist" title="The bend radius for Arc, U-Turn and S-Bend">
+            <span class="label">Radius</span>
+            <NumberField :value="shapeRadius" :step="1" label="Radius" data-testid="flex-radius" @commit="(v) => (shapeRadius = v)" />
+            <span class="unit">LDU</span>
+          </label>
+          <div class="shapes">
+            <button
+              v-for="q in QUICK_SHAPES"
+              :key="q.shape"
+              :data-testid="`flex-shape-${q.shape}`"
+              :title="`Lay it out ${q.radius ? `as ${q.label.toLowerCase()} of that radius` : 'straight'}, from its start, as long as it is (bending towards its start's X)`"
+              @click="store.editor?.shapeFlexPart(q.shape, shapeRadius)"
+            >
+              {{ q.label }}
+            </button>
+          </div>
         </div>
         <p class="same muted">
           Select all of the same
@@ -260,6 +280,12 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
   margin: 4px 0 8px;
 }
 .hang {
+  margin: 0 0 8px;
+}
+.shapes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   margin: 0 0 8px;
 }
 .same {
