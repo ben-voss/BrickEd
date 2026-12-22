@@ -35,6 +35,14 @@ export class VolumeView {
   /** Each cell's average colour (rgb, linear; see BrickVolume.colour). */
   readonly colourTexture: Data3DTexture;
   private readonly colourBytes: Uint8Array;
+  /**
+   * Each cell's share of plastic to red, green and blue light (rgb: glass
+   * counts by its opacity to each) and to all (a), mipmapped as `texture`:
+   * what the sky probes tint their light by (see BrickVolume.glassByte).
+   * Made once the model has transparent parts; null till then.
+   */
+  glassTexture: Data3DTexture | null = null;
+  private glassBytes: Uint8Array | null = null;
   /** Shows the volume (add it to the model's group: it is in model space). */
   readonly mesh: Mesh<BoxGeometry, ShaderMaterial>;
   private readonly bytes: Uint8Array;
@@ -57,6 +65,7 @@ export class VolumeView {
     this.colourTexture.type = UnsignedByteType;
     this.colourTexture.minFilter = this.colourTexture.magFilter = NearestFilter;
     this.colourTexture.needsUpdate = true;
+    this.makeGlass();
     volume.takeDirty();
 
     // A unit cube from (0, 0, 0) to (1, 1, 1), stretched over the volume.
@@ -89,10 +98,30 @@ export class VolumeView {
     };
   }
 
+  /** The glass texture, from every cell, if the model has transparent parts and there is none yet. */
+  private makeGlass(): boolean {
+    const v = this.volume;
+    if (this.glassTexture || v.glassCopies <= 0) return false;
+    const [nx, ny, nz] = v.dims;
+    const bytes = new Uint8Array(v.sum.length * 4);
+    for (let i = 0; i < v.sum.length; i++) v.glassByte(i, bytes);
+    const t = new Data3DTexture(bytes, nx, ny, nz);
+    t.format = RGBAFormat;
+    t.type = UnsignedByteType;
+    t.minFilter = LinearMipmapLinearFilter;
+    t.magFilter = LinearFilter;
+    t.generateMipmaps = true;
+    t.needsUpdate = true;
+    this.glassBytes = bytes;
+    this.glassTexture = t;
+    return true;
+  }
+
   /** Copies the cells changed since the last call to the GPU. Returns whether any had. */
   update(): boolean {
     const d = this.volume.takeDirty();
     if (!d) return false;
+    const glass = this.makeGlass() ? null : this.glassBytes;
     const [nx, ny] = this.volume.dims;
     for (let z = d.min[2]; z <= d.max[2]; z++)
       for (let y = d.min[1]; y <= d.max[1]; y++)
@@ -100,8 +129,10 @@ export class VolumeView {
           const i = x + nx * (y + ny * z);
           this.bytes[i] = Math.round(this.volume.share(i) * 255);
           this.volume.colourByte(i, this.colourBytes);
+          if (glass) this.volume.glassByte(i, glass);
         }
     this.texture.needsUpdate = true;
+    if (glass) this.glassTexture!.needsUpdate = true;
     this.colourTexture.needsUpdate = true;
     return true;
   }
@@ -109,6 +140,7 @@ export class VolumeView {
   dispose() {
     this.texture.dispose();
     this.colourTexture.dispose();
+    this.glassTexture?.dispose();
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
   }

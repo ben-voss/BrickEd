@@ -193,7 +193,8 @@ describe("BrickVolume", () => {
 
   it("counts transparent plastic by its opacity, apart from the colour, and takes it away exactly", () => {
     const v = BrickVolume.around([-40, -16, -40], [40, 16, 40]);
-    v.stamp("plate", plate, at(0, 0, 0), 1, [1, 1, 1, 0, 0.2]);
+    v.stamp("plate", plate, at(0, 0, 0), 1, [1, 1, 1, 0, 0.2, 0.2, 0.2]);
+    expect(v.glassCopies).toBe(1);
     expect(v.sum.every((s) => s === 0)).toBe(true);
     expect(v.colour.every((c) => c === 0)).toBe(true);
     const shares = new Set<number>();
@@ -203,21 +204,38 @@ describe("BrickVolume", () => {
     // An opaque plate in the same cells: full, whatever the glass.
     v.stamp("plate", plate, at(0, 0, 0), 1, [1, 0, 0]);
     expect(Math.max(...v.bytes())).toBe(255);
-    v.stamp("plate", plate, at(0, 0, 0), -1, [1, 1, 1, 0, 0.2]);
+    v.stamp("plate", plate, at(0, 0, 0), -1, [1, 1, 1, 0, 0.2, 0.2, 0.2]);
     expect(v.glass.every((g) => g === 0)).toBe(true);
+    expect(v.glassCopies).toBe(0);
     // Opacity 1 is opaque plastic.
-    v.stamp("plate", plate, at(0, 0, 0), 1, [0, 0, 1, 0, 1]);
+    v.stamp("plate", plate, at(0, 0, 0), 1, [0, 0, 1, 0, 1, 1, 1]);
     expect(v.glass.every((g) => g === 0)).toBe(true);
+  });
+
+  it("keeps glass's opacity to each colour apart, for the glass texture", () => {
+    const v = BrickVolume.around([-40, -16, -40], [40, 16, 40]);
+    // Red plastic: lets red through, stops green and blue.
+    v.stamp("plate", plate, at(0, 0, 0), 1, [1, 0, 0, 0, 0.2, 1, 1]);
+    const out = new Uint8Array(v.sum.length * 4);
+    const seen = new Set<string>();
+    for (let i = 0; i < v.sum.length; i++) {
+      v.glassByte(i, out);
+      if (out[i * 4 + 3] > 0) seen.add([...out.subarray(i * 4, i * 4 + 4)].join(","));
+    }
+    const share = Math.round(((0.2126 * 3 + 0.7152 * 15 + 0.0722 * 15) / 15) * 255);
+    expect(seen).toEqual(new Set([`51,255,255,${share}`]));
   });
 });
 
 describe("glassOpacity", () => {
-  it("stops a little of the light through clear plastic and most through dark colours", () => {
-    const clear = glassOpacity([0.98, 0.98, 0.98], 0.5);
-    const red = glassOpacity([0.8, 0.02, 0.02], 0.5);
-    expect(clear).toBeGreaterThan(0.15);
-    expect(clear).toBeLessThan(0.25);
-    expect(red).toBeGreaterThan(0.8);
-    expect(red).toBeLessThan(1);
+  it("stops a little of the light through clear plastic, and through red plastic little red and most green and blue", () => {
+    for (const a of glassOpacity([0.98, 0.98, 0.98], 0.5)) {
+      expect(a).toBeGreaterThan(0.15);
+      expect(a).toBeLessThan(0.25);
+    }
+    const [r, g, b] = glassOpacity([0.8, 0.02, 0.02], 0.5);
+    expect(r).toBeLessThan(0.4);
+    expect(g).toBeGreaterThan(0.95);
+    expect(b).toBeGreaterThan(0.95);
   });
 });

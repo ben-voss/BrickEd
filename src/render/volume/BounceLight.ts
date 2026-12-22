@@ -170,6 +170,8 @@ export class BounceLight {
     const volume = {
       tVolume: { value: view.texture },
       tColour: { value: view.colourTexture },
+      tGlass: { value: view.glassTexture ?? view.texture },
+      uGlass: { value: 0 },
       uVolumeOrigin: { value: new Vector3(...v.origin) },
       uVolumeInvExtent: { value: new Vector3(1 / size.x, 1 / size.y, 1 / size.z) },
       uCell: { value: new Vector3(...v.cell) },
@@ -325,8 +327,11 @@ export class BounceLight {
   }
 
   private setLighting(light: BounceLighting) {
+    const view = this.probes.view;
     for (const m of [this.inject, this.gather]) {
       const u = m.uniforms;
+      u.tGlass.value = view.glassTexture ?? view.texture;
+      u.uGlass.value = view.glassTexture ? 1 : 0;
       u.uSunDirection.value.copy(light.sunDirection);
       u.uSunColour.value.copy(light.sunColour);
       u.uSunTan.value = light.sunTan;
@@ -510,6 +515,9 @@ precision highp sampler3D;
 uniform sampler3D tVolume;
 // Per cell: the plastic's average colour (rgb, linear) and metalness (a).
 uniform sampler3D tColour;
+// Per cell: the share of plastic to red, green and blue light (see VolumeView.glassTexture), if uGlass.
+uniform sampler3D tGlass;
+uniform float uGlass;
 uniform vec3 uVolumeOrigin;
 uniform vec3 uVolumeInvExtent;
 uniform vec3 uCell;
@@ -536,16 +544,19 @@ vec2 inVolume(vec3 p, vec3 d) {
   return vec2(max(max(a.x, a.y), a.z), min(min(b.x, b.y), b.z));
 }
 
-// The share of sunlight that reaches p: a cone as wide as the sun, through the volume.
-float sunlight(vec3 p) {
+// The share of sunlight that reaches p, red, green and blue: a cone as wide as the
+// sun, through the volume (coloured by the transparent parts it passes, if any).
+vec3 sunlight(vec3 p) {
   vec2 span = inVolume(p, uSunDirection);
   float minStep = min(uCell.x, uCell.y) * 0.5;
   float t = max(minStep, span.x);
-  float light = 1.0;
+  vec3 light = vec3(1.0);
   for (int i = 0; i < 32; i++) {
-    if (t > span.y || light < 0.02) break;
+    if (t > span.y || max(max(light.r, light.g), light.b) < 0.02) break;
     float width = max(2.0 * t * uSunTan, minStep);
-    float f = plastic(p + uSunDirection * t, max(log2(width / uCell.x), 0.0));
+    vec3 q = p + uSunDirection * t;
+    float lod = max(log2(width / uCell.x), 0.0);
+    vec3 f = uGlass > 0.5 ? textureLod(tGlass, (q - uVolumeOrigin) * uVolumeInvExtent, lod).rgb : vec3(plastic(q, lod));
     light *= sqrt(max(1.0 - f, 0.0));
     t += max(width * 0.5, minStep);
   }
@@ -562,7 +573,8 @@ vec3 litSurface(vec3 p, vec3 n, vec3 colour, float metal) {
   vec2 sky = skyVisibilityProbes(p, n);
   float open = sky.y > 1e-4 ? clamp(sky.x / sky.y, 0.0, 1.0) : 1.0;
   open = mix(open, 1.0, metal);
-  vec3 studio = shIrradiance(normalize(uModelToStudio * n)) * open;
+  // Coloured by the transparent parts the sky light came through.
+  vec3 studio = shIrradiance(normalize(uModelToStudio * n)) * skyColourProbes(p, n, open);
   return colour * (sun + studio) * ${(1 / Math.PI).toFixed(6)};
 }`;
 

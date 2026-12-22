@@ -27,6 +27,21 @@
  * starts its cones where each leaves the plastic, so it reads as the
  * surface next to it would, and blending it with the open probes beside it
  * neither darkens nor lightens the surface between them.
+ *
+ * Transparent plastic stops some of the light (the volume holds it by its
+ * opacity), and colours what it lets through. The sides keep how much gets
+ * through, to the eye; and a tint, from cones walked through the glass
+ * texture (see VolumeView.glassTexture) red, green and blue apart: how much
+ * more (or less) of each colour they let through than they do to the eye.
+ * A side that sees a share `open` of its sky sees `open + tint` of each
+ * colour. Under a red brick's roof: less green and blue, and red nearly all.
+ *
+ * Not a tint a side (the textures a pass may read are few), but one for the
+ * cones above the probe and one for those below, each cone by how steep it
+ * is, as the sides facing up and down take them (exact for those): a side
+ * facing across takes half of each. A tint is no brighter or darker to the
+ * eye (its colours, weighed as the eye weighs them, sum to 0), so red and
+ * blue say what green is, and both fit one texture.
  */
 
 import {
@@ -100,7 +115,7 @@ export class SkyProbes {
     this.halves = (gl.getParameter(gl.MAX_DRAW_BUFFERS) as number) < 6;
     const [nx, ny, nz] = this.dims;
     this.target = new WebGL3DRenderTarget(nx, ny, nz, {
-      count: this.halves ? 3 : 6,
+      count: this.halves ? 4 : 7,
       type: HalfFloatType,
       format: RGBAFormat,
       minFilter: LinearFilter,
@@ -109,7 +124,7 @@ export class SkyProbes {
     });
     if (this.halves) {
       this.second = new WebGL3DRenderTarget(nx, ny, nz, {
-        count: 3,
+        count: 4,
         type: HalfFloatType,
         format: RGBAFormat,
         minFilter: LinearFilter,
@@ -141,6 +156,7 @@ export class SkyProbes {
         uLayer: { value: 0 },
         uHalf: { value: 0 },
         uTan: { value: Math.tan(half) },
+        tGlass: { value: view.glassTexture ?? t },
         uDirections: { value: coneDirections(CONES) },
       },
       vertexShader: QUAD_VERTEX,
@@ -158,6 +174,11 @@ export class SkyProbes {
     return [a[0], b[0], a[1], b[1], a[2], b[2]];
   }
 
+  /** Each probe's tints, below and above it (red and blue of each: see skyColourProbes). */
+  get tint(): Texture {
+    return this.target.textures[this.halves ? 3 : 6];
+  }
+
   /**
    * Traces every probe again from the volume as it is now (call after
    * VolumeView.update has sent the changed cells). `wait`: block until the
@@ -169,6 +190,15 @@ export class SkyProbes {
     const autoClear = renderer.autoClear;
     renderer.autoClear = false;
     const u = this.material.uniforms;
+    // The colours apart only if there is glass (compiled in: a model without is traced as fast as before).
+    const glass = this.view.glassTexture;
+    u.tGlass.value = glass ?? this.view.texture;
+    const defines = (this.material.defines ??= {}) as Record<string, string>;
+    if ("GLASS" in defines !== !!glass) {
+      if (glass) defines.GLASS = "";
+      else delete defines.GLASS;
+      this.material.needsUpdate = true;
+    }
     try {
       const passes = this.second ? [this.target, this.second] : [this.target];
       passes.forEach((target, half) => {
@@ -201,6 +231,7 @@ export class SkyProbes {
     u.tProbeNY.value = tex[3];
     u.tProbePZ.value = tex[4];
     u.tProbeNZ.value = tex[5];
+    u.tProbeTint.value = this.tint;
     u.uWorldToModel.value.copy(modelWorld).invert();
     u.uProbeOrigin.value.copy(this.origin);
     u.uProbeInvExtent.value.set(1 / this.extent.x, 1 / this.extent.y, 1 / this.extent.z);
@@ -256,6 +287,7 @@ export const probeUniforms = {
   tProbeNY: { value: null as Texture | null },
   tProbePZ: { value: null as Texture | null },
   tProbeNZ: { value: null as Texture | null },
+  tProbeTint: { value: null as Texture | null },
   uWorldToModel: { value: new Matrix4() },
   uProbeOrigin: { value: new Vector3() },
   uProbeInvExtent: { value: new Vector3(1, 1, 1) },
@@ -276,6 +308,7 @@ uniform highp sampler3D tProbePY;
 uniform highp sampler3D tProbeNY;
 uniform highp sampler3D tProbePZ;
 uniform highp sampler3D tProbeNZ;
+uniform highp sampler3D tProbeTint;
 uniform mat4 uWorldToModel;
 uniform vec3 uProbeOrigin;
 uniform vec3 uProbeInvExtent;
@@ -293,10 +326,26 @@ float probeSide(vec4 s) {
   float mu = len > 1e-4 ? dot(s.xyz / len, uSkyUpModel) : 0.0;
   return max(s.w, 0.0) * skyIrradiance(mu);
 }
-vec2 skyVisibilityProbes(vec3 W, vec3 N) {
-  vec3 n = normalize(mat3(uWorldToModel) * N);
+// Where the probes that shade world point W, normal N, are (texture coordinates), and N in model space.
+vec3 probeUvw(vec3 W, vec3 N, out vec3 n) {
+  n = normalize(mat3(uWorldToModel) * N);
   vec3 P = (uWorldToModel * vec4(W, 1.0)).xyz + n * uProbeOffset;
-  vec3 uvw = (P - uProbeOrigin) * uProbeInvExtent;
+  return (P - uProbeOrigin) * uProbeInvExtent;
+}
+// The sky light at W, normal N, red, green and blue, from the share 'open' that
+// gets through to the eye (as skyVisibilityProbes): coloured by the transparent
+// parts it came through.
+vec3 skyColourProbes(vec3 W, vec3 N, float open) {
+  vec3 n;
+  vec4 t = textureLod(tProbeTint, probeUvw(W, N, n), 0.0);
+  // The tint of the cones on the normal's side (+y: xy, -y: zw), both for a side facing across.
+  vec2 rb = mix(0.5 * (t.xy + t.zw), n.y >= 0.0 ? t.xy : t.zw, n.y * n.y);
+  vec3 tint = vec3(rb.x, -(0.2126 * rb.x + 0.0722 * rb.y) / 0.7152, rb.y);
+  return max(vec3(open) + tint, vec3(0.0));
+}
+vec2 skyVisibilityProbes(vec3 W, vec3 N) {
+  vec3 n;
+  vec3 uvw = probeUvw(W, N, n);
   vec3 w = n * n;
   vec4 sx = n.x >= 0.0 ? textureLod(tProbePX, uvw, 0.0) : textureLod(tProbeNX, uvw, 0.0);
   vec4 sy = n.y >= 0.0 ? textureLod(tProbePY, uvw, 0.0) : textureLod(tProbeNY, uvw, 0.0);
@@ -330,15 +379,18 @@ float coneWidth(float t, float tanHalf, float minStep) {
 /** The probe pass: `outputs` sides at once (6, or 3 with uHalf choosing + or -). */
 function probeFragment(outputs: number): string {
   const outs = Array.from({ length: outputs }, (_, i) => `layout(location = ${i}) out highp vec4 out${i};`).join("\n");
+  const outs7 = `${outs}\nlayout(location = ${outputs}) out highp vec4 out${outputs};`;
   const writes =
     outputs === 6
-      ? "out0 = side[0]; out1 = side[2]; out2 = side[4]; out3 = side[1]; out4 = side[3]; out5 = side[5];"
-      : "int h = int(uHalf); out0 = side[h]; out1 = side[2 + h]; out2 = side[4 + h];";
+      ? "out0 = side[0]; out1 = side[2]; out2 = side[4]; out3 = side[1]; out4 = side[3]; out5 = side[5]; out6 = tint;"
+      : "int h = int(uHalf); out0 = side[h]; out1 = side[2 + h]; out2 = side[4 + h]; out3 = tint;";
   return /* glsl */ `
 precision highp float;
 precision highp sampler3D;
-${outs}
+${outs7}
 uniform sampler3D tVolume;
+// Share of plastic to red, green and blue light (see VolumeView.glassTexture), if GLASS.
+uniform sampler3D tGlass;
 uniform vec3 uVolumeOrigin;
 uniform vec3 uVolumeInvExtent;
 uniform vec3 uCell;
@@ -361,7 +413,9 @@ float plastic(vec3 q, float lod) {
 // probe: plastic behind such a surface can't hide its sky, so each side
 // counts only the part of the cone in front of its surface (without this,
 // cones grazing a wall run into the wall itself, and every wall is dark).
-vec3 cone(vec3 p, vec3 d, bool inside) {
+// 'rgb': the light through the glass along the whole cone, red, green and
+// blue apart (for the tint: only its colour is kept).
+vec3 cone(vec3 p, vec3 d, bool inside, out vec3 rgb) {
   // Where the ray is inside the volume's box.
   vec3 inv = 1.0 / d;
   vec3 boxHi = uVolumeOrigin + 1.0 / uVolumeInvExtent;
@@ -383,15 +437,23 @@ vec3 cone(vec3 p, vec3 d, bool inside) {
   vec3 behind = 0.5 * uProbeStep;
   vec3 along = abs(d);
   vec3 light = vec3(1.0);
+  rgb = vec3(1.0);
   for (int i = 0; i < ${STEPS}; i++) {
-    if (t > tOut || max(max(light.x, light.y), light.z) < 0.01) break;
+    if (t > tOut || max(max(max(light.x, light.y), light.z), max(max(rgb.r, rgb.g), rgb.b)) < 0.01) break;
     float width = coneWidth(t, uTan, minStep);
     float lod = max(log2(width / uCell.x), 0.0);
     vec3 q = p + d * t;
     // The mipmaps spread the plastic over the volume's box only: the part
     // of the cone's width outside the box is empty.
     vec3 inBox = clamp(min(q + 0.5 * width, boxHi) - max(q - 0.5 * width, uVolumeOrigin), 0.0, width) / width;
+#ifdef GLASS
+    // The share of plastic to each colour and to the eye: one read, the glass texture holds both.
+    vec4 g = textureLod(tGlass, (q - uVolumeOrigin) * uVolumeInvExtent, lod) * (inBox.x * inBox.y * inBox.z);
+    float f = g.a;
+    rgb *= sqrt(max(1.0 - g.rgb, 0.0));
+#else
     float f = plastic(q, lod) * inBox.x * inBox.y * inBox.z;
+#endif
     // The share of the cone's width in front of each side's surface.
     vec3 front = clamp((along * t + behind) / width + 0.5, 0.0, 1.0);
     // Half a width a step: the cone passes the plastic for half its width.
@@ -407,9 +469,18 @@ void main() {
   vec4 side[6];
   float weight[6];
   for (int k = 0; k < 6; k++) { side[k] = vec4(0.0); weight[k] = 0.0; }
+  // Below (+y) and above (-y): the colour shift, and the weight.
+  vec3 changed[2];
+  float steep[2];
+  for (int k = 0; k < 2; k++) { changed[k] = vec3(0.0); steep[k] = 0.0; }
   for (int i = 0; i < ${CONES}; i++) {
     vec3 d = uDirections[i];
-    vec3 light = cone(p, d, inside);
+    vec3 rgb;
+    vec3 light = cone(p, d, inside, rgb);
+    float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+    int h = d.y >= 0.0 ? 0 : 1;
+    steep[h] += abs(d.y);
+    changed[h] += (rgb - luma) * abs(d.y);
     // Each side (+x, -x, +y, -y, +z, -z) takes the cones on its side, by cosine.
     ivec3 k = ivec3(0, 2, 4) + ivec3(lessThan(d, vec3(0.0)));
     vec3 c = abs(d);
@@ -419,6 +490,9 @@ void main() {
     }
   }
   for (int k = 0; k < 6; k++) side[k] /= max(weight[k], 1e-6);
+  vec3 below = changed[0] / max(steep[0], 1e-6);
+  vec3 above = changed[1] / max(steep[1], 1e-6);
+  vec4 tint = vec4(below.r, below.b, above.r, above.b);
   ${writes}
 }`;
 }

@@ -252,7 +252,6 @@ export class ScreenSpaceReflections {
       ...probeUniforms,
       tBounceLight: { value: null },
       uBounce: { value: 0 },
-      uSkyProbes: { value: 0 },
       uSkyStrength: { value: 0 },
       uViewToWorld: { value: new Matrix4() },
     });
@@ -402,12 +401,12 @@ export class ScreenSpaceReflections {
     t.uGroundNormal.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
     this.compositeMaterial.uniforms.uAOStrength.value = this.aoStrength;
     const sky = this.skyStrength > 0 && (this.skyProbes ? probeUniforms.tProbePX.value : skyUniforms.tSkyDepth.value) !== null;
-    this.compositeMaterial.uniforms.uSkyProbes.value = this.skyProbes ? 1 : 0;
-    const defines = this.traceMaterial.defines as Record<string, string>;
-    if ("SKY_PROBES" in defines !== this.skyProbes) {
+    for (const m of [this.traceMaterial, this.compositeMaterial]) {
+      const defines = (m.defines ??= {}) as Record<string, string>;
+      if ("SKY_PROBES" in defines === this.skyProbes) continue;
       if (this.skyProbes) defines.SKY_PROBES = "";
       else delete defines.SKY_PROBES;
-      this.traceMaterial.needsUpdate = true;
+      m.needsUpdate = true;
     }
     this.compositeMaterial.uniforms.uBounce.value = sky && this.skyProbes && this.bounce && bounceUniforms.tBouncePX.value ? 1 : 0;
     t.uSky.value = sky ? 1 : 0;
@@ -697,6 +696,15 @@ vec2 skySeen(vec3 W, vec3 N) {
   return skyVisibility(W, N);
 #endif
 }
+// The sky light seen, red, green and blue, from the share 'open' (as skySeen):
+// coloured by the transparent parts it came through (the probes only).
+vec3 skyColour(vec3 W, vec3 N, float open) {
+#ifdef SKY_PROBES
+  return skyColourProbes(W, N, open);
+#else
+  return vec3(open);
+#endif
+}
 
 #define AO_SAMPLES 12
 #define AO_MIN_PIXELS 2.0
@@ -811,8 +819,10 @@ void main() {
           // The hit's diffuse environment light is shaded from the sky too
           // (gEnvSpec.a is its share of the colour): a hollow's walls,
           // reflected in its floor, would otherwise be lit as in the open.
-          vec2 sv = skySeen((uViewToWorld * vec4(b, 1.0)).xyz, normalize(mat3(uViewToWorld) * hn));
-          float visible = sv.y > 1e-4 ? sv.x / sv.y : 1.0;
+          vec3 hw = (uViewToWorld * vec4(b, 1.0)).xyz;
+          vec3 hN = normalize(mat3(uViewToWorld) * hn);
+          vec2 sv = skySeen(hw, hN);
+          vec3 visible = skyColour(hw, hN, sv.y > 1e-4 ? sv.x / sv.y : 1.0);
           hc *= 1.0 - texture2D(tEnvSpec, huv).a * (1.0 - visible);
         }
         // And lit by the light bounced onto it, as the composite lights it.
@@ -918,9 +928,23 @@ uniform float uSkyStrength;
 uniform mat4 uViewToWorld;
 ${SKY_GLSL}
 ${PROBE_SKY_GLSL}
-uniform float uSkyProbes;
+// One way of seeing the sky or the other, compiled in (SKY_PROBES), as in the trace pass:
+// with both, and the probes' tint, the pass would read more textures than a fragment shader may.
 vec2 skySeen(vec3 W, vec3 N) {
-  return uSkyProbes > 0.5 ? skyVisibilityProbes(W, N) : skyVisibility(W, N);
+#ifdef SKY_PROBES
+  return skyVisibilityProbes(W, N);
+#else
+  return skyVisibility(W, N);
+#endif
+}
+// The sky light seen, red, green and blue, from the share 'open' (as skySeen):
+// coloured by the transparent parts it came through (the probes only).
+vec3 skyColour(vec3 W, vec3 N, float open) {
+#ifdef SKY_PROBES
+  return skyColourProbes(W, N, open);
+#else
+  return vec3(open);
+#endif
 }
 uniform float uBounce;
 // Light bounced between parts, already times this pixel's colour (the bounce pass).
@@ -1040,13 +1064,18 @@ void main() {
     vec3 N = octDecode(info.rg);
     vec3 P = viewPosition(uInvProj, vUv, depth);
     if (dot(N, viewDir(P)) > 0.0) N = -N;
-    vec2 sv = skySeen((uViewToWorld * vec4(P, 1.0)).xyz, normalize(mat3(uViewToWorld) * N));
-    float sky = mix(1.0, sv.y > 1e-4 ? clamp(sv.x / sv.y, 0.0, 1.0) : 1.0, uSkyStrength);
+    vec3 W = (uViewToWorld * vec4(P, 1.0)).xyz;
+    vec3 WN = normalize(mat3(uViewToWorld) * N);
+    vec2 sv = skySeen(W, WN);
+    float open = sv.y > 1e-4 ? clamp(sv.x / sv.y, 0.0, 1.0) : 1.0;
+    float sky = mix(1.0, open, uSkyStrength);
+    // Coloured by the transparent parts it came through.
+    vec3 colour = mix(vec3(1.0), skyColour(W, WN, open), uSkyStrength);
     // Only the diffuse environment light (its share of the colour is gEnvSpec.a) comes from the sky.
     // With bounced light worked out (below), the hidden sky isn't raised for light bouncing about
     // inside the hollow: that light is the bounce.
     vec3 albedo = texture2D(tAlbedo, vUv).rgb;
-    vec3 seen = uBounce > 0.5 ? vec3(sky) : multiBounce(sky, albedo);
+    vec3 seen = (uBounce > 0.5 ? vec3(sky) : multiBounce(sky, albedo)) + colour - sky;
     color *= 1.0 - texture2D(tEnvSpec, vUv).a * (1.0 - seen);
     // Reflected sky is blocked by the same overhangs.
     skyOcclusion = sky;

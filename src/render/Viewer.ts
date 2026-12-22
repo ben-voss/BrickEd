@@ -1609,7 +1609,7 @@ export class Viewer {
   private stampColour(code: number): number[] {
     const c = this.colorOf(code);
     const out = [...c.rgb, finishOf(c)[0]];
-    if (c.alpha < 1) out.push(glassOpacity(c.rgb, c.alpha));
+    if (c.alpha < 1) out.push(...glassOpacity(c.rgb, c.alpha));
     return out;
   }
 
@@ -2678,16 +2678,16 @@ function sameMatrix(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
 
 /** A copy as it was stamped into the volume: its part, matrix and colour (to take it out again exactly). */
 /**
- * How much of the sky's light a wall of transparent plastic stops, 0..1: the
- * light comes from every side, so each of the wall's two surfaces reflects
- * about a tenth of it (Fresnel, averaged over the hemisphere), and the
- * plastic absorbs the rest as plasticThrough does face on (`rgb`, linear,
- * to the power of twice the density `alpha`), weighed as the eye weighs
- * colours. Its haze only scatters the light: it still arrives.
+ * How much of the sky's red, green and blue light a wall of transparent
+ * plastic stops, 0..1 each: the light comes from every side, so each of the
+ * wall's two surfaces reflects about a tenth of it (Fresnel, averaged over
+ * the hemisphere), and the plastic absorbs the rest as plasticThrough does
+ * face on (`rgb`, linear, to the power of twice the density `alpha`). Its
+ * haze only scatters the light: it still arrives.
  */
-export function glassOpacity(rgb: readonly number[], alpha: number): number {
+export function glassOpacity(rgb: readonly number[], alpha: number): [number, number, number] {
   const t = (i: number) => Math.pow(Math.max(rgb[i], 1e-4), 2 * alpha);
-  return 1 - 0.81 * (0.2126 * t(0) + 0.7152 * t(1) + 0.0722 * t(2));
+  return [1 - 0.81 * t(0), 1 - 0.81 * t(1), 1 - 0.81 * t(2)];
 }
 
 interface Stamped {
