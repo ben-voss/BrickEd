@@ -1628,7 +1628,9 @@ export class Editor {
     const end = edit.index === 0 ? "start" : edit.index === edit.points.length - 1 ? "end" : null;
     // (From the lines as they were: previews change the file's.)
     const face = end ? this.endFace({ ...edit.file, lines: edit.lines }, edit.points, end) : null;
-    const onto = end && !free ? this.connectorUnder(ray, endFits(edit.file, face?.stud ?? false)) : null;
+    // An upright end piece that isn't a round 1 x 1 plate (a cable's plug) goes on nothing (see endFace).
+    const fits = face?.upright && !face.socket ? NO_CONNECTORS : endFits(edit.file, face?.stud ?? false);
+    const onto = end && !free ? this.connectorUnder(ray, fits) : null;
     // On a stud: its end piece's socket on it, if it sits across the path; else its face on the stud's base (the path ends that far up from it).
     if (onto?.stud && face?.socket) return this.previewPoint(edit, this.socketOnStud(edit, onto.m, face.socket), onto.ref, true);
     if (onto) return this.previewPoint(edit, pathEndOnStud(onto.m, end!, onto.stud ? (face?.reach ?? 0) : 0), onto.ref);
@@ -1692,29 +1694,32 @@ export class Editor {
    * past the path's end their outer face is (LDU: what sits on a stud's
    * base), and whether that face is a stud pointing out (as the 12L hose's
    * 757: it goes under a brick or into a hole, not onto a stud). An end
-   * piece upright across the path (the braided string's end studs, round
-   * 1 x 1 plates the string leaves from the side) sits on a stud as a plate
-   * does: its `socket` (the middle of its underside, as a stud's frame: the
-   * path's space) is what goes on it. Nothing for the other families (their
-   * ends are placed as families.ts says), or if its end pieces' geometry
-   * isn't loaded.
+   * piece upright across the path goes on a stud only if it is a round
+   * 1 x 1 plate (one stud of its own, upright: the braided string's end
+   * studs, which the string leaves from the side), as a plate does: its
+   * `socket`, under its stud on its underside (as a stud's frame: the path's
+   * space), goes on the stud. Other upright end pieces (`upright`, no
+   * socket: the electric cables' plugs, whose pins go into sockets along the
+   * cable, end on) go on nothing. Nothing for the other families (their ends
+   * are placed as families.ts says), or if its end pieces' geometry isn't
+   * loaded.
    */
   private endFace(
     file: ModelFile,
     points: readonly PathPoint[],
     end: "start" | "end",
-  ): { reach: number; stud: boolean; socket: Mat | null } {
+  ): { reach: number; stud: boolean; upright: boolean; socket: Mat | null } {
     const path = readPath(file);
     const family = flexStatus(file)?.kind.family ?? "";
     const p = end === "start" ? points[0] : points.at(-1);
-    if (!path || !p || !family.startsWith("links:")) return { reach: 0, stud: false, socket: null };
+    if (!path || !p || !family.startsWith("links:")) return { reach: 0, stud: false, upright: false, socket: null };
     // Out of the path at this end: against the travel (a point's -Y) at the start, along it at the end.
     const k = end === "start" ? 1 : -1;
     const out: V3 = [p.m[1] * k, p.m[4] * k, p.m[7] * k];
     const along = (v: readonly number[]) => (v[0] - p.m[9]) * out[0] + (v[1] - p.m[10]) * out[1] + (v[2] - p.m[11]) * out[2];
     let reach = 0;
     const studs: number[] = [];
-    let socket: { m: Mat; size: number } | null = null;
+    let upright: { socket: Mat | null; size: number } | null = null;
     for (const cap of path.caps) {
       if ((getParam(cap, "group") ?? "start").toLowerCase() !== end) continue;
       const part = getParam(cap, "part");
@@ -1722,11 +1727,14 @@ export class Editor {
       if (!part || !m) continue;
       const b = this.viewer.partBounds(part);
       if (b.isEmpty()) continue;
-      // Upright across the path (its Y square to it): the biggest such piece's underside.
+      // Upright across the path (its Y square to it): the biggest such piece's socket, under its one upright stud.
       const y = Math.hypot(m[1], m[4], m[7]);
       const size = (b.max.x - b.min.x) * (b.max.y - b.min.y) * (b.max.z - b.min.z);
-      if (y > 0 && Math.abs(m[1] * out[0] + m[4] * out[1] + m[7] * out[2]) / y < 0.01 && (!socket || size > socket.size))
-        socket = { m: compose(m, [1, 0, 0, 0, 1, 0, 0, 0, 1, (b.min.x + b.max.x) / 2, b.max.y, (b.min.z + b.max.z) / 2]), size };
+      if (y > 0 && Math.abs(m[1] * out[0] + m[4] * out[1] + m[7] * out[2]) / y < 0.01 && (!upright || size > upright.size)) {
+        const own = this.viewer.partStuds(part).filter((s) => s[4] / (Math.hypot(s[1], s[4], s[7]) || 1) > 0.99);
+        const socket = own.length === 1 ? compose(m, [1, 0, 0, 0, 1, 0, 0, 0, 1, own[0][9], b.max.y, own[0][11]]) : null;
+        upright = { socket, size };
+      }
       for (const x of [b.min.x, b.max.x])
         for (const y of [b.min.y, b.max.y])
           for (const z of [b.min.z, b.max.z]) reach = Math.max(reach, along(transformPoint(m, [x, y, z])));
@@ -1737,7 +1745,12 @@ export class Editor {
       }
     }
     // A stud pointing out at its outer face (a stud is 4 LDU tall).
-    return { reach, stud: studs.some((a) => a >= reach - STUD_HEIGHT - 0.5), socket: socket?.m ?? null };
+    return {
+      reach,
+      stud: studs.some((a) => a >= reach - STUD_HEIGHT - 0.5),
+      upright: upright !== null,
+      socket: upright?.socket ?? null,
+    };
   }
 
   /**
@@ -1756,9 +1769,8 @@ export class Editor {
     const toward: V3 = [other[9] - stud[9], other[10] - stud[10], other[11] - stud[11]];
     // Angles about the stud's Y, in its X-Z plane.
     const angle = (v: V3) => Math.atan2(v[0] * stud[2] + v[1] * stud[5] + v[2] * stud[8], v[0] * stud[0] + v[1] * stud[3] + v[2] * stud[6]);
-    const across = Math.hypot(
-      ...toward.map((t, i) => t - (toward[0] * stud[1] + toward[1] * stud[4] + toward[2] * stud[7]) * stud[1 + 3 * i]),
-    );
+    const up = toward[0] * stud[1] + toward[1] * stud[4] + toward[2] * stud[7];
+    const across = Math.hypot(...toward.map((t, i) => t - up * stud[1 + 3 * i]));
     const t = across > 1e-6 ? angle(leave) - angle(toward) : 0;
     const turn = [Math.cos(t), 0, Math.sin(t), 0, 1, 0, -Math.sin(t), 0, Math.cos(t), 0, 0, 0];
     return compose(compose(stud, turn), rel);
@@ -2965,6 +2977,8 @@ type Connector = "stud" | PortKind;
 const ALL_CONNECTORS: ReadonlySet<Connector> = new Set(["stud", "pinHole", "axleHole", "nozzle"]);
 const TUBE_ENDS: ReadonlySet<Connector> = new Set(["stud", "nozzle"]);
 const PLUG_ENDS: ReadonlySet<Connector> = new Set(["stud", "pinHole", "axleHole"]);
+/** An end piece upright across the path that isn't a round 1 x 1 plate (Editor.endFace): onto nothing. */
+const NO_CONNECTORS: ReadonlySet<Connector> = new Set();
 /** An end that is a stud itself (Editor.endFace): not onto a stud. */
 const HOLE_ENDS: ReadonlySet<Connector> = new Set(["pinHole", "axleHole"]);
 

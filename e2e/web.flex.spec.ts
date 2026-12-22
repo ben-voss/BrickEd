@@ -968,3 +968,33 @@ test("a 9V electric cable is a flexible part: its plugs where the library part h
   expect(await count("567c02.dat")).toBe(2);
   expect(errors).toEqual([]);
 });
+
+test("an electric cable's plug doesn't go on a stud (its pins go into a socket, end on): dragged over studs, it slides", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  const attached = (name: string) =>
+    editor(
+      page,
+      `e.doc.files.find((f) => f.name === "${name}").lines.filter((l) => l.kind === "raw" && l.text.includes("PATH_ATTACH")).length`,
+    );
+  // A 4.5V cable's plug (Type 2) and an NXT cable's (RJ12): upright across the cable, but not plates.
+  for (const [part, plug] of [
+    ["567c03", "567c02"],
+    ["933c02", "933c01"],
+  ]) {
+    await editor(page, `e.addPartAt("${part}.dat", 0, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+    await expect.poll(() => editor(page, `e.selectionProperties().file`)).toBe(`${part}.dat`);
+    await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+    await expect.poll(() => editor(page, `e.viewer.partBounds("${plug}.dat").isEmpty()`)).toBe(false);
+    await drag(page, await editor(page, `e.viewer.pathHandleOnScreen(1)`), {
+      clientX: box.x + box.width * 0.5,
+      clientY: box.y + box.height * 0.45,
+    });
+    await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+    expect(await attached(`${part}-flex-1.ldr`)).toBe(0);
+    await editor(page, `e.undo()`);
+  }
+  expect(errors).toEqual([]);
+});
