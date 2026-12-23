@@ -657,6 +657,24 @@ describe("Editor path handles", () => {
     expect(attachLinesOf(file())).toEqual([
       expect.stringMatching(new RegExp(`^0 !BRICKED PATH_ATTACH \\[point=${index}\\] \\[part=32123a\\.dat\\] \\[at=0 0 0 `)),
     ]);
+
+    // The bush moved: the belt's pulley goes with it, still in its groove.
+    h.ed.select([h.refs()[0].id]);
+    h.ed.moveSelectionBy(0, 20);
+    await h.settle();
+    expect(pointsOf(file())[index].slice(0, 3)).toEqual([220 - belt.m[9], 0 - belt.m[10], 0 - belt.m[11]].map((v) => v + 0));
+    h.ed.select([belt.id]);
+
+    // Its handle dragged off the bush (over nothing): it comes off it, the bush staying where it is.
+    const bush = h.refs()[0].m.slice();
+    h.viewer.pickAlongResult = null;
+    drag.start(index, ray([220, -100, 0], [0, 1, 0]));
+    drag.drag(ray([260, -100, 20], [0, 1, 0]), false);
+    drag.end(true);
+    await h.settle();
+    expect(h.refs()[0].m).toEqual(bush);
+    expect(attachLinesOf(file())).toEqual([]);
+    expect(pointsOf(file())[index].slice(0, 3)).not.toEqual([220 - belt.m[9], 0 - belt.m[10], 0 - belt.m[11]].map((v) => v + 0));
   });
 
   it("puts a point between the ends through a pin hole, and keeps it there as the part moves; deleted, its attachment goes", async () => {
