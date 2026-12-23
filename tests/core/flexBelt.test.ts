@@ -170,7 +170,7 @@ describe("a belt's pulleys on axles", () => {
     const one = circlePoint(at(0, 0), PULLEY_RADIUS);
     const two = circlePoint(at(20, 0), PULLEY_RADIUS);
     // (In order round the loop, the way the belt goes round them: else it crosses itself.)
-    const three = circlePoint(at(10, -20), PULLEY_RADIUS);
+    const three = circlePoint(at(10, 20), PULLEY_RADIUS);
     const before = [one, two, three];
     // The first moved (its part moved, say) and it is on an axle: the last, free, slides instead.
     const moved = [{ ...one, m: at(-5, 0) }, two, three];

@@ -606,14 +606,14 @@ describe("circle points", () => {
   });
 
   it("passes a circle it only touches on its way (the way round it goes)", () => {
-    // Along y = 20, over a circle of radius 20 at the origin: going +X there is clockwise about +Z.
-    const c = new PathCurve([heading([-60, 20, 0]), circle([0, 0, 0], 20, true), heading([60, 20, 0])]);
+    // Along y = 20, over a circle of radius 20 at the origin: going +X there is left-handed about +Z, counter-clockwise.
+    const c = new PathCurve([heading([-60, 20, 0]), circle([0, 0, 0], 20, false), heading([60, 20, 0])]);
     expect(c.length).toBeCloseTo(120, 3);
     for (const q of samples(c)) expect(q.p[1]).toBeCloseTo(20, 6);
   });
 
   it("goes round under a circle the other way round, on it from where it touches to where it leaves", () => {
-    const c = new PathCurve([heading([-60, 20, 0]), circle([0, 0, 0], 20, false), heading([60, 20, 0])]);
+    const c = new PathCurve([heading([-60, 20, 0]), circle([0, 0, 0], 20, true), heading([60, 20, 0])]);
     const q = samples(c);
     // Round under it: through (0, -20), not inside it, and on it for over half a turn.
     const dist = (p: V3) => Math.hypot(p[0], p[1]);
@@ -656,12 +656,46 @@ describe("circle points", () => {
     expect(sharpest(c)).toBeLessThan(0.06);
   });
 
+  it("winds as LDCad does: a band crossed between two pulleys, clockwise round one and counter-clockwise round the other", () => {
+    // A crossed rubber band as made in LDCad: two pulleys 140 apart (radius 30), xyCW round the first and xyCCW
+    // round the second, and a bezier point either side of where it crosses, each heading (its -Y) the way it goes.
+    const bezier = (p: V3, rot: number[], prev: number, next: number) => ({ m: [...rot, ...p], prev, next });
+    const [c, s] = [0.469472, 0.882948];
+    const c0 = new PathCurve(
+      [
+        circle([0, 0, 0], 30, true),
+        bezier([70, 0, 2], [-c, -s, 0, s, -c, 0, 0, 0, 1], 16.5, 14.5),
+        circle([140, 0, 0], 30, false),
+        bezier([70, 0, -2], [-c, s, 0, -s, -c, 0, 0, 0, 1], 16, 16.5),
+      ],
+      undefined,
+      true,
+    );
+    // As long as a crossed belt round the two, give or take (the bezier points are only near its runs).
+    const phi = Math.asin(60 / 140);
+    const crossed = 2 * Math.sqrt(140 * 140 - 60 * 60) + 2 * 30 * (Math.PI + 2 * phi);
+    expect(Math.abs(c0.length - crossed) / crossed).toBeLessThan(0.005);
+    // Between the pulleys, on the two lines crossing at (70, 0) that touch both (wound the other way, it wiggles).
+    for (const x of samples(c0).filter((x) => x.p[0] > 30 && x.p[0] < 110)) {
+      const off = Math.min(...[1, -1].map((k) => Math.abs(x.p[1] - k * (x.p[0] - 70) * Math.tan(phi))));
+      expect(off).toBeLessThan(1.5);
+    }
+    // Smooth all the way round, and round each pulley more than half a turn, outside it.
+    expect(sharpest(c0)).toBeLessThan(0.06);
+    const q = samples(c0, 2000);
+    for (const centre of [0, 140]) {
+      const on = q.filter((x) => Math.abs(Math.hypot(x.p[0] - centre, x.p[1]) - 30) < 0.01);
+      expect(on.length / q.length).toBeGreaterThan((30 * Math.PI) / c0.length);
+      expect(Math.min(...q.map((x) => Math.hypot(x.p[0] - centre, x.p[1])))).toBeGreaterThan(30 - 0.05);
+    }
+  });
+
   it("goes round a circle in its ZY plane when it says so", () => {
     // The circle's plane is its local ZY: turned so that is the world's XY (local Z along world X, local X along -Z).
     const m = [0, 0, 1, 0, 1, 0, -1, 0, 0, 0, 0, 0];
     const c = new PathCurve([
       heading([-60, 20, 0]),
-      { m, prev: 20, next: 20, circle: { r: 20, plane: "zy" as const, cw: false } },
+      { m, prev: 20, next: 20, circle: { r: 20, plane: "zy" as const, cw: true } },
       heading([60, 20, 0]),
     ]);
     for (const q of samples(c)) expect(q.p[2]).toBeCloseTo(0, 6);

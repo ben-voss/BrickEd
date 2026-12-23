@@ -29,9 +29,12 @@
  * (their common tangent), and to or from an ordinary point it is a Bézier
  * curve as usual, the circle point's handle along the tangent. LDCad's
  * documentation doesn't say which way round is clockwise, nor how the path
- * joins a circle: here counter-clockwise is right-handed about the plane's
- * first axis crossed with its second (about +Z for xy, about -X for zy),
- * and the path joins as a belt would. A circle point at an end only starts
+ * joins a circle. Clockwise is right-handed about the plane's first axis
+ * crossed with its second (about +Z for xy, about -X for zy): from the
+ * first axis towards the second, clockwise as LDraw's front view shows xy
+ * (Y down). Checked against a crossed rubber band made in LDCad (xyCW round
+ * one pulley, xyCCW round the other, bezier points where it crosses); zy is
+ * taken to follow xy. The path joins as a belt would. A circle point at an end only starts
  * or ends the path where it touches its circle. Its frame's roll is not one
  * of the path's (prevYRoll and nextYRoll are kept, not drawn).
  *
@@ -250,10 +253,10 @@ const columnOf = (m: Mat, k: number): V3 => [m[k], m[3 + k], m[6 + k]];
 function circleOf(p: CurvePoint): Placed | null {
   const g = p.circle;
   if (!g || !(g.r > 1e-9)) return null;
-  // Counter-clockwise is right-handed about first axis x second: Z for xy, -X for zy.
+  // Clockwise is right-handed about first axis x second: Z for xy, -X for zy.
   const n = g.plane === "xy" ? unit(columnOf(p.m, 2), [0, 0, 1]) : unit(scale(columnOf(p.m, 0), -1), [-1, 0, 0]);
   const e1 = perpendicular(n);
-  return { c: positionOf(p.m), n, r: g.r, sense: g.cw ? -1 : 1, e1, e2: cross(n, e1) };
+  return { c: positionOf(p.m), n, r: g.r, sense: g.cw ? 1 : -1, e1, e2: cross(n, e1) };
 }
 
 /** Where the path touches a circle, and which way it goes there. */

@@ -91,8 +91,8 @@ export function asCirclePoint(points: readonly PathPoint[], index: number, curve
   const n = plane === "xy" ? z : scale(x, -1);
   const t = here.t;
   const cross: V3 = [t[1] * n[2] - t[2] * n[1], t[2] * n[0] - t[0] * n[2], t[0] * n[1] - t[1] * n[0]];
-  // The point is c + sense r (t × n): so sense is along -inward·(t × n).
-  const cw = dot(scale(inward, -1), cross) < 0;
+  // The point is c + sense r (t × n): so sense is along -inward·(t × n); clockwise is sense +1.
+  const cw = dot(scale(inward, -1), cross) > 0;
   const meta = { cmd: p.meta.cmd, params: p.meta.params.map(([k, v]) => [k, v] as [string, string]) };
   const circle: CircleGuide = { r, plane, cw };
   setParam(meta, "type", "circle");
