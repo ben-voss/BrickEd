@@ -75,7 +75,7 @@ export interface PartGeometryData extends LodData {
   connectors: Float32Array;
   /**
    * Where a flexible part's end can go on this one beyond its studs: pin
-   * holes, axle holes and pneumatic nozzles (core/ldraw/ports.ts), packed as
+   * holes, axle holes, pneumatic nozzles, axles and bars (core/ldraw/ports.ts), packed as
    * packPorts writes them (13 numbers each).
    */
   ports: Float32Array;

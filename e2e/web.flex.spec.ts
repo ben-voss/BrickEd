@@ -480,6 +480,51 @@ for (const [part, what] of [
     expect(errors).toEqual([]);
   });
 
+test("a minifig chain's end dragged over a bar goes round it: its end ring's hole on the bar, along it", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Open…" }).click();
+  // A 3L bar lying along X, from x -30 to 30, 40 LDU up.
+  const bar = `1 7 -30 -40 0 0 1 0 -1 0 0 0 0 1 87994.dat\n`;
+  await (await chooser).setFiles({ name: "bar.ldr", mimeType: "text/plain", buffer: Buffer.from(bar) });
+  await expect.poll(() => editor(page, `e.doc.files[0].lines.filter((l) => l.kind === "ref").length`)).toBe(1);
+  await page.waitForFunction(synced);
+  expect(await editor(page, `e.viewer.partPorts("87994.dat").filter((p) => p.kind === "bar").length`)).toBe(31);
+
+  const box = (await page.locator(".viewport canvas").last().boundingBox())!;
+  await editor(page, `e.addPartAt("30104.dat", 0, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.8})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(0)`)).not.toBeNull();
+  await page.waitForFunction(synced);
+  const over = (await editor(page, `e.viewer.modelPointOnScreen(4, -40, 0)`)) as Point;
+  await drag(page, (await editor(page, `e.viewer.pathHandleOnScreen(1)`)) as Point, over);
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  const file = `e.doc.files.find((f) => f.name === "30104-flex-1.ldr")`;
+  expect(await editor(page, `${file}.lines.find((l) => l.kind === "raw" && l.text.includes("PATH_ATTACH"))?.text`)).toMatch(
+    /^0 !BRICKED PATH_ATTACH \[end=end\] \[part=87994\.dat\]/,
+  );
+  // Its end ring nearest the bar: its hole's middle, (0, 2, 0) in it, on the bar's axis; its Y along X.
+  const ring = (await editor(
+    page,
+    `(() => {
+      const r = e.doc.files[0].lines.find((l) => l.kind === "ref" && l.file === "30104-flex-1.ldr").m;
+      const at = (m) => [0, 1, 2].map((i) => r[3 * i] * m[9 + 0] + r[3 * i + 1] * m[9 + 1] + r[3 * i + 2] * m[9 + 2] + r[9 + i]);
+      const turn = (m) => [0, 1, 2].map((i) => r[3 * i] * m[1] + r[3 * i + 1] * m[4] + r[3 * i + 2] * m[7]);
+      const rings = ${file}.lines.filter((l) => l.kind === "ref" && l.file.toLowerCase() === "30104k01.dat");
+      return rings.map((l) => {
+        const o = at(l.m);
+        const y = turn(l.m);
+        return { hole: [0, 1, 2].map((i) => o[i] + 2 * y[i]), y };
+      });
+    })()`,
+  )) as { hole: number[]; y: number[] }[];
+  const on = ring.reduce((a, b) => (Math.hypot(a.hole[1] + 40, a.hole[2]) < Math.hypot(b.hole[1] + 40, b.hole[2]) ? a : b));
+  expect(Math.hypot(on.hole[1] + 40, on.hole[2])).toBeLessThan(0.1);
+  expect(Math.abs(on.hole[0])).toBeLessThan(30);
+  expect(Math.abs(on.y[0])).toBeCloseTo(1, 3);
+  expect(errors).toEqual([]);
+});
+
 test("a tube's end put on a brick's stud stays on it when the brick is moved with the arrow keys; undone together", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   const box = (await page.locator(".viewport canvas").boundingBox())!;

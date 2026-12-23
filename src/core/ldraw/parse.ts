@@ -55,6 +55,8 @@ export interface LDrawFile {
   refs: string[];
   /** BFC CERTIFY: its triangles' winding is meaningful (see flatten). */
   certified: boolean;
+  /** Its !LDRAW_ORG says it is a primitive (also 8_ and 48_ ones). */
+  primitive?: boolean;
 }
 
 export function normaliseName(name: string): string {
@@ -116,6 +118,7 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
       const f = cur ?? start(defaultName);
       if (t[1] === "!LDRAW_ORG" && t[2]) {
         f.kind = orgKind(t[2]);
+        f.primitive = /primitive$/i.test(t[2]);
       } else if (t[1] === "BFC") {
         for (let i = 2; i < t.length; i++) {
           if (t[i] === "INVERTNEXT") invertNext = true;

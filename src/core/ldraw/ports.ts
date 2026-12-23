@@ -23,14 +23,32 @@
  *             t04o3333 quarters, as wide as it, round its end). The port is
  *             where that run starts (a tube pushed on all the way), pointing
  *             out along it. Pneumatic parts only.
+ *   axle      the tip of an axle (or an axle pin's…): the axle-end
+ *             primitives (axleend, axleend2, axleend2hole), which put their
+ *             origin on the tip, +Y into the axle.
+ *   bar       a point along a bar (a 3.2 mm one: a cylinder of radius 4
+ *             LDU, which the library draws plainly, as 4-4cyli, -cylo or
+ *             -cylc), every 2 LDU from end to end, its Y along the bar:
+ *             where a clip or a ring goes round it. Facing out (a hole of
+ *             that size is the same cylinder turned inside out), drawn in
+ *             the part or its subparts (the solid tube under a 1 x N plate,
+ *             stud3, is a primitive's), in a certified part (else which
+ *             way it faces isn't known); coaxial cylinders end to end are
+ *             one bar. Not in pneumatic parts (their nozzles are as wide,
+ *             their tubes' bores too).
+ *   barEnd    a bar's free tip, capped by a 4-4disc: where a tube pushed
+ *             on over it stops (6 LDU back from the tip, as far onto it as
+ *             onto a nozzle; less on a short bar), pointing out along it.
+ *   barHole   a hole a bar goes through (the same cylinders facing in, as
+ *             in a minifig chain's end ring): its middle, its Y along it.
  */
 
 import { compose } from "./matrix";
 
-export type PortKind = "pinHole" | "axleHole" | "nozzle";
+export type PortKind = "pinHole" | "axleHole" | "nozzle" | "axle" | "bar" | "barEnd" | "barHole";
 
 /** As PartGeometryData.ports stores them: a code, then the 12 numbers of the transform. */
-export const PORT_CODES: readonly PortKind[] = ["pinHole", "axleHole", "nozzle"];
+export const PORT_CODES: readonly PortKind[] = ["pinHole", "axleHole", "nozzle", "axle", "bar", "barEnd", "barHole"];
 
 export interface Port {
   kind: PortKind;
@@ -46,6 +64,10 @@ const baseName = (name: string) =>
 
 const PIN_HOLE = /^peghole\d*\.dat$/;
 const AXLE_HOLE = /^(axlehole|axlehol4|axlehol5|axl[234]hole)\.dat$/;
+/** An axle's tip (not axleend20, a stretch of axle with an axleend2 at its far end; not axl2end and the like, axle holes' faces). */
+const AXLE_END = /^axleend(2|2hole)?\.dat$/;
+/** What a bar is drawn with: cylinders, and the discs that cap its ends. */
+const BAR_SHAPE = /^4-4(cyli|cylo|cylc|disc)\.dat$/;
 /** Round primitives a nozzle is drawn with: cylinders, cones, and the tori that round off a lip. */
 const ROUND = /^(4-4(cyli|con\d+)|t\d\d[oiq]\d{4})\.dat$/;
 /** A torus primitive's name: its minor radius as a share of its major (tNNoRRRR: RRRR / 10000). */
@@ -53,7 +75,7 @@ const TORUS = /^t\d\d[oiq](\d{4})\.dat$/;
 
 /**
  * The ports a type-1 line (as placed in part space: `m`) is, if any: a pin
- * hole's opening, or both openings of an axle hole.
+ * hole's opening, both openings of an axle hole, or an axle's tip.
  */
 export function portsOfPrimitive(name: string, m: readonly number[]): Port[] {
   const n = baseName(name);
@@ -63,8 +85,12 @@ export function portsOfPrimitive(name: string, m: readonly number[]): Port[] {
       { kind: "axleHole", m: unitFrame(m, false, 0) },
       { kind: "axleHole", m: unitFrame(m, true, 1) },
     ];
+  if (AXLE_END.test(n)) return [{ kind: "axle", m: unitFrame(m, false, 0) }];
   return [];
 }
+
+/** Whether a type-1 line names a primitive a bar may be drawn with (see barsOf). */
+export const isBarShape = (name: string) => BAR_SHAPE.test(baseName(name));
 
 /** Whether a type-1 line names a round primitive a nozzle may be made of (see nozzlesOf). */
 export const isRound = (name: string) => ROUND.test(baseName(name));
@@ -173,6 +199,83 @@ export function nozzlesOf(rounds: readonly { name: string; m: readonly number[] 
       base = len(sub(next.start, base)) < JOIN ? next.end : next.start;
     }
     out.push({ kind: "nozzle", m: portFrame(base, a) });
+  }
+  return out;
+}
+
+/** A primitive a bar may be drawn with, as placed in part space, and whether it faces out (as its triangles are wound). */
+export interface BarShape {
+  name: string;
+  m: readonly number[];
+  outward: boolean;
+}
+
+/** A bar's radius (3.2 mm), how far apart the points along it are, and how long one must be (LDU). */
+const BAR_RADIUS = 4;
+const BAR_STEP = 2;
+const BAR_MIN = 4;
+/** How far a tube goes on over a bar's tip (LDU). */
+const BAR_SLEEVE = 6;
+
+/** The bars and bar holes among a part's cylinders (each as placed in part space), as ports: see the module comment. */
+export function barsOf(shapes: readonly BarShape[]): Port[] {
+  const cylinders: { start: V3; end: V3; axis: V3; outward: boolean }[] = [];
+  const caps: { c: V3; axis: V3 }[] = [];
+  for (const s of shapes) {
+    const x = col(s.m, 0);
+    const y = col(s.m, 1);
+    const z = col(s.m, 2);
+    // Round, of a bar's radius, its Y square to its X and Z.
+    if (Math.abs(len(x) - BAR_RADIUS) > 0.05 || Math.abs(len(z) - BAR_RADIUS) > 0.05 || len(y) < 1e-3) continue;
+    const axis = unit(y);
+    if ([dot(unit(x), unit(z)), dot(axis, unit(x)), dot(axis, unit(z))].some((d) => Math.abs(d) > 1e-3)) continue;
+    const start: V3 = [s.m[9], s.m[10], s.m[11]];
+    if (baseName(s.name) === "4-4disc.dat") caps.push({ c: start, axis });
+    else cylinders.push({ start, end: add(start, y), axis, outward: s.outward });
+  }
+  // Coaxial cylinders, as stretches along a line through the first's start.
+  const lines: { o: V3; axis: V3; outward: boolean; spans: [number, number][] }[] = [];
+  for (const c of cylinders) {
+    const onLine = (l: (typeof lines)[number]) => {
+      if (l.outward !== c.outward || Math.abs(Math.abs(dot(l.axis, c.axis)) - 1) > 1e-3) return false;
+      const d = sub(c.start, l.o);
+      return len(sub(d, scale(l.axis, dot(d, l.axis)))) < JOIN;
+    };
+    let line = lines.find(onLine);
+    if (!line) lines.push((line = { o: c.start, axis: c.axis, outward: c.outward, spans: [] }));
+    const [a, b] = [dot(sub(c.start, line.o), line.axis), dot(sub(c.end, line.o), line.axis)];
+    line.spans.push([Math.min(a, b), Math.max(a, b)]);
+  }
+  const out: Port[] = [];
+  for (const l of lines) {
+    // Stretches end to end (or overlapping) are one bar (or hole).
+    const spans = l.spans.sort((p, q) => p[0] - q[0]);
+    const bars: [number, number][] = [];
+    for (const s of spans) {
+      const last = bars.at(-1);
+      if (last && s[0] <= last[1] + JOIN) last[1] = Math.max(last[1], s[1]);
+      else bars.push([s[0], s[1]]);
+    }
+    const at = (t: number) => add(l.o, scale(l.axis, t));
+    for (const [t0, t1] of bars) {
+      if (!l.outward) {
+        out.push({ kind: "barHole", m: portFrame(at((t0 + t1) / 2), scale(l.axis, -1)) });
+        continue;
+      }
+      if (t1 - t0 < BAR_MIN) continue;
+      const n = Math.max(1, Math.round((t1 - t0) / BAR_STEP));
+      for (let i = 0; i <= n; i++) out.push({ kind: "bar", m: portFrame(at(t0 + ((t1 - t0) * i) / n), scale(l.axis, -1)) });
+      // Its tips: capped by a disc across it there.
+      for (const [t, way] of [
+        [t0, -1],
+        [t1, 1],
+      ]) {
+        const p = at(t);
+        const back = Math.min(BAR_SLEEVE, (t1 - t0) / 2) * way;
+        if (caps.some((c) => len(sub(c.c, p)) < JOIN && Math.abs(Math.abs(dot(c.axis, l.axis)) - 1) < 1e-3))
+          out.push({ kind: "barEnd", m: portFrame(at(t - back), scale(l.axis, way)) });
+      }
+    }
   }
   return out;
 }

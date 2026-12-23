@@ -7,7 +7,7 @@ import { LibraryService } from "../../src/main/library/LibraryService";
 import { parseLDraw, type LDrawFile } from "../../src/core/ldraw/parse";
 import { parseLDConfig } from "../../src/core/ldraw/colors";
 import { buildPartGeometry } from "../../src/worker/geometry";
-import { nozzlesOf, unpackPorts, type Port } from "../../src/core/ldraw/ports";
+import { barsOf, nozzlesOf, unpackPorts, type Port } from "../../src/core/ldraw/ports";
 import { testLibraryDir } from "../../build/devPaths.ts";
 
 /** The ports of library parts, found as the geometry worker finds them. */
@@ -113,9 +113,14 @@ describe("ports found in library parts", async () => {
     expect(stepped.every((p) => p.m[7] > 0.999)).toBe(true); // pointing -Z: its -Y is -Z
   });
 
-  it("none on a brick, nor on an axle (drawn with axle hole shapes)", () => {
+  it("none on a brick; an axle's tips, pointing out (not its notched middle, drawn with axle hole shapes)", () => {
     expect(ports.get("3001.dat")).toEqual([]);
-    expect(ports.get("32062.dat")).toEqual([]);
+    expect(ports.get("32062.dat")!.map(shown).sort()).toEqual(
+      [
+        ["axle", [-20, 0, 0], [-1, 0, 0]],
+        ["axle", [20, 0, 0], [1, 0, 0]],
+      ].sort(),
+    );
   });
 });
 
@@ -158,6 +163,80 @@ describe("a distribution block's outlets", async () => {
       [20, 10, -18],
     ]);
     expect(nozzles.every((p) => p.m[7] > 0.999)).toBe(true); // its -Y is -Z
+  });
+});
+
+describe("bars from cylinders of a bar's width", () => {
+  /** A cylinder (or disc) along +Y from y, of radius r, h long. */
+  const along = (name: string, y: number, r: number, h: number, outward = true) => ({
+    name,
+    m: [r, 0, 0, 0, h, 0, 0, 0, r, 0, y, 0],
+    outward,
+  });
+  const kinds = (ps: Port[]) => ps.map((p) => p.kind);
+
+  it("points along it every 2 LDU, its Y along it; its capped tips where a tube stops on them, pointing out", () => {
+    const ps = barsOf([along("4-4disc.dat", 0, 4, -1), along("4-4cyli.dat", 0, 4, 20), along("4-4disc.dat", 20, 4, 1)]);
+    const bar = ps.filter((p) => p.kind === "bar");
+    expect(bar.map((p) => p.m[10])).toEqual([0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]);
+    expect(bar.every((p) => Math.abs(p.m[4]) === 1)).toBe(true);
+    expect(ps.filter((p) => p.kind === "barEnd").map((p) => [p.m[10], -p.m[4]])).toEqual([
+      [6, -1],
+      [14, 1],
+    ]);
+  });
+
+  it("coaxial cylinders end to end as one bar; no tips where it isn't capped", () => {
+    const ps = barsOf([along("4-4cylo.dat", 0, 4, 6), along("4-4cyli.dat", 6, 4, 4)]);
+    expect(kinds(ps)).toEqual(Array(6).fill("bar"));
+    expect(ps.at(-1)!.m[10]).toBe(10);
+  });
+
+  it("a hole of a bar's width (the cylinder facing in): its middle", () => {
+    expect(barsOf([along("4-4cyli.dat", 0, 4, 4, false)]).map((p) => [p.kind, p.m[10]])).toEqual([["barHole", 2]]);
+  });
+
+  it("none of another width, nor too short to clip onto", () => {
+    expect(barsOf([along("4-4cyli.dat", 0, 6, 20), along("4-4cyli.dat", 0, 4, 2)])).toEqual([]);
+  });
+});
+
+describe("axles and bars in library parts", async () => {
+  const ports = await portsOf(["3705.dat", "3749.dat", "87994.dat", "30104k01.dat", "2540.dat", "48729b.dat", "3001.dat", "3023.dat"]);
+  const of = (n: string, kind: string) =>
+    ports
+      .get(n)!
+      .filter((p) => p.kind === kind)
+      .map(shown);
+
+  it("an axle's tips, pointing out; an axle pin's one (not where its axle meets the pin)", () => {
+    expect(of("3705.dat", "axle").sort()).toEqual(
+      [
+        ["axle", [-40, 0, 0], [-1, 0, 0]],
+        ["axle", [40, 0, 0], [1, 0, 0]],
+      ].sort(),
+    );
+    expect(of("3749.dat", "axle")).toEqual([["axle", [20, 0, 0], [1, 0, 0]]]);
+  });
+
+  it("a 3L bar: points from end to end, and its two tips", () => {
+    expect(of("87994.dat", "bar").length).toBe(31);
+    expect(of("87994.dat", "barEnd").sort()).toEqual(
+      [
+        ["barEnd", [0, 6, 0], [0, -1, 0]],
+        ["barEnd", [0, 54, 0], [0, 1, 0]],
+      ].sort(),
+    );
+  });
+
+  it("a minifig chain's end ring: the hole a bar goes through", () => {
+    expect(ports.get("30104k01.dat")!.map(shown)).toEqual([["barHole", [0, 2, 0], [0, -1, 0]]]);
+  });
+
+  it("a plate's handle is a bar, without tips (its ends are in the plate); none in a clip, a brick or a plate", () => {
+    expect(of("2540.dat", "bar").length).toBeGreaterThan(0);
+    expect(of("2540.dat", "barEnd")).toEqual([]);
+    for (const n of ["48729b.dat", "3001.dat", "3023.dat"]) expect(of(n, "bar")).toEqual([]);
   });
 });
 

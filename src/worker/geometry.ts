@@ -8,12 +8,24 @@ import type { ColorDef, LineData, LodData, PartGeometryData, PartStuds } from "@
 import { isSnapStud } from "@core/ldraw/studSnap";
 import { isJoint } from "@core/ldraw/collision";
 import { collisionBoxes } from "./collisionShape";
-import { isRound, nozzlesOf, packPorts, portsOfPrimitive, uniquePorts, type Port } from "@core/ldraw/ports";
+import {
+  barsOf,
+  isBarShape,
+  isRound,
+  nozzlesOf,
+  packPorts,
+  portsOfPrimitive,
+  uniquePorts,
+  type BarShape,
+  type Port,
+} from "@core/ldraw/ports";
 
-/** What flatten finds for ports (see core/ldraw/ports.ts): the holes, and the round primitives nozzles are made of. */
+/** What flatten finds for ports (see core/ldraw/ports.ts): the holes and axles, and the round primitives nozzles and bars are made of. */
 interface PortsFound {
   ports: Port[];
   rounds: { name: string; m: number[] }[];
+  /** Bars' cylinders and caps, drawn in the part or its subparts themselves (not in a primitive), certified (see barsOf). */
+  bars: BarShape[];
 }
 
 /**
@@ -238,6 +250,9 @@ function flatten(
             const placed = compose(m, cmd.m);
             ports.ports.push(...portsOfPrimitive(name, placed));
             if (isRound(name)) ports.rounds.push({ name, m: placed });
+            // Which way it faces (a bar out, a hole in): as its triangles will be wound.
+            if (cert && !file.primitive && isBarShape(name))
+              ports.bars.push({ name, m: placed, outward: det3(placed) < 0 === (invert !== cmd.invert) });
           }
           if (studs && INSTANCED_STUDS.has(name) && resolve(name)) {
             studs.push({ kind: name, m: compose(m, cmd.m), color: inheritColor(cmd.color, ctx) });
@@ -391,7 +406,7 @@ export function buildPartGeometry(
 ): PartGeometryData {
   const studRefs: StudRef[] = [];
   const found: number[][] = [];
-  const portsFound: PortsFound = { ports: [], rounds: [] };
+  const portsFound: PortsFound = { ports: [], rounds: [], bars: [] };
   const f0 = flatten(part, resolve, missing, 0, studRefs, found, portsFound);
   // Nozzles are drawn plainly: looked for only in pneumatic parts, where they are (not in tubes: their bulged ends look alike).
   const pneumatic = /pneumatic/i.test(part.description) && !/pneumatic tube/i.test(part.description);
@@ -426,7 +441,9 @@ export function buildPartGeometry(
     logo: null,
     studs,
     connectors: connectorsOf(found),
-    ports: packPorts(uniquePorts([...portsFound.ports, ...nozzles])),
+    ports: packPorts(
+      uniquePorts([...portsFound.ports, ...nozzles, ...(/pneumatic/i.test(part.description) ? [] : barsOf(portsFound.bars))]),
+    ),
     collision: collisionOf(f0),
   };
 }

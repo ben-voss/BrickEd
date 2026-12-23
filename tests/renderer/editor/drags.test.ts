@@ -12,6 +12,7 @@ import { snapSteps } from "@renderer/editor/Editor";
 import type { LdrawRay, PickHit } from "@render/Viewer";
 import { at, ldr, open, type Harness } from "./harness";
 import type { PartRef } from "@core/document/Document";
+import { compose } from "@core/ldraw/matrix";
 
 const TWO = ldr(at(4, 0, 0, 0, "3001.dat"), at(1, 80, 0, 0, "3001.dat"));
 const pos = (m: number[]) => [m[9], m[10], m[11]];
@@ -386,7 +387,7 @@ describe("Editor path handles", () => {
    * either side of the middle; dropped beside a brick with a stud and a pin
    * hole.
    */
-  async function withCable(name: string, description: string, end: string, middle: string) {
+  async function withCable(name: string, description: string, end: string, middle: string, upright = false, own?: string) {
     const h = await open(ldr(at(1, 200, 0, 0, "3001.dat")));
     h.viewer.studs["3001.dat"] = studs(4, 2);
     h.viewer.ports["3001.dat"] = [{ kind: "pinHole", m: [0, 1, 0, -1, 0, 0, 0, 0, 1, -10, -10, 0] }];
@@ -394,11 +395,12 @@ describe("Editor path handles", () => {
     const half = 60;
     const text = [
       `0 ${description}`,
-      `1 16 0 0 ${half} 1 0 0 0 0 1 0 -1 0 ${end}`,
+      // (`upright`: its end pieces' Y across the cable, as a minifig chain's rings.)
+      upright ? `1 16 0 0 ${half} -1 0 0 0 1 0 0 0 -1 ${end}` : `1 16 0 0 ${half} 1 0 0 0 0 1 0 -1 0 ${end}`,
       `1 16 0 0 ${half - 10} 1 0 0 0 0 1 0 ${-(2 * half - 20)} 0 ${middle}`,
-      `1 16 0 0 ${-half} 1 0 0 0 0 -1 0 1 0 ${end}`,
+      upright ? `1 16 0 0 ${-half} 1 0 0 0 1 0 0 0 1 ${end}` : `1 16 0 0 ${-half} 1 0 0 0 0 -1 0 1 0 ${end}`,
     ].join("\n");
-    h.ed.partTexts = async (names) => new Map(names.map((n) => [n, n === name ? text : null]));
+    h.ed.partTexts = async (names) => new Map(names.map((n) => [n, n === name ? (own ?? text) : null]));
     h.viewer.pickResult = null;
     h.viewer.planePoint = new Vector3(0, 0, 0);
     await h.ed.addPartAt(name, 0, 1, 1);
@@ -449,6 +451,94 @@ describe("Editor path handles", () => {
     await over([232, 0, 8]);
     await over([192, -10, 2]);
     expect(attached()).toBe(0);
+  });
+
+  it("puts a ribbed hose's end over an axle's tip", async () => {
+    const { h, cable, attached, last, over } = await withCable("ribbed.dat", "Technic Ribbed Hose  4L", "71944k01.dat", "71944k02.dat");
+    expect(h.ed.selectionProperties()!.flex!.kind.family).toBe("links:71944k02.dat");
+    // An axle's tip at (230, -10, 0), pointing out +X.
+    h.viewer.ports["3001.dat"] = [{ kind: "axle", m: [0, -1, 0, 1, 0, 0, 0, 0, 1, 30, -10, 0] }];
+    await over([228, -10, 2]);
+    expect(attached()).toBe(1);
+    const end = last();
+    expect(end.slice(0, 3)).toEqual([230 - cable.m[9], -10 - cable.m[10], 0 - cable.m[11]].map((v) => v + 0));
+    expect([end[4], end[7], end[10]].map((v) => v + 0)).toEqual([1, 0, 0]); // onto it, -X
+  });
+
+  it("puts a tube's end over a bar's tip, not round the bar", async () => {
+    const { h, tube, path, drag } = await withTube();
+    // A bar along X at y -10, from x 190 to 230: points along it, and its tip (where a tube stops) at 224, pointing out +X.
+    h.viewer.ports["3001.dat"] = [
+      ...Array.from({ length: 21 }, (_, i) => ({ kind: "bar" as const, m: [0, 1, 0, -1, 0, 0, 0, 0, 1, -10 + 2 * i, -10, 0] })),
+      { kind: "barEnd", m: [0, -1, 0, 1, 0, 0, 0, 0, 1, 24, -10, 0] },
+    ];
+    drag.start(1, ray([0, -100, 0], [0, 1, 0]));
+    h.viewer.pickAlongResult = { key: String(h.refs()[0].id), point: new Vector3(226, -10, 2) };
+    drag.drag(ray([226, -100, 2], [0, 1, 0]), false);
+    drag.end(true);
+    await h.settle();
+    const end = path().at(-1)!.split(" ").map(Number);
+    expect(end.slice(0, 3)).toEqual([224 - tube.m[9], -10 - tube.m[10], 0 - tube.m[11]].map((v) => v + 0));
+    expect([end[4], end[7], end[10]].map((v) => v + 0)).toEqual([1, 0, 0]);
+  });
+
+  it("puts a minifig chain's end ring round a bar (its hole on it, along it), not onto a stud or into a pin hole", async () => {
+    const { h, cable, file, attached, over } = await withCable("chain.dat", "Minifig Chain  6L", "30104k01.dat", "30104k02.dat", true);
+    expect(h.ed.selectionProperties()!.flex!.kind.family).toBe("links:30104k02.dat");
+    // The ring's hole: at (0, 2, 0) in it, along its Y.
+    h.viewer.ports["30104k01.dat"] = [{ kind: "barHole", m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0] }];
+    await over([232, 0, 8]);
+    await over([192, -10, 2]);
+    expect(attached()).toBe(0);
+    // A bar along X above the brick, at y -30, from x 180 to 220.
+    h.viewer.ports["3001.dat"] = Array.from({ length: 21 }, (_, i) => ({
+      kind: "bar" as const,
+      m: [0, 1, 0, -1, 0, 0, 0, 0, 1, -20 + 2 * i, -30, 0],
+    }));
+    await over([204.4, -30, 1]);
+    expect(attached()).toBe(1);
+    // The ring at the far end (its last line): its hole's middle on the bar where the pointer was, its Y along it.
+    const rings = file().lines.filter((l): l is PartRef => l.kind === "ref" && l.file === "30104k01.dat");
+    const ring = compose(cable.m, rings.at(-1)!.m);
+    const hole = [0, 1, 2].map((i) => Math.round((ring[9 + i] + 2 * ring[1 + 3 * i]) * 100) / 100 + 0);
+    expect(hole).toEqual([204, -30, 0]);
+    expect(Math.abs(ring[1])).toBeCloseTo(1, 6);
+  });
+
+  it("keeps a hanging chain's end ring round the bar it was put on when let go (its end's roll kept)", async () => {
+    // A 6L chain as the library's are: its links turning in turn, evenly spaced, an end ring at each end, upright.
+    const chain = [
+      "0 Minifig Chain  6L",
+      "1 16 0 0 115.505 -1 0 0 0 1 0 0 0 -1 30104k01.dat",
+      ...Array.from(
+        { length: 6 },
+        (_, k) => `1 16 0 1.5 ${(96.345 - 13.633 * k).toFixed(3)} ${k % 2 ? "-1 0 0 0 0 1 0 1 0" : "0 0 1 1 0 0 0 1 0"} 30104k02.dat`,
+      ),
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 30104k01.dat",
+    ].join("\n");
+    const { h, cable, file } = await withCable("chain.dat", "Minifig Chain  6L", "30104k01.dat", "30104k02.dat", true, chain);
+    expect(file().lines.some((l) => l.kind === "raw" && l.text.startsWith("0 !BRICKED LINK_TURNS"))).toBe(true);
+    h.viewer.ports["30104k01.dat"] = [{ kind: "barHole", m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0] }];
+    // A bar along X near it, at y -30, z 30 (on the brick, as far as the pointer goes), from x 0 to 40: the chain hangs from it.
+    h.viewer.ports["3001.dat"] = Array.from({ length: 21 }, (_, i) => ({
+      kind: "bar" as const,
+      m: [0, 1, 0, -1, 0, 0, 0, 0, 1, -200 + 2 * i, -30, 30],
+    }));
+    const ringAt = () => {
+      const rings = file().lines.filter((l): l is PartRef => l.kind === "ref" && l.file === "30104k01.dat");
+      const g = compose(cable.m, rings.at(-1)!.m);
+      return { hole: [0, 1, 2].map((q) => Math.round((g[9 + q] + 2 * g[1 + 3 * q]) * 100) / 100 + 0), along: Math.abs(g[1]) };
+    };
+    const drag = listeners(h).pathHandleListener;
+    drag.start(pointsOf(file()).length - 1, ray([0, -100, 0], [0, 1, 0]));
+    h.viewer.pickAlongResult = { key: String(h.refs()[0].id), point: new Vector3(20.4, -30, 31) };
+    drag.drag(ray([20.4, -100, 31], [0, 1, 0]), false);
+    expect(pointsOf(file()).length).toBeGreaterThan(2); // hanging
+    expect(ringAt().hole).toEqual([20, -30, 30]);
+    drag.end(true);
+    await h.settle();
+    expect(ringAt().hole).toEqual([20, -30, 30]);
+    expect(ringAt().along).toBeCloseTo(1, 6);
   });
 
   /** The points' posOri, as numbers, and the attachment lines, of a path file. */

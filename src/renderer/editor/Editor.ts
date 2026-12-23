@@ -298,6 +298,8 @@ export class Editor {
       point: Mat;
       /** The path arching over what is between its ends, before it droops. */
       from: ModelFile;
+      /** Its end turned about the path to `point`'s roll (an end piece set on a stud or round a bar: see previewPoint). */
+      roll: boolean;
     } | null;
   } | null = null;
   /**
@@ -1746,12 +1748,14 @@ export class Editor {
     const end = endOf(edit.file, edit.index, edit.points.length);
     // (From the lines as they were: previews change the file's.)
     const face = end ? this.endFace({ ...edit.file, lines: edit.lines }, edit.points, end) : null;
-    // An upright end piece that isn't a round 1 x 1 plate (a cable's plug) goes on nothing (see endFace).
-    const fits = face?.upright && !face.socket ? NO_CONNECTORS : endFits(edit.file, face?.stud ?? false);
+    // An upright end piece that isn't a round 1 x 1 plate (a cable's plug) goes on nothing, unless round a bar (a ring: see endFace).
+    const fits = endFits(edit.file, face?.stud ?? false, face?.upright && !face.socket, face?.ring ?? null);
     const onto = end && !free ? this.connectorUnder(ray, fits) : null;
     // A point between: through a hole (a belt's pulley: on its axle).
     const via = !end && !free ? this.connectorUnder(ray, VIA_FITS) : null;
     if (via) return this.previewPoint(edit, this.viaOn(edit, via.m), via.ref, false, via.inner);
+    // Round a bar: its end piece's ring's hole on it, turned about it as on a stud.
+    if (onto?.kind === "bar" && face?.ring) return this.previewPoint(edit, this.socketOnStud(edit, onto.m, face.ring), onto.ref, true);
     // On a stud: its end piece's socket on it, if it sits across the path; else its face on the stud's base (the path ends that far up from it).
     if (onto?.stud && face?.socket) return this.previewPoint(edit, this.socketOnStud(edit, onto.m, face.socket), onto.ref, true);
     if (onto) return this.previewPoint(edit, pathEndOnStud(onto.m, end!, onto.stud ? (face?.reach ?? 0) : 0), onto.ref, false, onto.inner);
@@ -1779,7 +1783,7 @@ export class Editor {
   private connectorUnder(
     ray: LdrawRay,
     fits: ReadonlySet<Connector>,
-  ): { m: Mat; ref: PartRef | null; stud: boolean; inner: PartRef | null } | null {
+  ): { m: Mat; ref: PartRef | null; stud: boolean; kind: Connector; inner: PartRef | null } | null {
     if (!this.grid.studs) return null;
     const hit = this.viewer.pickAlong(ray, (key) => this.inSelection(key));
     const on = hit ? this.sync.placements.find((p) => p.key === hit.key) : null;
@@ -1787,14 +1791,14 @@ export class Editor {
     const toContext = inverse(this.resolved().m);
     const point = transformPoint(toContext, hit.point.toArray());
     const frames = [
-      ...(fits.has("stud") ? this.viewer.partStuds(on.part) : []).map((m) => ({ m, stud: true })),
+      ...(fits.has("stud") ? this.viewer.partStuds(on.part) : []).map((m) => ({ m, kind: "stud" as Connector })),
       ...this.viewer
         .partPorts(on.part)
         .filter((p) => fits.has(p.kind))
-        .map((p) => ({ m: p.m, stud: false })),
+        .map((p) => ({ m: p.m, kind: p.kind as Connector })),
     ];
     let best: Mat | null = null;
-    let stud = false;
+    let kind: Connector = "stud";
     let bestD = STUD_REACH;
     for (const s of frames) {
       const c = compose(toContext, compose(on.m, s.m));
@@ -1802,7 +1806,7 @@ export class Editor {
       if (d < bestD) {
         bestD = d;
         best = c;
-        stud = s.stud;
+        kind = s.kind;
       }
     }
     if (!best) return null;
@@ -1812,7 +1816,7 @@ export class Editor {
     const sub = ref && id !== null ? findFile(this.doc, ref.file) : null;
     const innerId = sub && id !== null ? childInContext(hit.key, [...this.context, id]) : null;
     const inner = sub?.lines.find((l): l is PartRef => l.kind === "ref" && l.id === innerId) ?? null;
-    return { m: orthonormal(best), ref, stud, inner };
+    return { m: orthonormal(best), ref, stud: kind === "stud", kind, inner };
   }
 
   /**
@@ -1827,26 +1831,28 @@ export class Editor {
    * `socket`, under its stud on its underside (as a stud's frame: the path's
    * space), goes on the stud. Other upright end pieces (`upright`, no
    * socket: the electric cables' plugs, whose pins go into sockets along the
-   * cable, end on) go on nothing. Nothing for the other families (their ends
-   * are placed as families.ts says), or if its end pieces' geometry isn't
-   * loaded.
+   * cable, end on) go on nothing; but one with a hole a bar goes through
+   * (a minifig chain's end ring) goes round a bar: its `ring`, that hole's
+   * middle, its Y along it (the path's space). Nothing for the other
+   * families (their ends are placed as families.ts says), or if its end
+   * pieces' geometry isn't loaded.
    */
   private endFace(
     file: ModelFile,
     points: readonly PathPoint[],
     end: "start" | "end",
-  ): { reach: number; stud: boolean; upright: boolean; socket: Mat | null } {
+  ): { reach: number; stud: boolean; upright: boolean; socket: Mat | null; ring: Mat | null } {
     const path = readPath(file);
     const family = flexStatus(file)?.kind.family ?? "";
     const p = end === "start" ? points[0] : points.at(-1);
-    if (!path || !p || !family.startsWith("links:")) return { reach: 0, stud: false, upright: false, socket: null };
+    if (!path || !p || !family.startsWith("links:")) return { reach: 0, stud: false, upright: false, socket: null, ring: null };
     // Out of the path at this end: against the travel (a point's -Y) at the start, along it at the end.
     const k = end === "start" ? 1 : -1;
     const out: V3 = [p.m[1] * k, p.m[4] * k, p.m[7] * k];
     const along = (v: readonly number[]) => (v[0] - p.m[9]) * out[0] + (v[1] - p.m[10]) * out[1] + (v[2] - p.m[11]) * out[2];
     let reach = 0;
     const studs: number[] = [];
-    let upright: { socket: Mat | null; size: number } | null = null;
+    let upright: { socket: Mat | null; ring: Mat | null; size: number } | null = null;
     for (const cap of path.caps) {
       if ((getParam(cap, "group") ?? "start").toLowerCase() !== end) continue;
       const part = getParam(cap, "part");
@@ -1860,7 +1866,8 @@ export class Editor {
       if (y > 0 && Math.abs(m[1] * out[0] + m[4] * out[1] + m[7] * out[2]) / y < 0.01 && (!upright || size > upright.size)) {
         const own = this.viewer.partStuds(part).filter((s) => s[4] / (Math.hypot(s[1], s[4], s[7]) || 1) > 0.99);
         const socket = own.length === 1 ? compose(m, [1, 0, 0, 0, 1, 0, 0, 0, 1, own[0][9], b.max.y, own[0][11]]) : null;
-        upright = { socket, size };
+        const hole = this.viewer.partPorts(part).find((q) => q.kind === "barHole");
+        upright = { socket, ring: hole ? compose(m, hole.m) : null, size };
       }
       for (const x of [b.min.x, b.max.x])
         for (const y of [b.min.y, b.max.y])
@@ -1877,6 +1884,7 @@ export class Editor {
       stud: studs.some((a) => a >= reach - STUD_HEIGHT - 0.5),
       upright: upright !== null,
       socket: upright?.socket ?? null,
+      ring: upright?.ring ?? null,
     };
   }
 
@@ -1949,7 +1957,7 @@ export class Editor {
       const arch = { ...file, lines: reshape(file, points, {}, this.flexCandidates()) };
       // (Drooped, its points between are replaced: off any holes they were through.)
       const hung = droop ? withoutViaAttachments(file) : file;
-      edit.droop = droop && end ? { ...droop, file: hung, end, on, point, from: arch } : null;
+      edit.droop = droop && end ? { ...droop, file: hung, end, on, point, from: arch, roll: keepRoll && end === "end" } : null;
       const fitted = droop ? { ...hung, lines: reshape(hung, droop.points, {}, this.flexCandidates(), droop.length) } : arch;
       // An end piece set on a stud as a plate is (socketOnStud): the end keeps the roll it was given.
       const shaped = keepRoll && end === "end" ? rolledTo(fitted, point) : fitted;
@@ -1992,7 +2000,7 @@ export class Editor {
     this.pointDrag = null;
     if (edit?.op && commit && edit.droop) {
       // Drooped: resting on what's under it, if it can (as Hang does).
-      const { file, points, length, down, end, on, point, from } = edit.droop;
+      const { file, points, length, down, end, on, point, from, roll } = edit.droop;
       const flex = this.selectedFlexible();
       const path = readPath(from);
       if (flex && path) {
@@ -2006,7 +2014,9 @@ export class Editor {
           from: pathCurve(path),
         });
         // Resting on them, still as long as it is to be; else the gentlest curve, arching over them, as it was.
-        const rested = clear && this.keepsLength({ ...file, lines }) ? lines : from.lines;
+        const kept = clear && this.keepsLength({ ...file, lines }) ? lines : from.lines;
+        // (Its end keeping the roll it was given, as it had while dragged.)
+        const rested = roll ? rolledTo({ ...file, lines: kept }, point).lines : kept;
         edit.op.revert(this.doc);
         edit.op = new ReplaceFileLines("Move Point", file.key, attach({ ...file, lines: rested }, end, edit.ref, on, point).lines);
         edit.op.apply(this.doc);
@@ -3185,13 +3195,16 @@ function isolateLargestComponent(v: Vector3): Vector3 {
 /** What a flexible part's end can go onto: a stud, or a port (core/ldraw/ports.ts). */
 type Connector = "stud" | PortKind;
 
-const ALL_CONNECTORS: ReadonlySet<Connector> = new Set(["stud", "pinHole", "axleHole", "nozzle"]);
-const TUBE_ENDS: ReadonlySet<Connector> = new Set(["stud", "nozzle"]);
+const ALL_CONNECTORS: ReadonlySet<Connector> = new Set(["stud", "pinHole", "axleHole", "nozzle", "axle", "barEnd"]);
+/** A tube: onto a nozzle, or over a bar's tip (as wide: 3.2 mm). */
+const TUBE_ENDS: ReadonlySet<Connector> = new Set(["stud", "nozzle", "barEnd"]);
 const PLUG_ENDS: ReadonlySet<Connector> = new Set(["stud", "pinHole", "axleHole"]);
 /** An end piece upright across the path that isn't a round 1 x 1 plate (Editor.endFace): onto nothing. */
 const NO_CONNECTORS: ReadonlySet<Connector> = new Set();
 /** An end that is a stud itself (Editor.endFace): not onto a stud. */
 const HOLE_ENDS: ReadonlySet<Connector> = new Set(["pinHole", "axleHole"]);
+/** An end that goes round a bar (a minifig chain's end ring: Editor.endFace's ring). */
+const RING_ENDS: ReadonlySet<Connector> = new Set(["bar"]);
 
 /** What a point between the ends goes onto: holes (a cable through one; a pulley on an axle in one). */
 const VIA_FITS: ReadonlySet<Connector> = new Set<Connector>(["pinHole", "axleHole"]);
@@ -3217,8 +3230,9 @@ function endOf(file: ModelFile, index: number, count: number): "start" | "end" |
  *                       doesn't know: nothing;
  *   Circuit Cubes       clips that plug into the cubes: nothing;
  *   23221               plain rings: nothing;
- *   minifig chains      end links that clip onto a bar or into a minifig's
- *                       hand, which BrickEd has no connectors for: nothing.
+ *   minifig chains      end rings that go round a bar (a minifig's hand,
+ *                       which holds one, BrickEd has no connector for);
+ *   ribbed hoses        as the other hoses, and over an axle's tip.
  */
 const CABLE_ENDS: ReadonlyMap<string, ReadonlySet<Connector>> = new Map([
   ["links:40002k02.dat", new Set<Connector>(["pinHole"])],
@@ -3226,20 +3240,24 @@ const CABLE_ENDS: ReadonlyMap<string, ReadonlySet<Connector>> = new Map([
   ["links:932.dat", NO_CONNECTORS],
   ["links:t1059k02.dat", NO_CONNECTORS],
   ["links:23221k01.dat", NO_CONNECTORS],
-  ["links:30104k02.dat", NO_CONNECTORS],
-  ["links:60169k02.dat", NO_CONNECTORS],
+  ["links:30104k02.dat", RING_ENDS],
+  ["links:60169k02.dat", RING_ENDS],
+  ["links:71944k02.dat", new Set<Connector>([...PLUG_ENDS, "axle"])],
 ]);
 
 /**
- * What the ends of a flexible part fit: a pneumatic tube a nozzle (or a
- * stud, as before); a cable as CABLE_ENDS says; the others (hoses, axles,
- * cables with bars, string) a stud, pin hole or axle hole (an end that is
- * itself a stud, `studEnd`, a hole only); one BrickEd didn't make, anything.
+ * What the ends of a flexible part fit: a pneumatic tube a nozzle or a
+ * bar's tip (or a stud, as before); a cable as CABLE_ENDS says; the others
+ * (hoses, axles, cables with bars, string) a stud, pin hole or axle hole (an
+ * end that is itself a stud, `studEnd`, a hole only); one BrickEd didn't
+ * make, anything but round a bar. An end piece upright across the path that
+ * isn't a plate (`plug`: Editor.endFace) fits nothing; but round a bar if
+ * it is a ring and its family's ends go round one.
  */
-function endFits(file: ModelFile, studEnd = false): ReadonlySet<Connector> {
+function endFits(file: ModelFile, studEnd = false, plug = false, ring: Mat | null = null): ReadonlySet<Connector> {
   const family = flexStatus(file)?.kind.family;
   if (!family) return ALL_CONNECTORS;
-  const cable = CABLE_ENDS.get(family.toLowerCase());
-  if (cable) return cable;
-  return family === "pneumatic" ? TUBE_ENDS : studEnd ? HOLE_ENDS : PLUG_ENDS;
+  const fits = CABLE_ENDS.get(family.toLowerCase()) ?? (family === "pneumatic" ? TUBE_ENDS : studEnd ? HOLE_ENDS : PLUG_ENDS);
+  if (fits.has("bar") && !ring) return NO_CONNECTORS;
+  return plug ? (fits.has("bar") ? RING_ENDS : NO_CONNECTORS) : fits;
 }
