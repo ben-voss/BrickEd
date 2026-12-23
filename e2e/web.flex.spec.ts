@@ -586,6 +586,101 @@ test("a sagging minifig chain (92338-f2) is a chain too, and its end ring goes o
   expect(errors).toEqual([]);
 });
 
+/**
+ * A minifig chain (60169) from a brick at x -60 to one at x 60 (both 1 x 1
+ * bricks at y 0), its ends put over their studs, with `more` (LDraw lines)
+ * opened beside them; and its links' centres (in the model), as it is now.
+ */
+async function chainBetweenBricks(page: Page, more = "") {
+  const errors = await openModel(page, "pyramid4");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Open…" }).click();
+  const bricks = "1 4 -60 0 0 1 0 0 0 1 0 0 0 1 3005.dat\n1 4 60 0 0 1 0 0 0 1 0 0 0 1 3005.dat\n" + more;
+  await (await chooser).setFiles({ name: "bricks.ldr", mimeType: "text/plain", buffer: Buffer.from(bricks) });
+  const count = bricks.trim().split("\n").length;
+  await expect.poll(() => editor(page, `e.doc.files[0].lines.filter((l) => l.kind === "ref").length`)).toBe(count);
+  await page.waitForFunction(synced);
+  const box = (await page.locator(".viewport canvas").last().boundingBox())!;
+  await editor(page, `e.addPartAt("60169.dat", 0, ${box.x + box.width * 0.5}, ${box.y + box.height * 0.9})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  await page.waitForFunction(synced);
+  const file = `e.doc.files.find((f) => f.name === "60169-flex-1.ldr")`;
+  // All of it in view, then its ends over the bricks' studs (their tops 4 up).
+  await editor(page, `e.viewer.frameModel()`);
+  await page.waitForFunction(synced);
+  for (const [end, x] of [
+    [0, -60],
+    [1, 60],
+  ]) {
+    const over = (await editor(page, `e.viewer.modelPointOnScreen(${x}, -4, 0)`)) as Point;
+    // (Its last point: once it has hung from its first end, there are points between.)
+    const last = `${file}.lines.filter((l) => l.kind === "raw" && l.text.startsWith("0 !LDCAD PATH_POINT")).length - 1`;
+    const index = end === 0 ? 0 : await editor(page, last);
+    await drag(page, (await editor(page, `e.viewer.pathHandleOnScreen(${index})`)) as Point, over);
+    await expect
+      .poll(() => editor(page, `${file}.lines.filter((l) => l.kind === "raw" && l.text.includes("PATH_ATTACH")).length`))
+      .toBe(end + 1);
+    await page.waitForFunction(synced);
+  }
+  const centres = async () =>
+    (await editor(
+      page,
+      `(() => {
+        const r = e.doc.files[0].lines.find((l) => l.kind === "ref" && l.file === "60169-flex-1.ldr").m;
+        const at = (m) => [0, 1, 2].map((i) => r[3 * i] * m[9] + r[3 * i + 1] * m[10] + r[3 * i + 2] * m[11] + r[9 + i]);
+        return ${file}.lines.filter((l) => l.kind === "ref" && l.file.toLowerCase() === "60169k02.dat").map((l) => at(l.m));
+      })()`,
+    )) as number[][];
+  return { errors, centres };
+}
+
+/** Moves the brick at x 60 down `steps` grid steps. */
+async function lowerRightBrick(page: Page, steps: number) {
+  const brick = await editor(page, `e.doc.files[0].lines.find((l) => l.kind === "ref" && l.file === "3005.dat" && l.m[9] === 60).id`);
+  await editor(page, `e.select([${brick}])`);
+  for (let i = 0; i < steps; i++) await editor(page, `e.nudgeVertical(-1)`);
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move");
+  await page.waitForFunction(synced);
+}
+
+test("a minifig chain hangs again when a brick its end is on moves: none of it left up where it hung before", async ({ page }) => {
+  const { errors, centres } = await chainBetweenBricks(page);
+  // Hung between them: down from one end to its lowest, then up to the other (LDraw +Y is down).
+  const hung = (ys: number[]) => {
+    const low = ys.indexOf(Math.max(...ys));
+    return ys.every((y, i) => i === 0 || (i <= low ? y >= ys[i - 1] - 0.5 : y <= ys[i - 1] + 0.5));
+  };
+  expect(hung((await centres()).map((p) => p[1]))).toBe(true);
+  await lowerRightBrick(page, 6);
+  const ys = (await centres()).map((p) => p[1]);
+  expect(hung(ys), ys.map((y) => y.toFixed(1)).join(" ")).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("a minifig chain that hangs again when a brick its end is on moves rests on a part under it, not through it", async ({ page }) => {
+  // A brick under the middle, where the chain would hang through it (x and z -10 to 10, y 100 to 124).
+  const { errors, centres } = await chainBetweenBricks(page, "1 4 0 100 0 1 0 0 0 1 0 0 0 1 3005.dat\n");
+  const inMiddle = async () => (await centres()).filter((p) => Math.abs(p[0]) < 10 && p[1] > 100 && p[1] < 124 && Math.abs(p[2]) < 10);
+  expect(await inMiddle()).toEqual([]);
+  await lowerRightBrick(page, 1);
+  expect(await inMiddle()).toEqual([]);
+  // Well down, then back up most of the way: it settles from where it was with its ends where they now are.
+  await lowerRightBrick(page, 5);
+  for (let i = 0; i < 5; i++) await editor(page, `e.nudgeVertical(1)`);
+  await page.waitForFunction(synced);
+  expect(await editor(page, `e.doc.files[0].lines.find((l) => l.kind === "ref" && l.file === "3005.dat" && l.m[9] === 60).m[10]`)).toBe(24);
+  expect(await inMiddle()).toEqual([]);
+  // Turned by a drag on its gizmo's ring (hung as it goes, quicker), then let go: resting on it again.
+  const from = (await editor(page, `e.viewer.modelPointOnScreen(66, 40, -10)`)) as Point;
+  const to = (await editor(page, `e.viewer.modelPointOnScreen(46, 40, -10)`)) as Point;
+  await drag(page, from, to);
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Rotate");
+  await page.waitForFunction(synced);
+  expect(await inMiddle()).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test("a minifig chain's end dragged over a bar goes round it: its end ring's hole on the bar, along it", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   const chooser = page.waitForEvent("filechooser");

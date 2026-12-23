@@ -1164,13 +1164,30 @@ export class Editor {
 
   // ---- Transforms --------------------------------------------------------------------
 
+  /** The last move made by moveOp without chains resting on what's under them (a drag going on): its label and parts moved. */
+  private unrested: { label: string; moved: Map<number, Mat> } | null = null;
+
+  /** A drag's move (`op`) ended: made again with any chains it re-hung resting on what's under them (see moveOp). */
+  private restAfterDrag(op: Operation): Operation {
+    const last = this.unrested;
+    this.unrested = null;
+    if (!last) return op;
+    op.revert(this.doc);
+    const rested = this.moveOp(last.label, last.moved);
+    rested.apply(this.doc);
+    return rested;
+  }
+
   /**
    * References of the file being edited moved (id -> new transform), as one
    * operation: with each flexible part whose ends are attached to a part
    * moving (see core/flex/attach.ts) re-routed to follow it. A flexible part
-   * moving itself moves whole, its ends with it.
+   * moving itself moves whole, its ends with it. A chain hangs again between
+   * its ends, resting on what is under it unless `rest` is false (while a
+   * drag goes on: quicker; see restAfterDrag).
    */
-  private moveOp(label: string, moved: Map<number, Mat>): Operation {
+  private moveOp(label: string, moved: Map<number, Mat>, rest = true): Operation {
+    this.unrested = rest ? null : { label, moved };
     const op = new UpdateRefs(label, this.doc, new Map([...moved].map(([id, m]) => [id, { m }])));
     const refs = this.resolved().file.lines.filter((l): l is PartRef => l.kind === "ref");
     const follow: Operation[] = [];
@@ -1181,10 +1198,67 @@ export class Editor {
       seen.add(file.key);
       if (attachmentsOf(file).length === 0) continue;
       const points = followed(file, flex, refs, moved);
-      if (points) follow.push(new ReplaceFileLines(label, file.key, reshape(file, points, {}, this.flexCandidates())));
+      if (!points) continue;
+      // A chain hangs again between where its ends now are: its points between, where it hung before, don't stay.
+      const hung = readPath(file)?.turns ? this.hungBetween(file, flex, points, moved, rest) : null;
+      follow.push(new ReplaceFileLines(label, file.key, hung ?? reshape(file, points, {}, this.flexCandidates())));
     }
     follow.push(...this.followInside(label, moved, seen));
     return follow.length ? new Compound(label, [op, ...follow]) : op;
+  }
+
+  /**
+   * A path file's lines (its flexible part `flex`, beside the parts in
+   * `moved` moving: id -> new transform) with it hung (core/flex/hang.ts)
+   * between the ends of `points`, as long as it is to be, its points between
+   * replaced: resting on what is under it, the moving parts where they are
+   * going, as Hang does (else through it). Null if it has no set length or
+   * can't hang (its ends as far apart as it is long).
+   */
+  private hungBetween(
+    file: ModelFile,
+    flex: PartRef,
+    points: readonly PathPoint[],
+    moved: ReadonlyMap<number, Mat>,
+    rest: boolean,
+  ): DocLine[] | null {
+    const length = flexStatus(file)?.target;
+    if (!length) return null;
+    const toModel = compose(this.resolved().m, flex.m);
+    const down: V3 = [toModel[3], toModel[4], toModel[5]];
+    const hung = drooped(points, length, down, true);
+    if (!hung) return null;
+    const base = withoutViaAttachments(file);
+    const shape = (pts: PathPoint[]) => reshape(base, pts, {}, this.flexCandidates(), hung.length);
+    // Let fall from where it was, its ends where they now are (held there as it settles).
+    const path = rest ? readPath({ ...base, lines: reshape(base, points, {}, this.flexCandidates()) }) : null;
+    if (!path) return shape(hung.points);
+    const { lines, clear } = this.restingOn(
+      base,
+      hung.points,
+      flex,
+      shape,
+      { down, length: hung.length, from: pathCurve(path) },
+      null,
+      this.movedSolids(moved),
+    );
+    return clear && this.keepsLength({ ...base, lines }) ? lines : shape(hung.points);
+  }
+
+  /** The parts placed, as placedSolids, with the references of the file being edited in `moved` (id -> new transform) where they are going. */
+  private movedSolids(moved: ReadonlyMap<number, Mat>): { key: string; solid: Solid }[] {
+    const c = this.resolved().m;
+    const toContext = inverse(c);
+    const refs = new Map(this.resolved().file.lines.flatMap((l) => (l.kind === "ref" ? [[l.id, l.m] as const] : [])));
+    return this.placedSolids().map((p) => {
+      const id = childInContext(p.key, this.context);
+      const to = id === null ? undefined : moved.get(id);
+      const from = id === null ? undefined : refs.get(id);
+      if (!to || !from) return p;
+      // How it moves, in model space: out of the context, undone where it was, done where it is going, back.
+      const d = compose(c, compose(to, compose(inverse(from), toContext)));
+      return { key: p.key, solid: { ...p.solid, m: compose(d, p.solid.m as Mat) } };
+    });
   }
 
   /**
@@ -1449,7 +1523,7 @@ export class Editor {
         const about = rotationAbout(axis, snapped, edit.pivot);
         for (const r of edit.refs) changes.set(r.id, { m: compose(about, r.m).map(clean) });
       }
-      edit.op = this.moveOp(edit.handle.kind === "move" ? "Move" : "Rotate", new Map([...changes].map(([id, c]) => [id, c.m])));
+      edit.op = this.moveOp(edit.handle.kind === "move" ? "Move" : "Rotate", new Map([...changes].map(([id, c]) => [id, c.m])), false);
       edit.op.apply(this.doc);
     }
     void this.afterEdit();
@@ -1461,7 +1535,7 @@ export class Editor {
     this.gizmoEdit = null;
     if (!edit?.op) return this.updateGizmo();
     if (commit) {
-      this.history.record(edit.op);
+      this.history.record(this.restAfterDrag(edit.op));
       if (edit.handle.kind === "move") this.pivotPoint?.add(edit.shownPivot.clone().sub(edit.pivot));
     } else edit.op.revert(this.doc);
     void this.afterEdit();
@@ -2389,9 +2463,10 @@ export class Editor {
     shape: (points: PathPoint[], length?: number) => DocLine[],
     options: { down: V3; length: number; from: PathCurve },
     held: "start" | "end" | null,
+    solids?: { key: string; solid: Solid }[],
   ): { lines: DocLine[]; clear: boolean } {
     const radius = this.flexRadius(file);
-    const boxes = this.obstacleBoxes(ref);
+    const boxes = this.obstacleBoxes(ref, solids);
     const got = pushedOut(file, points, boxes, radius, shape, options);
     if (got.clear || !readPath(file)?.turns) return got;
     const on = new Set(attachmentsOf(file).flatMap((a) => (a.end ? [a.end] : [])));
@@ -2413,13 +2488,11 @@ export class Editor {
   }
 
   /** The other parts' collision boxes (but hidden ones), in flexible part `ref`'s own space. */
-  private obstacleBoxes(ref: PartRef): Obb[] {
+  private obstacleBoxes(ref: PartRef, solids = this.placedSolids()): Obb[] {
     const own = (key: string) => childInContext(key, this.context) === ref.id;
     const toLocal = inverse(compose(this.resolved().m, ref.m));
     return boxesOf(
-      this.placedSolids()
-        .filter((p) => !own(p.key))
-        .map((p) => p.solid),
+      solids.filter((p) => !own(p.key)).map((p) => p.solid),
       toLocal,
     );
   }
@@ -2539,7 +2612,7 @@ export class Editor {
     if (!moved.every((v, i) => v === IDENTITY[i])) {
       const changes = new Map<number, { m: Mat }>();
       for (const r of edit.refs) changes.set(r.id, { m: compose(moved, r.m).map(clean) });
-      edit.op = this.moveOp("Move", new Map([...changes].map(([id, c]) => [id, c.m])));
+      edit.op = this.moveOp("Move", new Map([...changes].map(([id, c]) => [id, c.m])), false);
       edit.op.apply(this.doc);
     }
     void this.afterEdit();
@@ -2550,7 +2623,7 @@ export class Editor {
     this.partDrag = null;
     if (!edit?.op) return this.updateGizmo();
     if (commit) {
-      this.history.record(edit.op);
+      this.history.record(this.restAfterDrag(edit.op));
       if (this.pivotPoint) this.pivotPoint = new Vector3(...transformPoint(edit.moved, this.pivotPoint.toArray()));
     } else edit.op.revert(this.doc);
     void this.afterEdit();
