@@ -51,6 +51,7 @@ import {
   createLineMaterial,
   createOpaqueMaterial,
   createRealisticOpaqueMaterial,
+  setBending,
   createRealisticTransparentInstancedMaterial,
   createRealisticTransparentMaterial,
   createTransparentInstancedMaterial,
@@ -683,6 +684,12 @@ export class Viewer {
     if (drew && this.drewLast) this.frameMs = this.frameMs * 0.9 + (now - this.lastFrame) * 0.1;
     this.drewLast = drew;
     this.lastFrame = now;
+  }
+
+  /** Bending flexible parts' pieces in the shaders on or off (POC: to compare the two). */
+  setBending(on: boolean) {
+    setBending(on);
+    this.invalidate();
   }
 
   /** Frames that drew anything, since the start (a redraw of a still view may be one frame). */

@@ -355,11 +355,8 @@ export class Editor {
     // Worker progress is shown while a model loads; parts fetched later (the ground, a new part) load quietly.
     this.geometry.onProgress = (m) => this.loading && this.onProgress(m);
     this.sync = new SceneSync(this.viewer, this.geometry, () => this.doc);
-    // A flexible part's stretched segments are lengthened at bends by their radius (generate.ts): how far each reaches from its Y.
-    setDonorRadius((part) => {
-      const b = this.viewer.partBounds(part);
-      return b.isEmpty() ? undefined : Math.max(-b.min.x, b.max.x, -b.min.z, b.max.z);
-    });
+    // (Bending POC: the renderer bends the pieces at their joints, so they aren't lengthened past them.)
+    void setDonorRadius;
     this.sync.hidden = (key) => this.isHidden(key) || this.pastStep(key);
     this.sync.onSynced = (r) => {
       this.lastSync = r;

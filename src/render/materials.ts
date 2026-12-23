@@ -21,6 +21,7 @@ import {
   ZeroFactor,
 } from "three";
 import { finishOf } from "@core/ldraw/colors";
+import { BEND_WIDTH, bendTable } from "./bend";
 import type { ColorDef } from "@core/types";
 import { sunShadowUniforms, withSoftSun } from "./volume/sunShadow";
 import { PART_OCCLUSION_GLSL, partOcclusionUniforms, type PartOcclusionUniforms } from "./volume/partOcclusion";
@@ -139,6 +140,61 @@ const MIRRORED_NORMAL_BEGIN = (() => {
 })();
 
 /**
+ * Bending (proof of concept, see bend.ts): a copy may have an entry in the
+ * bend table: a second matrix, as a difference from its own, and the
+ * part-space Y range it blends over. A vertex is placed by the copy's matrix
+ * blended towards the second by how far along Y it is, as two-bone skinning
+ * does: the stretched pieces of a flexible part, each given the frame at the
+ * joint at either end, then meet with the same positions and normals at the
+ * joint. Entry 0 is none: unbent, and the table isn't read.
+ */
+export const BEND_GLSL = /* glsl */ `
+#ifdef BEND
+uniform highp sampler2D uBendTable;
+vec4 bendTexel(int t) {
+  return texelFetch(uBendTable, ivec2(t % ${BEND_WIDTH}, t / ${BEND_WIDTH}), 0);
+}
+// Matrix m of a copy with bend table entry "entry", bent for part-space point p.
+mat4 bentMatrix(mat4 m, float entry, vec3 p) {
+  if (entry < 0.5) return m;
+  int t = int(entry + 0.5) * 5;
+  vec4 range = bendTexel(t + 4);
+  float w = clamp((p.y - range.x) * range.y, 0.0, 1.0);
+  return m + w * mat4(bendTexel(t), bendTexel(t + 1), bendTexel(t + 2), bendTexel(t + 3));
+}
+#endif`;
+
+/** The materials that bend (see setBending). */
+const bendable = new Set<Material>();
+let bending = true;
+
+/** A material made to bend, with BEND defined while bending is on. */
+function bends<T extends Material>(m: T): T {
+  bendable.add(m);
+  if (bending) m.defines = { ...m.defines, BEND: "" };
+  return m;
+}
+
+/** Bending on or off in every material that bends (POC: to compare the two). */
+export function setBending(on: boolean) {
+  bending = on;
+  for (const m of bendable) {
+    const d = { ...m.defines };
+    if (on) d.BEND = "";
+    else delete d.BEND;
+    m.defines = d;
+    m.needsUpdate = true;
+  }
+}
+
+/** The start of a vertex shader's main: instanceMatrix bent for this vertex (its entry in ifin.z; see BEND_GLSL). */
+const BEND_MAIN_GLSL = /* glsl */ `
+#if defined(BEND) && defined(USE_INSTANCING)
+  mat4 bentInstanceMatrix = bentMatrix(instanceMatrix, ifin.z, position);
+  #define instanceMatrix bentInstanceMatrix
+#endif`;
+
+/**
  * Brick surface material: three.js MeshStandardMaterial (PBR, environment
  * lighting, shadows) with small injections for colour and finish:
  *
@@ -169,6 +225,7 @@ function injectBrick(
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uIcol = { value: single.colour };
     shader.uniforms.uIfin = { value: single.finish };
+    if (instanced) shader.uniforms.uBendTable = bendTable.uniform;
     if (realistic) Object.assign(shader.uniforms, realisticUniforms);
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -176,12 +233,14 @@ function injectBrick(
         `#include <common>
 attribute vec4 vcol;
 attribute vec2 vfin;
-${instanced ? "attribute vec4 icol;\nattribute vec2 ifin;" : "uniform vec4 uIcol;\nuniform vec2 uIfin;\n#define icol uIcol\n#define ifin uIfin"}
+${instanced ? "attribute vec4 icol;\nattribute vec3 ifin; // finish (metalness, roughness), bend table entry" : "uniform vec4 uIcol;\nuniform vec2 uIfin;\n#define icol uIcol\n#define ifin uIfin"}
 varying vec4 vRgba;
 varying vec2 vFinish;
 varying float vMirror;
-${LEVEL_BIAS_GLSL}`,
+${LEVEL_BIAS_GLSL}
+${instanced ? BEND_GLSL : ""}`,
       )
+      .replace("void main() {", `void main() {${instanced ? BEND_MAIN_GLSL : ""}`)
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
@@ -195,7 +254,7 @@ vec4 iRgba = icol;
 float level = levelOf(iRgba.a);
 iRgba.a -= level * ${LEVEL_STEP.toFixed(1)};
 vRgba = vcol.a < 0.0 ? iRgba : vcol;
-vFinish = vfin.x < 0.0 ? ifin : vfin;
+vFinish = vfin.x < 0.0 ? ifin.xy : vfin;
 // Instance alpha 2 marks an opaque copy outside the submodel being edited
 // (PartBatch): faded, faces with their own colour included, and plain
 // plastic (GHOST_FINISH), so chrome and metal fade too.
@@ -326,7 +385,7 @@ export function createOpaqueMaterial(): MeshStandardMaterial {
     polygonOffsetUnits: 1,
   });
   injectBrick(m, true);
-  return m;
+  return bends(m);
 }
 
 /**
@@ -930,7 +989,7 @@ export function createRealisticOpaqueMaterial(occlusion?: PartOcclusionUniforms)
   // Rounded silhouettes: the shader's coverage goes to the MSAA sample mask.
   m.defines = { ...m.defines, ROUND_SILHOUETTES: "" };
   m.alphaToCoverage = true;
-  return m;
+  return bends(m);
 }
 
 /**
@@ -1048,6 +1107,16 @@ attribute vec4 vcol;
 attribute vec4 icol;
 attribute vec4 iedge;
 attribute mat4 iMatrix;
+attribute float ibendEntry;
+${BEND_GLSL}
+// A point of the part placed by its copy's matrix, bent (see BEND_GLSL).
+vec4 placed(vec3 p) {
+#ifdef BEND
+  return bentMatrix(iMatrix, ibendEntry, p) * vec4(p, 1.0);
+#else
+  return iMatrix * vec4(p, 1.0);
+#endif
+}
 uniform float uFade;
 uniform float uFadeNear;
 uniform float uFadeFar;
@@ -1077,16 +1146,18 @@ float edgeFade(vec4 clip) {
  * PartBatch) so a faded line never hides the surface it sits on.
  */
 function lineMaterial(vertexShader: string): ShaderMaterial {
-  return new ShaderMaterial({
-    uniforms: lineUniforms,
-    vertexShader,
-    fragmentShader: LINE_FRAG,
-    blending: CustomBlending,
-    blendSrc: SrcAlphaFactor,
-    blendDst: OneMinusSrcAlphaFactor,
-    blendSrcAlpha: ZeroFactor,
-    blendDstAlpha: OneFactor,
-  });
+  return bends(
+    new ShaderMaterial({
+      uniforms: { ...lineUniforms, uBendTable: bendTable.uniform },
+      vertexShader,
+      fragmentShader: LINE_FRAG,
+      blending: CustomBlending,
+      blendSrc: SrcAlphaFactor,
+      blendDst: OneMinusSrcAlphaFactor,
+      blendSrcAlpha: ZeroFactor,
+      blendDstAlpha: OneFactor,
+    }),
+  );
 }
 
 /** LDraw type-2 edge lines, instanced with the same placements as the part. */
@@ -1096,7 +1167,7 @@ ${LINE_COMMON}
 void main() {
   vRgba = pickColour();
   vHide = 0.0;
-  gl_Position = projectionMatrix * modelViewMatrix * iMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * modelViewMatrix * placed(position);
   gl_Position.z -= frontBias() * gl_Position.w;
   vFade = edgeFade(gl_Position);
 }`);
@@ -1114,11 +1185,11 @@ attribute vec3 otherEnd;
 attribute vec3 control1;
 attribute vec3 control2;
 void main() {
-  mat4 mvp = projectionMatrix * modelViewMatrix * iMatrix;
-  vec4 p1 = mvp * vec4(position, 1.0);
-  vec4 p2 = mvp * vec4(otherEnd, 1.0);
-  vec4 q1 = mvp * vec4(control1, 1.0);
-  vec4 q2 = mvp * vec4(control2, 1.0);
+  mat4 pv = projectionMatrix * modelViewMatrix;
+  vec4 p1 = pv * placed(position);
+  vec4 p2 = pv * placed(otherEnd);
+  vec4 q1 = pv * placed(control1);
+  vec4 q2 = pv * placed(control2);
   vec2 s1 = p1.xy / p1.w;
   vec2 d = p2.xy / p2.w - s1;
   vec2 n = vec2(-d.y, d.x);

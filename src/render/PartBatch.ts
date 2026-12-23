@@ -24,6 +24,7 @@ import { SKY_LAYER } from "./SkyOcclusion";
 import { TriangleOrder, eyeIn } from "./triangleOrder";
 import { SUN_FILTER_LAYER } from "./volume/sunShadow";
 import type { ColorDef, LodData, MeshData, PartGeometryData } from "@core/types";
+import { bendTable, bendsOf, type Bent, type PieceRange } from "./bend";
 
 /** Attribute names of SharedAttributes.bevel (read in materials.ts). */
 const BEVEL_ATTRIBUTES = ["bevelD0", "bevelD1", "bevelS0", "bevelS1", "bevelA"];
@@ -315,6 +316,8 @@ interface Level {
   iMatrix: InstancedBufferAttribute;
   iMain: InstancedBufferAttribute;
   iEdge: InstancedBufferAttribute;
+  /** per line instance: its bend table entry (see bend.ts) */
+  lBend: InstancedBufferAttribute;
   lineCount: number;
 }
 
@@ -579,6 +582,11 @@ export class PartBatch {
   };
   /** Placements with an opaque colour, and every placement's bounding-sphere centre. */
   private opaqueIdx: number[] = [];
+  /** Per placement, its bend (see bend.ts), or null; and the part's Y range the shader blends over. */
+  private bent: (Bent | null)[] = [];
+  /** Per placement, its bend's entry in the bend table, or 0. */
+  private bendEntry = new Uint32Array(0);
+  private readonly range: PieceRange;
   private centers = new Float32Array(0);
   private readonly radius: number;
   /** Part-space bounding sphere of the whole part, studs included. */
@@ -614,6 +622,10 @@ export class PartBatch {
     all.setAttribute("position", new BufferAttribute(data.positions, 3));
     all.computeBoundingBox();
     all.computeBoundingSphere();
+    {
+      const b = all.boundingBox!;
+      this.range = { lo: b.min.y, hi: b.max.y, cx: (b.min.x + b.max.x) / 2, cz: (b.min.z + b.max.z) / 2 };
+    }
     if (extraBounds && !extraBounds.isEmpty()) {
       all.boundingBox!.union(extraBounds);
       all.boundingBox!.getBoundingSphere(all.boundingSphere!);
@@ -657,7 +669,8 @@ export class PartBatch {
   /** Adds the objects for one detail level; returns its geometry's byte size. */
   private addLevel(d: LodData, source: GeometrySource, n: number): number {
     const icol = new InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(DynamicDrawUsage);
-    const ifin = new InstancedBufferAttribute(new Float32Array(n * 2), 2).setUsage(DynamicDrawUsage);
+    // Finish (metalness, roughness) and bend table entry.
+    const ifin = new InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(DynamicDrawUsage);
     const geometry = new RangeGeometry(source, 0, d.solidIndexCount, (g) => {
       g.setAttribute("icol", icol);
       g.setAttribute("ifin", ifin);
@@ -678,10 +691,12 @@ export class PartBatch {
     const iMatrix = new InstancedBufferAttribute(new Float32Array(n * 16), 16).setUsage(DynamicDrawUsage);
     const iMain = new InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(DynamicDrawUsage);
     const iEdge = new InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(DynamicDrawUsage);
+    const lBend = new InstancedBufferAttribute(new Float32Array(n), 1).setUsage(DynamicDrawUsage);
     const withInstances = (lg: InstancedBufferGeometry) => {
       lg.setAttribute("iMatrix", iMatrix);
       lg.setAttribute("icol", iMain);
       lg.setAttribute("iedge", iEdge);
+      lg.setAttribute("ibendEntry", lBend);
       return lg;
     };
     const segments = (lg: InstancedBufferGeometry, material: Material) => {
@@ -712,7 +727,22 @@ export class PartBatch {
       cond = segments(condGeo, this.ctx.condMaterial);
     }
 
-    this.levels.push({ geometry, mesh, icol, ifin, slots: [], lineGeo, condGeo, lines, cond, iMatrix, iMain, iEdge, lineCount: 0 });
+    this.levels.push({
+      geometry,
+      mesh,
+      icol,
+      ifin,
+      slots: [],
+      lineGeo,
+      condGeo,
+      lines,
+      cond,
+      iMatrix,
+      iMain,
+      iEdge,
+      lBend,
+      lineCount: 0,
+    });
     return meshBytes(d) + d.linePositions.byteLength + d.lineColors.byteLength + d.condPositions.byteLength * 4 + d.condColors.byteLength;
   }
 
@@ -766,6 +796,12 @@ export class PartBatch {
       v.copy(c).applyMatrix4(p.matrix);
       this.centers.set([v.x, v.y, v.z], i * 3);
     });
+    this.bent = bendsOf(
+      this.placements.map((p) => p.matrix),
+      this.range,
+    );
+    bendTable.remove(this.bendEntry);
+    this.bendEntry = Uint32Array.from(this.bent, (b) => (b ? bendTable.add(b, this.range) : 0));
     // Full detail until the next updateLod (normally later this frame).
     this.lod = new Uint8Array(this.placements.length);
     this.lodDirty = true;
@@ -830,20 +866,26 @@ export class PartBatch {
       const c = this.ctx.colorOf(p.color);
       const ghost = this.ctx.isGhost(p.key ?? p.owner);
       const front = this.ctx.depthLevel(p.key ?? p.owner) * LEVEL_STEP;
+      const bent = this.bent[i];
+      const at = bent ? bent.lo : p.matrix;
       if (isOpaque[i] && l.mesh) {
         const o = l.slots.length;
-        l.mesh.setMatrixAt(o, p.matrix);
+        l.mesh.setMatrixAt(o, at);
         if (ghost)
           write4(l.icol.array as Float32Array, o * 4, c.rgb, 2); // alpha 2: the shader fades it, own-colour faces too
-        else if (vary > 0) writeVaried(l.icol.array as Float32Array, o * 4, c.rgb, p.seed, vary);
+        // (A flexible part's bent pieces, as one part: the first's variation.)
+        else if (vary > 0) writeVaried(l.icol.array as Float32Array, o * 4, c.rgb, bent ? this.placements[bent.first].seed : p.seed, vary);
         else write4(l.icol.array as Float32Array, o * 4, c.rgb);
         (l.icol.array as Float32Array)[o * 4 + 3] += front;
-        write2(l.ifin.array as Float32Array, o * 2, finishOf(c));
+        const fin = l.ifin.array as Float32Array;
+        write2(fin, o * 3, finishOf(c));
+        fin[o * 3 + 2] = this.bendEntry[i];
         l.slots.push(i);
       }
       if (!(code & 4)) {
         const k = l.lineCount++;
-        (l.iMatrix.array as Float32Array).set(p.matrix.elements, k * 16);
+        (l.iMatrix.array as Float32Array).set(at.elements, k * 16);
+        (l.lBend.array as Float32Array)[k] = this.bendEntry[i];
         write4(l.iMain.array as Float32Array, k * 4, ghost ? ghostOf(c.rgb) : c.rgb, 1 + front);
         write4(l.iEdge.array as Float32Array, k * 4, ghost ? ghostOf(c.edge) : c.edge);
       }
@@ -860,6 +902,7 @@ export class PartBatch {
         l.ifin.needsUpdate = true;
       }
       l.iMatrix.needsUpdate = true;
+      l.lBend.needsUpdate = true;
       l.iMain.needsUpdate = true;
       l.iEdge.needsUpdate = true;
       if (l.lineGeo) l.lineGeo.instanceCount = l.lineCount;
@@ -948,6 +991,8 @@ export class PartBatch {
   }
 
   dispose() {
+    bendTable.remove(this.bendEntry);
+    this.bendEntry = new Uint32Array(0);
     this.geometry.dispose();
     for (const l of this.levels) {
       l.geometry.dispose();
