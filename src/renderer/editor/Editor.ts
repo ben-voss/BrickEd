@@ -87,7 +87,15 @@ import {
 } from "@core/flex/pathFile";
 import { kindOfPath } from "@core/flex/autoCurve";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
-import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, withTubeExpanded, type LinkLayout } from "@core/flex/layout";
+import {
+  analyseLinks,
+  drawnLayout,
+  kindOfLayout,
+  LINK_PART_NAMES,
+  pathFileFromLayout,
+  withTubeExpanded,
+  type LinkLayout,
+} from "@core/flex/layout";
 import { pathCurve, regenerate, withPoint } from "@core/flex/generate";
 import {
   attach,
@@ -1693,8 +1701,30 @@ export class Editor {
       const expanded = withTubeExpanded(refs, sub);
       layout = expanded ? analyseLinks(key, description, expanded) : null;
     }
+    if (file && !layout) layout = await this.drawnLayoutOf(key, description, file, refs);
     this.layouts.set(key, layout);
     return layout;
+  }
+
+  /**
+   * A part whose middle is drawn plainly between its end pieces (6955), as
+   * links (layout.ts drawnLayout): if the library has a middle section to
+   * lay along it, named as its end pieces are with k02 for k01 (6955k01,
+   * 6955k02), and that is a flexible section. Else null.
+   */
+  private async drawnLayoutOf(part: string, description: string, file: ModelFile, refs: readonly PartRef[]): Promise<LinkLayout | null> {
+    const quads = file.lines.flatMap((l) => {
+      if (l.kind !== "raw" || !l.text.startsWith("4 ")) return [];
+      const n = l.text.trim().split(/\s+/).slice(2, 14).map(Number);
+      return n.length === 12 && n.every(Number.isFinite) ? [[0, 1, 2, 3].map((i) => n.slice(3 * i, 3 * i + 3) as V3)] : [];
+    });
+    const names = [
+      ...new Set(refs.flatMap((r) => (/k01\.dat$/i.test(r.file) ? [normaliseName(r.file).replace(/k01\.dat$/, "k02.dat")] : []))),
+    ];
+    if (quads.length === 0 || names.length !== 1) return null;
+    const text = (await this.partTexts(names)).get(names[0]);
+    if (!text || !/^0 !LDRAW_ORG\b.*\bFlexible_Section\b/im.test(text)) return null;
+    return drawnLayout(part, description, refs, quads, names[0]);
   }
 
   /** The gizmo on the path point being edited (LDraw model space, the point's own axes), or null. */
@@ -1754,6 +1784,13 @@ export class Editor {
     // A point between: through a hole (a belt's pulley: on its axle).
     const via = !end && !free ? this.connectorUnder(ray, VIA_FITS) : null;
     if (via) return this.previewPoint(edit, this.viaOn(edit, via.m), via.ref, false, via.inner);
+    // A bar end into a hole a bar goes through: centred in it, coming in from the side the path is on.
+    if (onto?.kind === "barHole") {
+      const other = compose(edit.ref, edit.points[edit.index === 0 ? edit.points.length - 1 : 0].m);
+      const into = (other[9] - onto.m[9]) * -onto.m[1] + (other[10] - onto.m[10]) * -onto.m[4] + (other[11] - onto.m[11]) * -onto.m[7];
+      const hole = into >= 0 ? onto.m : compose(onto.m, HALF_TURN_X);
+      return this.previewPoint(edit, pathEndOnStud(hole, end!, (face?.reach ?? 0) / 2), onto.ref, false, onto.inner);
+    }
     // Round a bar: its end piece's ring's hole on it, turned about it as on a stud.
     if (onto?.kind === "bar" && face?.ring) return this.previewPoint(edit, this.socketOnStud(edit, onto.m, face.ring), onto.ref, true);
     // On a stud: its end piece's socket on it, if it sits across the path; else its face on the stud's base (the path ends that far up from it).
@@ -3232,7 +3269,9 @@ function endOf(file: ModelFile, index: number, count: number): "start" | "end" |
  *   23221               plain rings: nothing;
  *   minifig chains      end rings that go round a bar (a minifig's hand,
  *                       which holds one, BrickEd has no connector for);
- *   ribbed hoses        as the other hoses, and over an axle's tip.
+ *   ribbed hoses        as the other hoses, and over an axle's tip;
+ *   the wavy cable      bars (6955k01) that go through a hole a bar fits
+ *                       (a bar holder's, a round brick's): centred in it.
  */
 const CABLE_ENDS: ReadonlyMap<string, ReadonlySet<Connector>> = new Map([
   ["links:40002k02.dat", new Set<Connector>(["pinHole"])],
@@ -3243,6 +3282,7 @@ const CABLE_ENDS: ReadonlyMap<string, ReadonlySet<Connector>> = new Map([
   ["links:30104k02.dat", RING_ENDS],
   ["links:60169k02.dat", RING_ENDS],
   ["links:71944k02.dat", new Set<Connector>([...PLUG_ENDS, "axle"])],
+  ["links:6955k02.dat", new Set<Connector>(["barHole"])],
 ]);
 
 /**

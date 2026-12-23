@@ -164,6 +164,21 @@ test("a pre-curved Flex-System hose (Curved R30) is flexible, laid out as the li
   expect(errors).toEqual([]);
 });
 
+for (const [part, what, length, middle] of [
+  ["72892.dat", "the flexible axle 26 (its middle one long cylinder in a subpart)", 360, "4-4cyli.dat"],
+  ["6955.dat", "the wavy cable with bars (its middle drawn plainly)", 144, "6955k02.dat"],
+] as const)
+  test(`${what} is flexible when dropped, as long as the library part's middle`, async ({ page }) => {
+    const errors = await openModel(page, "pyramid4");
+    const box = (await page.locator(".viewport canvas").boundingBox())!;
+    await editor(page, `e.addPartAt("${part}", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.75})`);
+    await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+    expect(await editor(page, `e.selectionProperties().flex.kind.family`)).toBe(`links:${middle}`);
+    expect(await editor(page, `e.selectionProperties().file`)).toBe(part);
+    expect(Math.round((await editor(page, `e.selectionProperties().flex.length`)) as number)).toBe(length);
+    expect(errors).toEqual([]);
+  });
+
 test("double-click a selected tube to add a point; Delete takes it away", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   const box = (await page.locator(".viewport canvas").boundingBox())!;

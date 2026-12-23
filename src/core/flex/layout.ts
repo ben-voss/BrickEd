@@ -23,7 +23,8 @@
 import type { Mat, ModelFile, PartRef } from "../document/Document";
 import { normaliseName } from "../ldraw/parse";
 import { compose, inverse } from "../ldraw/matrix";
-import { frameMat, type V3 } from "./curve";
+import { PathCurve, frameMat, type V3 } from "./curve";
+import { fitCurve } from "./autoCurve";
 import { CONTENT, type FlexKind } from "./families";
 import { regenerate, type GenerateOptions } from "./generate";
 import { formatFill, formatMeta, formatTurns, formatMm, formatOri, formatPosOri, num, type PathMeta, type PathPoint } from "./ldcadPath";
@@ -70,6 +71,11 @@ export interface LinkLayout {
    * repeating), the first `ori`.
    */
   turns: Mat[] | null;
+  /**
+   * A part drawn curved (drawnLayout): the path's points between its ends,
+   * and its length along them (else it runs straight, its length end to end).
+   */
+  through?: { points: Mat[]; length: number };
 }
 
 /**
@@ -80,15 +86,16 @@ export interface LinkLayout {
  * with a plug at each end (9V, 12V/4.5V, NXT: "Electric Cable White with
  * Plugs …", "… NXT Cable Black with RJ12 Style Plugs"), the thick fibre
  * optics cables, Circuit Cubes cables and the hose 23221 ("Hose 3 x 32 x
- * 2.333"). Not the NXT and EV3 cables named by their length ("… NXT Cable 20
+ * 2.333"), and the wavy cable with bars ("Cable 8L Curved Flexible with
+ * Bars", 6955: its middle drawn plainly, see drawnLayout). Not the NXT and EV3 cables named by their length ("… NXT Cable 20
  * cm"), nor the old fibre optics cables: they are drawn curved, as plain
  * shapes; nor a plug on its own ("Electric Plug … with Cable End").
  */
 export const LINK_PART_NAMES =
-  /ribbed hose|string braided|hose flexible|axle flexible|cable flexible|minifig chain\s+\d+l\b|cable \w+ with (rj12 style )?plugs|fiber optics cable thick|circuit cubes cable|\bhose\s+\d+\s+x\s+\d+\s+x/i;
+  /ribbed hose|string braided|hose flexible|axle flexible|cable flexible|cable \d+l curved flexible|minifig chain\s+\d+l\b|cable \w+ with (rj12 style )?plugs|fiber optics cable thick|circuit cubes cable|\bhose\s+\d+\s+x\s+\d+\s+x/i;
 
 /** The path's length: from end to end (the run's, and for a split run its end sections' too). */
-export const layoutLength = (l: LinkLayout) => Math.round(len(sub(pos(l.end), pos(l.start))) * 1e6) / 1e6;
+export const layoutLength = (l: LinkLayout) => Math.round((l.through?.length ?? len(sub(pos(l.end), pos(l.start)))) * 1e6) / 1e6;
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -104,6 +111,8 @@ type Ref = Pick<PartRef, "file" | "color" | "m">;
 
 /** Stretched pieces shorter than this along their Y aren't a cable's middle. */
 const MIN_STRETCH = 8;
+/** A subpart's stretched piece at least this long (LDU) is a middle (withTubeExpanded), not an end piece's bar. */
+const MIN_TUBE = 40;
 /** A stretched middle is laid in pieces about this long (LDU), to follow a bend. */
 const TILE_STEP = 4;
 
@@ -170,7 +179,9 @@ function turningLayout(part: string, description: string, refs: readonly Ref[]):
  * with separate end pieces, as 30527c01: ends 757 and 760, tube 30527). Of
  * its references whose own (in `subRefs`, by normalised name) make a run,
  * the one with the most links; its pieces placed as it places them (colour
- * 16 taking its colour). Null if none of them does (with all its links).
+ * 16 taking its colour); if none, one whose own are a long stretched piece
+ * between its ends (a cable's middle: the flexible axle 26's u9012). Null if
+ * none of them is either.
  */
 export function withTubeExpanded(refs: readonly Ref[], subRefs: ReadonlyMap<string, readonly Ref[]>): Ref[] | null {
   let best: { ref: Ref; inner: readonly Ref[]; count: number } | null = null;
@@ -182,6 +193,17 @@ export function withTubeExpanded(refs: readonly Ref[], subRefs: ReadonlyMap<stri
     const all = run && inner ? inner.filter((x) => normaliseName(x.file) === normaliseName(run.link)).length === links : false;
     if (inner && run && all && (!best || run.count > best.count)) best = { ref: r, inner, count: run.count };
   }
+  // Else one whose middle is one long stretched piece (the flexible axle 26's u9012: a cylinder 360 long).
+  if (!best)
+    for (const r of refs) {
+      const inner = subRefs.get(normaliseName(r.file));
+      const stretched = inner ? stretchedLayout(r.file, "", inner) : null;
+      // (A long one: not an end piece's bar, as 6955k01's.)
+      if (inner && stretched && layoutLength(stretched) >= MIN_TUBE) {
+        best = { ref: r, inner, count: 1 };
+        break;
+      }
+    }
   if (!best) return null;
   const { ref, inner } = best;
   const placed = inner.map((x) => ({ file: x.file, color: x.color === 16 ? ref.color : x.color, m: compose(ref.m, x.m) }));
@@ -347,6 +369,147 @@ function stretchedLayout(part: string, description: string, refs: readonly Ref[]
     endExtra: 0,
     turns: null,
   };
+}
+
+/** How many of the drawn tube's rings apart the path's points between its ends are (drawnLayout). */
+const RINGS_PER_POINT = 4;
+
+/**
+ * A part whose middle is drawn plainly, as polygons, between end pieces of
+ * its own (6955, the wavy cable with bars: its tube as quads, ring after
+ * ring, from one end piece to the other), with a section piece in the
+ * library to lay along it (`middle`: 6955k02, one LDU along its Y, stretched
+ * over each step as a cable's middle is). The path runs along the drawn
+ * tube's centreline (its rings' middles), through every RINGS_PER_POINT-th
+ * of them, as long as the curve through them; its end pieces are its caps,
+ * where the library part has them. Null if the quads aren't one tube.
+ */
+export function drawnLayout(
+  part: string,
+  description: string,
+  refs: readonly Ref[],
+  quads: readonly (readonly V3[])[],
+  middle: string,
+): LinkLayout | null {
+  const line = centreline(quads);
+  if (!line || line.length < 3 || refs.length === 0) return null;
+  const at = (i: number): V3 => line[Math.max(0, Math.min(line.length - 1, i))];
+  const tangent = (i: number) => {
+    const d = sub(at(i + 1), at(i - 1));
+    return scale(d, 1 / len(d));
+  };
+  // Its X carried along (square to the way it goes), from one across the start.
+  let x: V3 = sub([0, 1, 0], scale(tangent(0), tangent(0)[1]));
+  if (len(x) < 1e-6) x = [1, 0, 0];
+  const framesAt: Mat[] = [];
+  for (let i = 0; i < line.length; i++) {
+    const t = tangent(i);
+    const m = frameMat(at(i), t, x);
+    x = [m[0], m[3], m[6]];
+    framesAt.push(m.map((v) => Math.round(v * 1e4) / 1e4 || 0));
+  }
+  const last = line.length - 1;
+  const between: Mat[] = [];
+  const n = Math.max(1, Math.round(last / RINGS_PER_POINT));
+  for (let k = 1; k < n; k++) between.push(framesAt[Math.round((last * k) / n)]);
+  const start = framesAt[0];
+  const end = framesAt[last];
+  // Its length along the curve through them (handles chosen freely), so it keeps that shape.
+  const ends = (m: Mat): PathPoint => ({ meta: { cmd: "PATH_POINT", params: [["type", "bezier"]] }, m, prev: 0, next: 0 });
+  const length = new PathCurve(fitCurve([start, ...between, end].map(ends), null).points).length;
+  const count = Math.max(1, Math.round(length / TILE_STEP));
+  return {
+    part: normaliseName(part),
+    description,
+    link: middle,
+    color: 16,
+    // Along the way it goes (a frame's Y is against it).
+    ori: [1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0],
+    tile: true,
+    spacing: length / count,
+    count,
+    start,
+    end,
+    caps: refs
+      .map((c) => ({
+        group: len(sub(pos(c.m), line[0])) <= len(sub(pos(c.m), line[last])) ? ("start" as const) : ("end" as const),
+        part: c.file,
+        color: c.color,
+        m: c.m.slice(),
+      }))
+      .sort((p, q) => (p.group === q.group ? 0 : p.group === "start" ? -1 : 1)),
+    fill: null,
+    split: null,
+    startExtra: 0,
+    endExtra: 0,
+    turns: null,
+    through: { points: between, length },
+  };
+}
+
+/**
+ * The centreline of a tube drawn as quads, ring after ring (each quad
+ * joining two neighbouring rings: its two shorter opposite sides on them):
+ * the rings' middles, in order from one end to the other. Null if they
+ * don't make one unbranched tube.
+ */
+export function centreline(quads: readonly (readonly V3[])[]): V3[] | null {
+  const key = (v: V3) => v.map((c) => Math.round(c * 1000)).join(",");
+  const parent = new Map<string, string>();
+  const find = (k: string): string => {
+    let r = k;
+    while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!;
+    parent.set(k, r);
+    return r;
+  };
+  const join = (a: string, b: string) => {
+    if (!parent.has(a)) parent.set(a, a);
+    if (!parent.has(b)) parent.set(b, b);
+    parent.set(find(a), find(b));
+  };
+  const points = new Map<string, V3>();
+  const along: [string, string][] = [];
+  for (const q of quads) {
+    if (q.length !== 4) continue;
+    const [a, b, c, d] = q;
+    for (const v of q) points.set(key(v), v);
+    // Its sides on the rings: the shorter pair of opposite sides.
+    if (len(sub(a, b)) + len(sub(c, d)) > len(sub(a, d)) + len(sub(b, c))) {
+      join(key(a), key(d));
+      join(key(b), key(c));
+      along.push([key(a), key(b)]);
+    } else {
+      join(key(a), key(b));
+      join(key(c), key(d));
+      along.push([key(a), key(d)]);
+    }
+  }
+  const rings = new Map<string, V3[]>();
+  for (const [k, v] of points) {
+    const r = find(k);
+    rings.set(r, [...(rings.get(r) ?? []), v]);
+  }
+  const next = new Map<string, Set<string>>();
+  for (const [a, b] of along) {
+    const [ra, rb] = [find(a), find(b)];
+    if (ra === rb) continue;
+    if (!next.has(ra)) next.set(ra, new Set());
+    if (!next.has(rb)) next.set(rb, new Set());
+    next.get(ra)!.add(rb);
+    next.get(rb)!.add(ra);
+  }
+  if (next.size < 2 || [...next.values()].some((s) => s.size > 2)) return null;
+  const ends = [...next].filter(([, s]) => s.size === 1).map(([r]) => r);
+  if (ends.length !== 2) return null;
+  const order = [ends[0]];
+  while (order.length < next.size) {
+    const here = order[order.length - 1];
+    const on = [...next.get(here)!].find((r) => r !== order[order.length - 2]);
+    if (!on) return null;
+    order.push(on);
+  }
+  const middleOf = (vs: V3[]) => scale(vs.reduce(add, [0, 0, 0] as V3), 1 / vs.length);
+  return order.map((r) => middleOf(rings.get(r)!));
 }
 
 /**
@@ -533,6 +696,8 @@ export function pathFileFromLayout(l: LinkLayout, name: string, options: Generat
     prev: length / 3,
     next: length / 3,
   });
+  // Drawn curved: through its points, the handles fitted to its length.
+  const points = l.through ? fitCurve([l.start, ...l.through.points, l.end].map(point), length).points : [point(l.start), point(l.end)];
   // The way on past the links to the end sections (a split run) is the first cap of that end's.
   const firstOf = (g: "start" | "end") => l.caps.find((c) => c.group === g);
   const extra = (c: LinkLayout["caps"][number]) => (c === firstOf("start") ? l.startExtra : c === firstOf("end") ? l.endExtra : 0);
@@ -546,5 +711,5 @@ export function pathFileFromLayout(l: LinkLayout, name: string, options: Generat
       ["extraLen", extra(c) ? formatMm(extra(c)) : "0"],
     ],
   }));
-  return { ...header, lines: regenerate(header, [point(l.start), point(l.end)], caps, options) };
+  return { ...header, lines: regenerate(header, points, caps, options) };
 }

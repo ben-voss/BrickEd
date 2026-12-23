@@ -453,6 +453,28 @@ describe("Editor path handles", () => {
     expect(attached()).toBe(0);
   });
 
+  it("puts the wavy cable's bar end through a hole a bar fits, centred in it, from its own side; not into a pin hole", async () => {
+    const { h, cable, attached, last, over } = await withCable(
+      "wavy.dat",
+      "Cable 8L Curved Flexible with Bars",
+      "6955k01.dat",
+      "6955k02.dat",
+    );
+    expect(h.ed.selectionProperties()!.flex!.kind.family).toBe("links:6955k02.dat");
+    await over([192, -10, 2]);
+    expect(attached()).toBe(0);
+    // A bar's hole along X at (230, -10, 0), its -Y pointing +X: away from the cable, so it comes in from the other side.
+    h.viewer.ports["3001.dat"] = [{ kind: "barHole", m: [0, -1, 0, 1, 0, 0, 0, 0, 1, 30, -10, 0] }];
+    await over([228, -10, 2]);
+    expect(attached()).toBe(1);
+    const end = last();
+    const at = [end[0] + cable.m[9], end[1] + cable.m[10], end[2] + cable.m[11]].map((v) => Math.round(v * 1000) / 1000 + 0);
+    // On the hole's line, on the cable's side of its middle (half its end piece's reach out), going in: +X.
+    expect(at.slice(1)).toEqual([-10, 0]);
+    expect(at[0]).toBeLessThan(230);
+    expect([end[4], end[7], end[10]].map((v) => v + 0)).toEqual([-1, 0, 0]);
+  });
+
   it("puts a ribbed hose's end over an axle's tip", async () => {
     const { h, cable, attached, last, over } = await withCable("ribbed.dat", "Technic Ribbed Hose  4L", "71944k01.dat", "71944k02.dat");
     expect(h.ed.selectionProperties()!.flex!.kind.family).toBe("links:71944k02.dat");

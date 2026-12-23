@@ -8,7 +8,8 @@ import { parseDocument } from "@core/document/io";
 import { refsOf, type PartRef } from "@core/document/Document";
 import { compose } from "@core/ldraw/matrix";
 import { normaliseName } from "@core/ldraw/parse";
-import { analyseLinks, kindOfLayout, layoutLength, pathFileFromLayout, withTubeExpanded } from "@core/flex/layout";
+import { analyseLinks, centreline, drawnLayout, kindOfLayout, layoutLength, pathFileFromLayout, withTubeExpanded } from "@core/flex/layout";
+import type { V3 } from "@core/flex/curve";
 import { testLibraryDir } from "../../build/devPaths.ts";
 
 type Ref = Pick<PartRef, "file" | "color" | "m">;
@@ -77,4 +78,107 @@ describe("flexible parts whose run of links is one level down (a tube between se
       const f = pathFileFromLayout(l, "73590a-flex-1.ldr");
       expect(pieces(f.lines.filter((x): x is PartRef => x.kind === "ref"))).toEqual(pieces(want));
     });
+
+  it("72892 (flexible axle 26): read through u9012, one long cylinder; 360 LDU; straight, its middle where the library's is", async () => {
+    const { refs, sub } = await oneLevelDown("72892.dat");
+    const d = "Technic Axle Flexible 26 with Axle 4.8L and Axle 2L on Ends";
+    expect(analyseLinks("72892.dat", d, refs)).toBeNull();
+    const l = analyseLinks("72892.dat", d, withTubeExpanded(refs, sub)!)!;
+    expect(l.link.toLowerCase()).toBe("4-4cyli.dat");
+    expect(l.tile).toBe(true);
+    expect(layoutLength(l)).toBe(360);
+    // Its axle ends (as the library places them, their colour kept) and u9012's end edges and discs are its caps.
+    expect(l.caps.map((c) => normaliseName(c.part)).sort()).toEqual([
+      "4-4disc.dat",
+      "4-4disc.dat",
+      "4-4edge.dat",
+      "4-4edge.dat",
+      "u9010.dat",
+      "u9011.dat",
+    ]);
+    const f = pathFileFromLayout(l, "72892-flex-1.ldr");
+    const own = f.lines.filter((x): x is PartRef => x.kind === "ref");
+    for (const r of refs.filter((r) => normaliseName(r.file) !== "u9012.dat")) expect(pieces(own)).toContain(pieces([r])[0]);
+    // The middle: u9012's colour (493), radius 3.5, along X from -205 to 155, end to end.
+    const middle = own.filter((r) => r.file === "4-4cyli.dat");
+    expect(new Set(middle.map((r) => r.color))).toEqual(new Set([493]));
+    expect(
+      middle.every(
+        (r) => Math.abs(Math.hypot(r.m[0], r.m[3], r.m[6]) - 3.5) < 1e-3 && Math.abs(r.m[10]) < 1e-6 && Math.abs(r.m[11]) < 1e-6,
+      ),
+    ).toBe(true);
+    const xs = middle.flatMap((r) => [r.m[9], r.m[9] + r.m[1]]).sort((a, b) => a - b);
+    expect([xs[0], xs[xs.length - 1]].map((v) => Math.round(v * 1e3) / 1e3)).toEqual([-205, 155]);
+  });
+});
+
+describe("a part whose middle is drawn plainly (6955)", () => {
+  it("a tube of quads, ring after ring: its centreline, end to end", () => {
+    // A square tube along Z from 0 to 30, a ring every 10, its sides 2 across, round (5, 1, z).
+    const ring = (z: number): V3[] => [
+      [4, 0, z],
+      [6, 0, z],
+      [6, 2, z],
+      [4, 2, z],
+    ];
+    const quads: V3[][] = [];
+    for (let z = 0; z < 30; z += 10)
+      for (let i = 0; i < 4; i++) {
+        const [a, b] = [ring(z)[i], ring(z)[(i + 1) % 4]];
+        const [c, d] = [ring(z + 10)[(i + 1) % 4], ring(z + 10)[i]];
+        quads.push([a, b, c, d]);
+      }
+    expect(centreline(quads)!.map((p) => p.map((v) => v + 0))).toEqual([
+      [5, 1, 0],
+      [5, 1, 10],
+      [5, 1, 20],
+      [5, 1, 30],
+    ]);
+    // Two tubes, not one: none.
+    expect(centreline([...quads, ...quads.map((q) => q.map((v) => [v[0] + 50, v[1], v[2]] as V3))])).toBeNull();
+  });
+
+  it("6955: its end pieces as caps, 6955k02 laid along its drawn tube's centreline, as long as it is", async () => {
+    const s = new LibraryService(testLibraryDir);
+    const r = await s.handle("ldraw/batch", new URLSearchParams(), "POST", async () => JSON.stringify({ names: ["6955.dat"] }));
+    const text = (JSON.parse(r!.body).files["6955.dat"] as { text: string }).text;
+    const quads = text
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith("4 "))
+      .map((l) => {
+        const n = l.trim().split(/\s+/).slice(2).map(Number);
+        return [0, 1, 2, 3].map((i) => n.slice(3 * i, 3 * i + 3) as V3);
+      });
+    const refs = (await refsOfParts(["6955.dat"])).get("6955.dat")!;
+    const line = centreline(quads)!;
+    expect(line.length).toBe(23);
+    const l = drawnLayout("6955.dat", "Cable 8L Curved Flexible with Bars", refs, quads, "6955k02.dat")!;
+    // From where the first end piece's collar ends to where the other's does.
+    expect(l.start.slice(9).map((v) => Math.round(v * 100) / 100 + 0)).toEqual([0, 0, -14]);
+    expect(l.end.slice(9).map((v) => Math.round(v * 100) / 100 + 0)).toEqual([5.66, 0, -140.34]);
+    expect(layoutLength(l)).toBeGreaterThan(143);
+    expect(layoutLength(l)).toBeLessThan(144.5);
+    expect(l.caps.map((c) => [c.group, normaliseName(c.part)])).toEqual([
+      ["start", "6955k01.dat"],
+      ["end", "6955k01.dat"],
+    ]);
+    const f = pathFileFromLayout(l, "6955-flex-1.ldr");
+    const own = f.lines.filter((x): x is PartRef => x.kind === "ref");
+    for (const e of refs) expect(pieces(own)).toContain(pieces([e])[0]);
+    // Every piece of the middle on the drawn tube (within 1 LDU of its centreline).
+    const off = (p: V3) =>
+      Math.min(
+        ...line.slice(1).map((b, i) => {
+          const a = line[i];
+          const ab = b.map((v, k) => v - a[k]);
+          const ap = p.map((v, k) => v - a[k]);
+          const t = Math.max(0, Math.min(1, (ab[0] * ap[0] + ab[1] * ap[1] + ab[2] * ap[2]) / (ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2)));
+          return Math.hypot(...ap.map((v, k) => v - ab[k] * t));
+        }),
+      );
+    const middle = own.filter((x) => x.file === "6955k02.dat");
+    expect(middle.length).toBe(36);
+    expect(Math.max(...middle.map((x) => off([x.m[9] + x.m[1] / 2, x.m[10] + x.m[4] / 2, x.m[11] + x.m[7] / 2])))).toBeLessThan(1);
+    expect(kindOfLayout(l).family).toBe("links:6955k02.dat");
+  });
 });
