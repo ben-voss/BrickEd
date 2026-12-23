@@ -58,7 +58,17 @@ const shown = (p: Port) => [
 const sorted = (ps: Port[]) => ps.map((p) => JSON.stringify(shown(p))).sort();
 
 describe("ports found in library parts", async () => {
-  const ports = await portsOf(["3700.dat", "32524.dat", "3713.dat", "4694.dat", "2793.dat", "19475-f1.dat", "3001.dat", "32062.dat"]);
+  const ports = await portsOf([
+    "3700.dat",
+    "32524.dat",
+    "3713.dat",
+    "4694.dat",
+    "2793.dat",
+    "19475-f1.dat",
+    "127c01-f1.dat",
+    "3001.dat",
+    "32062.dat",
+  ]);
 
   it("a Technic brick's hole: an opening on each face, pointing out", () => {
     expect(sorted(ports.get("3700.dat")!)).toEqual(
@@ -92,6 +102,8 @@ describe("ports found in library parts", async () => {
         ["nozzle", [10, 37, 0], [1, 0, 0]],
       ].sort(),
     );
+    // How far it reaches past there, to its tip: what a tube runs straight along before it bends.
+    expect(ports.get("4694.dat")!.map((p) => Math.round(p.reach! * 100) / 100)).toEqual([14, 14, 14]);
   });
 
   it("a cylinder's two ports (and its base's pin hole); stepped outlets too", () => {
@@ -108,6 +120,10 @@ describe("ports found in library parts", async () => {
         ["nozzle", [0, -14, -20], [0, 0, -1]],
       ].sort(),
     );
+    expect(cylinder.filter((p) => p.kind === "nozzle").map((p) => Math.round(p.reach! * 100) / 100)).toEqual([16, 16]);
+    // A small cylinder's side port.
+    const small = ports.get("127c01-f1.dat")!.filter((p) => p.kind === "nozzle");
+    expect(small.map((p) => [...shown(p), Math.round(p.reach! * 100) / 100])).toEqual([["nozzle", [0, 0, -22], [0, 0, -1], 14]]);
     const stepped = ports.get("19475-f1.dat")!.filter((p) => p.kind === "nozzle");
     expect(stepped.length).toBe(2);
     expect(stepped.every((p) => p.m[7] > 0.999)).toBe(true); // pointing -Z: its -Y is -Z
@@ -131,6 +147,7 @@ describe("nozzles from round primitives", () => {
     // Along +Y: a cylinder from 0 to 10, its tip cone from 10 to 11.
     const n = nozzlesOf([at("4-4cyli.dat", 0, 4, 10), at("4-4con3.dat", 10, 1, 1)]);
     expect(n.map((p) => [p.m[9], p.m[10], p.m[11], p.m[4]])).toEqual([[0, 0, 0, -1]]);
+    expect(n[0].reach).toBe(11); // to its tip
   });
 
   it("a cylinder whose lip a torus rounds off: its tip that end (the distribution block's outlets)", () => {
@@ -138,6 +155,7 @@ describe("nozzles from round primitives", () => {
     const torus = { name: "t04o3333.dat", m: [3, 0, 0, 0, 3, 0, 0, 0, 3, 0, 13, 0] };
     const n = nozzlesOf([at("4-4cyli.dat", 0, 4, 13), torus]);
     expect(n.map((p) => [p.m[9], p.m[10], p.m[11], p.m[4]])).toEqual([[0, 0, 0, -1]]);
+    expect(n[0].reach).toBe(13); // to its lip
     // The torus at its other end: pointing the other way, from 13.
     const other = nozzlesOf([at("4-4cyli.dat", 0, 4, 13), { ...torus, m: [3, 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0] }]);
     expect(other.map((p) => [p.m[9], p.m[10], p.m[11], p.m[4]])).toEqual([[0, 13, 0, 1]]);

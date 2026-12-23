@@ -308,6 +308,8 @@ export class Editor {
       from: ModelFile;
       /** Its end turned about the path to `point`'s roll (an end piece set on a stud or round a bar: see previewPoint). */
       roll: boolean;
+      /** Its end's lead onto what it is on (CurvePoint.lead). */
+      lead: number;
     } | null;
   } | null = null;
   /**
@@ -1795,7 +1797,10 @@ export class Editor {
     if (onto?.kind === "bar" && face?.ring) return this.previewPoint(edit, this.socketOnStud(edit, onto.m, face.ring), onto.ref, true);
     // On a stud: its end piece's socket on it, if it sits across the path; else its face on the stud's base (the path ends that far up from it).
     if (onto?.stud && face?.socket) return this.previewPoint(edit, this.socketOnStud(edit, onto.m, face.socket), onto.ref, true);
-    if (onto) return this.previewPoint(edit, pathEndOnStud(onto.m, end!, onto.stud ? (face?.reach ?? 0) : 0), onto.ref, false, onto.inner);
+    // Onto a nozzle (or a bar end's sleeve): running straight along it before it bends, not bending through it (CurvePoint.lead).
+    const lead = onto?.kind === "nozzle" || onto?.kind === "barEnd" ? onto.reach : 0;
+    if (onto)
+      return this.previewPoint(edit, pathEndOnStud(onto.m, end!, onto.stud ? (face?.reach ?? 0) : 0), onto.ref, false, onto.inner, lead);
     const m = this.resolved().m;
     const o = pointInContext(m, [ray.origin.x, ray.origin.y, ray.origin.z]);
     const d = directionInContext(m, [ray.direction.x, ray.direction.y, ray.direction.z]);
@@ -1820,7 +1825,7 @@ export class Editor {
   private connectorUnder(
     ray: LdrawRay,
     fits: ReadonlySet<Connector>,
-  ): { m: Mat; ref: PartRef | null; stud: boolean; kind: Connector; inner: PartRef | null } | null {
+  ): { m: Mat; ref: PartRef | null; stud: boolean; kind: Connector; inner: PartRef | null; reach: number } | null {
     if (!this.grid.studs) return null;
     const hit = this.viewer.pickAlong(ray, (key) => this.inSelection(key));
     const on = hit ? this.sync.placements.find((p) => p.key === hit.key) : null;
@@ -1828,14 +1833,15 @@ export class Editor {
     const toContext = inverse(this.resolved().m);
     const point = transformPoint(toContext, hit.point.toArray());
     const frames = [
-      ...(fits.has("stud") ? this.viewer.partStuds(on.part) : []).map((m) => ({ m, kind: "stud" as Connector })),
+      ...(fits.has("stud") ? this.viewer.partStuds(on.part) : []).map((m) => ({ m, kind: "stud" as Connector, reach: 0 })),
       ...this.viewer
         .partPorts(on.part)
         .filter((p) => fits.has(p.kind))
-        .map((p) => ({ m: p.m, kind: p.kind as Connector })),
+        .map((p) => ({ m: p.m, kind: p.kind as Connector, reach: p.reach ?? 0 })),
     ];
     let best: Mat | null = null;
     let kind: Connector = "stud";
+    let reach = 0;
     let bestD = STUD_REACH;
     for (const s of frames) {
       const c = compose(toContext, compose(on.m, s.m));
@@ -1844,6 +1850,7 @@ export class Editor {
         bestD = d;
         best = c;
         kind = s.kind;
+        reach = s.reach;
       }
     }
     if (!best) return null;
@@ -1853,7 +1860,7 @@ export class Editor {
     const sub = ref && id !== null ? findFile(this.doc, ref.file) : null;
     const innerId = sub && id !== null ? childInContext(hit.key, [...this.context, id]) : null;
     const inner = sub?.lines.find((l): l is PartRef => l.kind === "ref" && l.id === innerId) ?? null;
-    return { m: orthonormal(best), ref, stud: kind === "stud", kind, inner };
+    return { m: orthonormal(best), ref, stud: kind === "stud", kind, inner, reach };
   }
 
   /**
@@ -1974,6 +1981,7 @@ export class Editor {
     on: PartRef | null,
     keepRoll = false,
     inner: PartRef | null = null,
+    lead = 0,
   ) {
     const next = at.map(clean);
     if (next.every((v, i) => v === edit.shown[i])) return;
@@ -1986,7 +1994,9 @@ export class Editor {
       // A point between onto a hole (or off one): attached first, so a belt's pulley put on an axle stays there (belt.ts keptLength).
       const lines0 = { ...edit.file, lines: edit.lines };
       const file = end ? lines0 : attach(lines0, edit.index, edit.ref, on, point, inner);
-      const points = withPoint(edit.points, edit.index, point);
+      // An end with the lead of what it goes onto (none, off it, or on something it doesn't slide over).
+      const moved = withPoint(edit.points, edit.index, point);
+      const points = end ? moved.map((p, k) => (k === edit.index ? { ...p, lead: lead || undefined } : p)) : moved;
       // Onto a connector far off: drooping to it, not arching (core/flex/hang.ts drooped); on release, resting on what's under it.
       // A chain's end, wherever it goes: a chain hangs.
       const droop = end && (on || readPath(file)?.turns) ? this.droopOf(file, points) : null;
@@ -1994,11 +2004,11 @@ export class Editor {
       const arch = { ...file, lines: reshape(file, points, {}, this.flexCandidates()) };
       // (Drooped, its points between are replaced: off any holes they were through.)
       const hung = droop ? withoutViaAttachments(file) : file;
-      edit.droop = droop && end ? { ...droop, file: hung, end, on, point, from: arch, roll: keepRoll && end === "end" } : null;
+      edit.droop = droop && end ? { ...droop, file: hung, end, on, point, from: arch, roll: keepRoll && end === "end", lead } : null;
       const fitted = droop ? { ...hung, lines: reshape(hung, droop.points, {}, this.flexCandidates(), droop.length) } : arch;
       // An end piece set on a stud as a plate is (socketOnStud): the end keeps the roll it was given.
       const shaped = keepRoll && end === "end" ? rolledTo(fitted, point) : fitted;
-      const lines = end ? attach(shaped, end, edit.ref, on, point, inner).lines : shaped.lines;
+      const lines = end ? attach(shaped, end, edit.ref, on, point, inner, lead).lines : shaped.lines;
       edit.op = new ReplaceFileLines("Move Point", edit.file.key, lines);
       edit.op.apply(this.doc);
       this.keepEndPicked(edit, lines);
@@ -2037,7 +2047,7 @@ export class Editor {
     this.pointDrag = null;
     if (edit?.op && commit && edit.droop) {
       // Drooped: resting on what's under it, if it can (as Hang does).
-      const { file, points, length, down, end, on, point, from, roll } = edit.droop;
+      const { file, points, length, down, end, on, point, from, roll, lead } = edit.droop;
       const flex = this.selectedFlexible();
       const path = readPath(from);
       if (flex && path) {
@@ -2055,7 +2065,11 @@ export class Editor {
         // (Its end keeping the roll it was given, as it had while dragged.)
         const rested = roll ? rolledTo({ ...file, lines: kept }, point).lines : kept;
         edit.op.revert(this.doc);
-        edit.op = new ReplaceFileLines("Move Point", file.key, attach({ ...file, lines: rested }, end, edit.ref, on, point).lines);
+        edit.op = new ReplaceFileLines(
+          "Move Point",
+          file.key,
+          attach({ ...file, lines: rested }, end, edit.ref, on, point, null, lead).lines,
+        );
         edit.op.apply(this.doc);
         this.keepEndPicked(edit, rested);
       }

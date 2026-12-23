@@ -147,6 +147,25 @@ describe("path curve", () => {
     expect(close(curve.frame(0), start)).toBe(true);
     expect(close(curve.frame(curve.length), end, 1e-6)).toBe(true);
   });
+
+  it("runs straight for an end's lead (onto a nozzle) before it bends, its points where they are", () => {
+    const start = frameMat([0, 0, 0], [0, -1, 0], [1, 0, 0]);
+    const end = frameMat([100, -100, 0], [1, 0, 0], [0, 0, 1]);
+    const points = (lead?: number) => [
+      { m: start, prev: 40, next: 40, lead },
+      { m: end, prev: 40, next: 40, lead },
+    ];
+    const led = new PathCurve(points(14));
+    for (const s of [0, 5, 10, 14]) {
+      expect(close(led.sample(s).p, [0, -s, 0], 1e-6)).toBe(true);
+      expect(close(led.sample(s).t, [0, -1, 0], 1e-6)).toBe(true);
+      // Arriving: the last 14 straight along the end's way.
+      expect(close(led.sample(led.length - s).p, [100 - s, -100, 0], 1e-6)).toBe(true);
+    }
+    expect(led.pointAt).toEqual([0, led.length]);
+    // Without: bending at once (off the line within those 14).
+    expect(Math.abs(new PathCurve(points()).sample(14).p[0])).toBeGreaterThan(0.1);
+  });
 });
 
 describe("flexible parts made straight, as the library's own", () => {
@@ -719,6 +738,24 @@ describe("ends attached to parts", () => {
     const attachAt = on.lines.findIndex((l) => l.kind === "raw" && /PATH_ATTACH/.test(l.text));
     expect(attachAt).toBe(contentAt + 1);
     // Off again.
+    expect(attachmentsOf(attach(on, "end", tube.m, null))).toEqual([]);
+  });
+
+  it("an end on a nozzle keeps its lead ([lead=…]): its point's, until it comes off", () => {
+    const f = { ...newPathFile(kind("14653-f1", "Pneumatic Tube 5L"), "tube-1.ldr") };
+    const tube = tubeAt(0);
+    const on = attach(f, "end", tube.m, brick(1, 40), undefined, null, 14);
+    expect(attachmentsOf(on)[0].lead).toBe(14);
+    expect(on.lines.some((l) => l.kind === "raw" && /PATH_ATTACH \[end=end\].*\[lead=14\]$/.test(l.text))).toBe(true);
+    expect(pointsOf(on).map((p) => p.lead)).toEqual([undefined, 14]);
+    // Made again (bent) with the points as given: their leads, not the file's.
+    const points = pointsOf(on);
+    const bent = (lead?: number) => [points[0], { ...points[1], m: frameMat([40, -40, 0], [1, 0, 0], [0, 0, 1]), lead }];
+    const placed = (file: ModelFile, lead?: number) => regenerate(file, bent(lead)).flatMap((l) => (l.kind === "ref" ? [l.m] : []));
+    // Without a lead given: as a file with no lead (the file's [lead=14] not used).
+    expect(placed(on)).toEqual(placed(f));
+    expect(placed(f, 14)).toEqual(placed(on, 14));
+    expect(placed(on, 14)).not.toEqual(placed(on));
     expect(attachmentsOf(attach(on, "end", tube.m, null))).toEqual([]);
   });
 

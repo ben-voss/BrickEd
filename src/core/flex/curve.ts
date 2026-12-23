@@ -63,6 +63,58 @@ export interface CurvePoint {
   prev: number;
   next: number;
   circle?: CircleGuide | null;
+  /**
+   * An end on something it slides over (a tube on a nozzle): how far the
+   * path runs straight from it, along the way it goes there, before it
+   * bends (LDU; see withLeads).
+   */
+  lead?: number;
+}
+
+/**
+ * The points with each end's lead (CurvePoint.lead) made a straight run: a
+ * point that far along from the end, as it is turned, with the handles
+ * between the two along that line (so the Bézier between them is straight),
+ * the end's other handle moved on to it. Those points are `virtual`: not
+ * the path's own. Not on a loop, or a circle point; and no more than
+ * LEAD_SHARE of the way to the point next to it (ends close together).
+ */
+/** The most of the way to the point next to it an end's lead goes (see withLeads). */
+const LEAD_SHARE = 0.4;
+
+function withLeads(points: readonly CurvePoint[], looped: boolean): (CurvePoint & { virtual?: boolean })[] {
+  const out: (CurvePoint & { virtual?: boolean })[] = points.slice();
+  if (looped || points.length < 2) return out;
+  const moved = (m: Mat, d: number): Mat => {
+    const y = yAxisOf(m);
+    return [...m.slice(0, 9), m[9] - y[0] * d, m[10] - y[1] * d, m[11] - y[2] * d];
+  };
+  const leadOf = (p: CurvePoint, by: CurvePoint) =>
+    p.lead && !p.circle ? Math.min(p.lead, LEAD_SHARE * len(sub(positionOf(p.m), positionOf(by.m)))) : 0;
+  const lastLead = leadOf(points[points.length - 1], points[points.length - 2]);
+  const firstLead = leadOf(points[0], points[1]);
+  const last = { ...points[points.length - 1], lead: lastLead };
+  if (last.lead > 1e-6) {
+    // Arriving along its -Y: the straight run is behind it.
+    out.splice(
+      out.length - 1,
+      1,
+      { ...last, m: moved(last.m, -last.lead), next: last.next, virtual: true },
+      { ...last, prev: last.lead / 3 },
+    );
+    out[out.length - 2].prev = last.prev;
+    out[out.length - 2].next = last.lead / 3;
+  }
+  const first = { ...points[0], lead: firstLead };
+  if (first.lead > 1e-6) {
+    out.splice(
+      0,
+      1,
+      { ...first, next: first.lead / 3 },
+      { ...first, m: moved(first.m, first.lead), prev: first.lead / 3, next: first.next, virtual: true },
+    );
+  }
+  return out;
 }
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -138,8 +190,9 @@ export class PathCurve {
    * point's own roll is kept. `looped` (LDCad's CONTENT `[looped=true]`, a
    * rubber band): the path goes on from its last point back to its first.
    */
-  constructor(points: readonly CurvePoint[], twist?: number, looped = false) {
-    if (points.length === 0) return;
+  constructor(given: readonly CurvePoint[], twist?: number, looped = false) {
+    if (given.length === 0) return;
+    const points = withLeads(given, looped);
     const first = points[0];
     let x = xAxisOf(first.m);
     let s = 0;
@@ -182,7 +235,7 @@ export class PathCurve {
         t = tn;
         this.samples.push({ s, p, t, x });
       }
-      if (piece.reaches !== undefined) this.pointAt.push(s);
+      if (piece.reaches !== undefined && !points[piece.reaches].virtual) this.pointAt.push(s);
       const to = piece.reaches === undefined ? null : points[piece.reaches];
       if (twist !== undefined || !to || guides[piece.reaches!]) continue;
       // The roll left over on reaching an ordinary point, spread since the last one.

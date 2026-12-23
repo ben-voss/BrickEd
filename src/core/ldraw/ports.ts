@@ -53,6 +53,12 @@ export const PORT_CODES: readonly PortKind[] = ["pinHole", "axleHole", "nozzle",
 export interface Port {
   kind: PortKind;
   m: number[];
+  /**
+   * How far what it is sticks out past the port, along its way out (LDU):
+   * a nozzle's length from where a tube stops on it to its tip, a bar's
+   * tip's sleeve (a tube over it). 0 (or absent) for the rest.
+   */
+  reach?: number;
 }
 
 /** A primitive's name as a type-1 line names it, without its folder ("48\", "p/8/"…), lower case. */
@@ -198,7 +204,9 @@ export function nozzlesOf(rounds: readonly { name: string; m: readonly number[] 
       used.add(next);
       base = len(sub(next.start, base)) < JOIN ? next.end : next.start;
     }
-    out.push({ kind: "nozzle", m: portFrame(base, a) });
+    // (From where a tube stops to the tip: a tube on it runs straight that far.)
+    const tipEnd = rounded ? rounded.e : tip.end;
+    out.push({ kind: "nozzle", m: portFrame(base, a), reach: Math.max(0, dot(sub(tipEnd, base), a)) });
   }
   return out;
 }
@@ -273,7 +281,7 @@ export function barsOf(shapes: readonly BarShape[]): Port[] {
         const p = at(t);
         const back = Math.min(BAR_SLEEVE, (t1 - t0) / 2) * way;
         if (caps.some((c) => len(sub(c.c, p)) < JOIN && Math.abs(Math.abs(dot(c.axis, l.axis)) - 1) < 1e-3))
-          out.push({ kind: "barEnd", m: portFrame(at(t - back), scale(l.axis, way)) });
+          out.push({ kind: "barEnd", m: portFrame(at(t - back), scale(l.axis, way)), reach: Math.abs(back) });
       }
     }
   }
@@ -291,12 +299,16 @@ export function uniquePorts(ports: readonly Port[]): Port[] {
   });
 }
 
-/** Ports packed as PartGeometryData.ports: 13 numbers each, the kind's code (PORT_CODES) then the transform. */
+/** Numbers per port in PartGeometryData.ports. */
+const PACKED = 14;
+
+/** Ports packed as PartGeometryData.ports: PACKED numbers each, the kind's code (PORT_CODES), the transform, then its reach. */
 export function packPorts(ports: readonly Port[]): Float32Array {
-  const out = new Float32Array(ports.length * 13);
+  const out = new Float32Array(ports.length * PACKED);
   ports.forEach((p, i) => {
-    out[i * 13] = PORT_CODES.indexOf(p.kind);
-    out.set(p.m, i * 13 + 1);
+    out[i * PACKED] = PORT_CODES.indexOf(p.kind);
+    out.set(p.m, i * PACKED + 1);
+    out[i * PACKED + 13] = p.reach ?? 0;
   });
   return out;
 }
@@ -304,8 +316,10 @@ export function packPorts(ports: readonly Port[]): Float32Array {
 /** PartGeometryData.ports unpacked. */
 export function unpackPorts(data: ArrayLike<number>): Port[] {
   const out: Port[] = [];
-  for (let i = 0; i + 13 <= data.length; i += 13)
-    out.push({ kind: PORT_CODES[data[i]], m: Array.from({ length: 12 }, (_, k) => data[i + 1 + k]) });
+  for (let i = 0; i + PACKED <= data.length; i += PACKED) {
+    const reach = data[i + 13];
+    out.push({ kind: PORT_CODES[data[i]], m: Array.from({ length: 12 }, (_, k) => data[i + 1 + k]), ...(reach > 0 ? { reach } : {}) });
+  }
   return out;
 }
 

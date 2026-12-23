@@ -524,6 +524,14 @@ for (const [part, what] of [
       .split(" ")
       .map(Number);
     expect(end.slice(0, 3).map((v, k) => Math.round(v + tube[9 + k]))).toEqual([n[9], n[10], n[11]].map((v) => Math.round(v)));
+    // Running straight along the nozzle, as far as it reaches, before it bends (not bending through it).
+    const reach = (await editor(page, `e.viewer.partPorts("${part}").find((p) => p.kind === "nozzle").reach`)) as number;
+    expect(reach).toBeGreaterThan(5);
+    const attachLine = (await editor(
+      page,
+      `e.doc.files.flatMap((f) => f.lines).find((l) => l.kind === "raw" && l.text.includes("PATH_ATTACH [end=end]"))?.text`,
+    )) as string;
+    expect(Number(/\[lead=([^\]]*)\]/.exec(attachLine)?.[1])).toBeCloseTo(reach, 3);
     expect(errors).toEqual([]);
   });
 

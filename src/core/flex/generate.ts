@@ -250,8 +250,11 @@ export function regenerate(
 ): DocLine[] {
   const old = readPath(file);
   const header = headerLines(file, points, caps ?? (old ? capsMoved(old.caps, old.points, points) : undefined));
-  const path = readPath({ ...file, lines: header });
-  if (!path) return file.lines.slice();
+  const read = readPath({ ...file, lines: header });
+  if (!read) return file.lines.slice();
+  // The ends' leads as given (an end just put on a nozzle, or taken off), not as the file's attachments still say.
+  const path =
+    read.points.length === points.length ? { ...read, points: read.points.map((p, i) => ({ ...p, lead: points[i].lead })) } : read;
   const { refs, length } = generate(path, options);
   const generator = options.generator ?? "BrickEd";
   const out: DocLine[] = [

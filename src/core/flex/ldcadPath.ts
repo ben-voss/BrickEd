@@ -134,6 +134,8 @@ export interface PathPoint {
   next: number;
   /** A circle point's circle (`[type=circle]`: cirR, cirDir), else null. */
   circle?: CircleGuide | null;
+  /** An end's straight run onto what it is on (its attachment's `[lead=…]`: see CurvePoint.lead), if any. */
+  lead?: number;
 }
 
 /**
@@ -188,6 +190,8 @@ const BRICKED_FAMILY = /^0\s+!BRICKED\s+FLEX\b.*\[family=([^\]]*)\]/i;
 const BRICKED_FILL = /^0\s+!BRICKED\s+FLEX_FILL\b(.*)$/i;
 const BRICKED_TWIST = /^0\s+!BRICKED\s+TWIST\b.*\[deg=([^\]]*)\]/i;
 const BRICKED_TURNS = /^0\s+!BRICKED\s+LINK_TURNS\b(.*)$/i;
+/** An end's attachment with a lead (attach.ts: read here too, for the points). */
+const BRICKED_LEAD = /^0\s+!BRICKED\s+PATH_ATTACH\b.*\[end=(start|end)\].*\[lead=([^\]]*)\]/i;
 
 /** A `0 !BRICKED LINK_TURNS` line for links turned in turn. */
 export const formatTurns = (turns: readonly Mat[]) => `0 !BRICKED LINK_TURNS${turns.map((t) => ` [ori=${formatOri(t)}]`).join("")}`;
@@ -245,11 +249,14 @@ export function readPath(file: ModelFile): FlexPath | null {
     twist: null,
     turns: null,
   };
+  const leads: { start?: number; end?: number } = {};
   for (let i = 0; i < file.lines.length; i++) {
     const line = file.lines[i];
     if (line.kind !== "raw") continue;
     const meta = parseMeta(line.text);
     if (!meta) {
+      const lead = BRICKED_LEAD.exec(line.text.trim());
+      if (lead && Number(lead[2]) > 0) leads[lead[1].toLowerCase() as "start" | "end"] = Number(lead[2]);
       const family = BRICKED_FAMILY.exec(line.text.trim());
       if (family) out.family = family[1].trim();
       const fill = BRICKED_FILL.exec(line.text.trim());
@@ -283,6 +290,9 @@ export function readPath(file: ModelFile): FlexPath | null {
     else if (meta.cmd === "PATH_LENGTH") out.lengths.push(meta);
   }
   if (!content || (getParam(content, "type") ?? "").toLowerCase() !== "path") return null;
+  const n = out.points.length;
+  if (n && leads.start) out.points[0] = { ...out.points[0], lead: leads.start };
+  if (n > 1 && leads.end) out.points[n - 1] = { ...out.points[n - 1], lead: leads.end };
   return { content, ...out };
 }
 

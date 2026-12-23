@@ -23,12 +23,17 @@
  * submodel's own file the connector is on and the point's frame in its
  * space, so moving that part inside the submodel moves the point too (see
  * followedInside). Only that one level down.
+ *
+ * An end on something it slides over (a tube on a nozzle, a bar end's
+ * sleeve on a bar) says how far: `[lead=<LDU>]`, the path running straight
+ * that far from it before it bends, so it doesn't bend through what it is
+ * on (readPath gives it to the end point: CurvePoint.lead).
  */
 
 import type { DocLine, Mat, ModelFile, PartRef } from "../document/Document";
 import { compose, inverse } from "../ldraw/matrix";
 import { normaliseName } from "../ldraw/parse";
-import { formatPosOri, matrixParam, readPath, type PathPoint } from "./ldcadPath";
+import { formatPosOri, matrixParam, num, readPath, type PathPoint } from "./ldcadPath";
 
 export type PathEnd = "start" | "end";
 /** Which point is attached: an end, or a point between by its index. */
@@ -45,6 +50,8 @@ export interface Attachment {
   at: Mat;
   /** On a part inside that submodel: the reference of its file it is on (its part, normalised) and the frame in its space. */
   inner?: { part: string; at: Mat };
+  /** An end's: how far it runs straight onto what it is on (a tube on a nozzle: Port.reach), LDU; see CurvePoint.lead. */
+  lead?: number;
 }
 
 /** Which point an attachment is of. */
@@ -72,7 +79,10 @@ export function attachmentsOf(file: ModelFile): Attachment[] {
     const innerPart = params.get("inner");
     const innerAt = mat("innerat");
     const inner = innerPart && innerAt ? { inner: { part: normaliseName(innerPart), at: innerAt } } : {};
-    if ((end === "start" || end === "end") && part && at) out.push({ end, point: null, part: normaliseName(part), at, ...inner });
+    const lead = Number(params.get("lead"));
+    const leading = lead > 0 ? { lead } : {};
+    if ((end === "start" || end === "end") && part && at)
+      out.push({ end, point: null, part: normaliseName(part), at, ...inner, ...leading });
     else if (params.has("point") && Number.isInteger(point) && point >= 0 && part && at)
       out.push({ end: null, point, part: normaliseName(part), at, ...inner });
   }
@@ -92,7 +102,8 @@ export function withAttachments(file: ModelFile, list: readonly Attachment[]): M
   } else at = Math.min(at, lines.length);
   const text = (a: Attachment) =>
     `0 !BRICKED PATH_ATTACH ${a.end ? `[end=${a.end}]` : `[point=${a.point}]`} [part=${a.part}] [at=${formatPosOri(a.at)}]` +
-    (a.inner ? ` [inner=${a.inner.part}] [innerAt=${formatPosOri(a.inner.at)}]` : "");
+    (a.inner ? ` [inner=${a.inner.part}] [innerAt=${formatPosOri(a.inner.at)}]` : "") +
+    (a.end && a.lead ? ` [lead=${num(a.lead)}]` : "");
   lines.splice(at, 0, ...list.map((a): DocLine => ({ kind: "raw", text: text(a) })));
   return { ...file, lines };
 }
@@ -112,6 +123,7 @@ export function attach(
   on: PartRef | null,
   point?: Mat,
   inner?: Pick<PartRef, "file" | "m"> | null,
+  lead = 0,
 ): ModelFile {
   const rest = attachmentsOf(file).filter((a) => attachedPoint(a) !== which);
   const path = readPath(file);
@@ -121,7 +133,8 @@ export function attach(
   const end = typeof which === "number" ? null : which;
   const index = typeof which === "number" ? which : null;
   const inside = inner ? { inner: { part: normaliseName(inner.file), at: compose(inverse(inner.m), at).map(tidy) } } : {};
-  return withAttachments(file, [...rest, { end, point: index, part: normaliseName(on.file), at, ...inside }]);
+  const leading = end && lead > 0 ? { lead } : {};
+  return withAttachments(file, [...rest, { end, point: index, part: normaliseName(on.file), at, ...inside, ...leading }]);
 }
 
 /**
