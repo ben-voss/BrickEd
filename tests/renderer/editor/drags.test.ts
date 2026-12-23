@@ -596,6 +596,69 @@ describe("Editor path handles", () => {
   const attachLinesOf = (f: { lines: { kind: string; text?: string }[] }) =>
     f.lines.flatMap((l) => (l.kind === "raw" && l.text!.includes("PATH_ATTACH") ? [l.text!] : []));
 
+  it("puts a belt's pulley in the groove of a pulley on an axle: at its middle, round its bottom as far out again as the belt is thick", async () => {
+    // A half bush at (200, 0, 0), its axle along Z: flanges 9 out, a groove 6.75 out at its middle (z 0); its axle hole at z -5.
+    const h = await open(ldr(at(4, 200, 0, 0, "32123a.dat")));
+    const outline: [number, number][] = [
+      [-5, 9],
+      [-2.5, 9],
+      [-1.5, 7.5],
+      [0, 6.75],
+      [1.5, 7.5],
+      [2.5, 9],
+      [5, 9],
+    ];
+    h.viewer.positions["32123a.dat"] = outline.flatMap(([z, r]) =>
+      Array.from({ length: 16 }, (_, k) => [r * Math.cos((k * Math.PI) / 8), r * Math.sin((k * Math.PI) / 8), z]).flat(),
+    );
+    // Its axle hole's two ends, facing opposite ways.
+    h.viewer.ports["32123a.dat"] = [
+      { kind: "axleHole", m: [1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0, -5] },
+      { kind: "axleHole", m: [1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 5] },
+    ];
+    h.viewer.descriptions["85545.dat"] = "Rubber Belt Round 26 /  1.6";
+    h.viewer.pickResult = null;
+    h.viewer.planePoint = new Vector3(0, 0, 0);
+    await h.ed.addPartAt("85545.dat", 4, 1, 1);
+    await h.settle();
+    const belt = h.refs().at(-1)!;
+    h.ed.select([belt.id]);
+    const file = () => h.ed.doc.files.find((x) => x.name === "85545-flex-1.ldr")!;
+    // A second pulley, on the belt.
+    const first = pointsOf(file())[0];
+    expect(h.ed.addPathPoint(new Vector3(belt.m[9] + first[0] + 20, belt.m[10] + first[1], belt.m[11] + first[2]))).toBe(true);
+    await h.settle();
+    expect(pointsOf(file())).toHaveLength(2);
+    const index = h.viewer.pathHandles.selected!;
+
+    // Dragged over the bush, by either end of its axle hole: onto the axle, in the groove.
+    const drag = listeners(h).pathHandleListener;
+    const other = pointsOf(file())[1 - index];
+    for (const z of [-4, 4]) {
+      drag.start(index, ray([0, -100, 0], [0, 1, 0]));
+      h.viewer.pickAlongResult = { key: String(h.refs()[0].id), point: new Vector3(201, 0, z) };
+      drag.drag(ray([201, -100, z], [0, 1, 0]), false);
+      drag.end(true);
+      await h.settle();
+      const p = pointsOf(file())[index];
+      expect(p.slice(0, 3)).toEqual([200 - belt.m[9], 0 - belt.m[10], 0 - belt.m[11]].map((v) => v + 0));
+      // Round the axle: its circle's normal (its Z, as its XY plane goes round) along the axle (Z), the
+      // way the belt's other pulley's is (both going round clockwise): the belt not crossed between them.
+      expect(Math.abs(p[11])).toBeCloseTo(1, 6);
+      expect(Math.sign(p[11])).toBe(Math.sign(other[11]));
+      if (z < 0) {
+        h.ed.undo();
+        await h.settle();
+      }
+    }
+    // Its radius: the groove's bottom (6.75) and half the belt's thickness (1.6 mm: 4 LDU), 8.75 LDU (3.5 mm).
+    const line = file().lines.filter((l) => l.kind === "raw" && l.text.includes("PATH_POINT"))[index];
+    expect(line.kind === "raw" && line.text).toMatch(/\[cirR=3\.5mm\]/);
+    expect(attachLinesOf(file())).toEqual([
+      expect.stringMatching(new RegExp(`^0 !BRICKED PATH_ATTACH \\[point=${index}\\] \\[part=32123a\\.dat\\] \\[at=0 0 0 `)),
+    ]);
+  });
+
   it("puts a point between the ends through a pin hole, and keeps it there as the part moves; deleted, its attachment goes", async () => {
     const { h, tube, drag } = await withTube();
     h.viewer.ports["3001.dat"] = [{ kind: "pinHole", m: [0, 1, 0, -1, 0, 0, 0, 0, 1, -10, -10, 0] }];

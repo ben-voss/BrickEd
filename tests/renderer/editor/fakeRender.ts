@@ -46,6 +46,8 @@ export class FakeViewer {
   studs: Record<string, number[][]> = {};
   /** Parts' ports (pin holes, nozzles, …), by part: none unless a test gives some. */
   ports: Record<string, Port[]> = {};
+  /** Parts' vertices (part space), for partPositions. */
+  positions: Record<string, number[]> = {};
   /** What partDescription() gives, by part (null for the rest). */
   descriptions: Record<string, string> = {};
   /** Where pointOnPlane() lands, or null for nowhere. */
@@ -139,6 +141,10 @@ export class FakeViewer {
   }
   partPorts(part: string): Port[] {
     return this.ports[part] ?? [];
+  }
+  partPositions(part: string) {
+    const p = this.positions[part];
+    return p ? new Float32Array(p) : null;
   }
   partShape(part: string) {
     return new Float32Array(boxOf(part));

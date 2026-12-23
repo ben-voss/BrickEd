@@ -1506,6 +1506,11 @@ export class Viewer {
     return p ? unpackPorts(p) : [];
   }
 
+  /** A part's vertices (part space, as PartGeometryData.positions: studs not among them), or null if its geometry isn't loaded. */
+  partPositions(part: string): Float32Array | null {
+    return this.partData.get(part)?.positions ?? null;
+  }
+
   /** A part's collision shape (PartGeometryData.collision), or null if its geometry isn't loaded. */
   partShape(part: string): Float32Array | null {
     return this.partData.get(part)?.collision ?? null;

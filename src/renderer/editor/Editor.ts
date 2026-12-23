@@ -109,11 +109,11 @@ import {
   withoutViaAttachments,
 } from "@core/flex/attach";
 import { drooped, hang } from "@core/flex/hang";
-import { asCirclePoint, asPlainPoint, circlePoint, isLooped, PULLEY_RADIUS, withRadius, withWrap } from "@core/flex/belt";
+import { asCirclePoint, asPlainPoint, circlePoint, isLooped, PULLEY_RADIUS, pulleyGroove, withRadius, withWrap } from "@core/flex/belt";
 
 /** A circle point's radius when a point is made one (LDU): a wheel's or pulley's, about a 2 x 2 round's. */
 const CIRCLE_RADIUS = 20;
-import type { PathCurve, V3 } from "@core/flex/curve";
+import type { CircleGuide, PathCurve, V3 } from "@core/flex/curve";
 import { boxesOf, groundBox, pushedOut, type FreeEnds, type Obb } from "@core/flex/avoid";
 import { flipped, quickShape, type QuickShape } from "@core/flex/shapes";
 import { getParam, matrixParam, readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
@@ -1874,8 +1874,14 @@ export class Editor {
     // An upright end piece that isn't a round 1 x 1 plate (a cable's plug) goes on nothing, unless round a bar (a ring: see endFace).
     const fits = endFits(edit.file, face?.stud ?? false, face?.upright && !face.socket, face?.ring ?? null);
     const onto = end && !free ? this.connectorUnder(ray, fits) : null;
-    // A point between: through a hole (a belt's pulley: on its axle).
+    // A point between: through a hole (a belt's pulley: on its axle, in the groove of a pulley there).
     const via = !end && !free ? this.connectorUnder(ray, VIA_FITS) : null;
+    const groove = via && edit.points[edit.index].circle ? this.grooveOf(via) : null;
+    if (via && groove) {
+      // Round the groove's bottom: the belt's middle as far out again as the belt is thick.
+      const r = groove.r + this.flexRadius(edit.file);
+      return this.previewPoint(edit, this.viaOn(edit, groove.m), via.ref, false, via.inner, 0, r);
+    }
     if (via) return this.previewPoint(edit, this.viaOn(edit, via.m), via.ref, false, via.inner);
     // A bar end into a hole a bar goes through: centred in it, coming in from the side the path is on.
     if (onto?.kind === "barHole") {
@@ -1916,7 +1922,18 @@ export class Editor {
   private connectorUnder(
     ray: LdrawRay,
     fits: ReadonlySet<Connector>,
-  ): { m: Mat; ref: PartRef | null; stud: boolean; kind: Connector; inner: PartRef | null; reach: number } | null {
+  ): {
+    m: Mat;
+    ref: PartRef | null;
+    stud: boolean;
+    kind: Connector;
+    inner: PartRef | null;
+    reach: number;
+    /** The part it is on, where that is (the context's space), and the connector's own frame (the part's space). */
+    part: string;
+    placed: Mat;
+    local: Mat;
+  } | null {
     if (!this.grid.studs) return null;
     const hit = this.viewer.pickAlong(ray, (key) => this.inSelection(key));
     const on = hit ? this.sync.placements.find((p) => p.key === hit.key) : null;
@@ -1931,6 +1948,7 @@ export class Editor {
         .map((p) => ({ m: p.m, kind: p.kind as Connector, reach: p.reach ?? 0 })),
     ];
     let best: Mat | null = null;
+    let local: Mat | null = null;
     let kind: Connector = "stud";
     let reach = 0;
     let bestD = STUD_REACH;
@@ -1940,6 +1958,7 @@ export class Editor {
       if (d < bestD) {
         bestD = d;
         best = c;
+        local = s.m as Mat;
         kind = s.kind;
         reach = s.reach;
       }
@@ -1951,7 +1970,20 @@ export class Editor {
     const sub = ref && id !== null ? findFile(this.doc, ref.file) : null;
     const innerId = sub && id !== null ? childInContext(hit.key, [...this.context, id]) : null;
     const inner = sub?.lines.find((l): l is PartRef => l.kind === "ref" && l.id === innerId) ?? null;
-    return { m: orthonormal(best), ref, stud: kind === "stud", kind, inner, reach };
+    const placed = compose(toContext, on.m);
+    return { m: orthonormal(best), ref, stud: kind === "stud", kind, inner, reach, part: on.part, placed, local: local! };
+  }
+
+  /**
+   * A pulley's groove (core/flex/belt.ts pulleyGroove) round the axle in the
+   * hole `via` (connectorUnder): its middle on the axle (the context's space,
+   * as the hole's frame is) and its radius at the bottom (LDU). Null if the
+   * part isn't round about it, or its geometry isn't loaded.
+   */
+  private grooveOf(via: { part: string; placed: Mat; local: Mat }): { m: Mat; r: number } | null {
+    const positions = this.viewer.partPositions(via.part);
+    const g = positions ? pulleyGroove(positions, via.local) : null;
+    return g ? { m: orthonormal(compose(via.placed, g.m)), r: g.r } : null;
   }
 
   /**
@@ -2035,7 +2067,22 @@ export class Editor {
    */
   private viaOn(edit: NonNullable<Editor["pointDrag"]>, port: Mat): Mat {
     const circle = edit.points[edit.index].circle;
-    if (circle) return compose(port, circle.plane === "zy" ? ZY_ON_AXLE : XY_ON_AXLE);
+    if (circle) {
+      const on = compose(port, circle.plane === "zy" ? ZY_ON_AXLE : XY_ON_AXLE);
+      // Going round the way the belt's other pulleys go (the axle's two ends face opposite ways): not crossed between them.
+      const other = edit.points.find((p, i) => i !== edit.index && p.circle);
+      if (!other?.circle) return on;
+      const way = (m: Mat, c: CircleGuide): V3 => {
+        const k = c.plane === "zy" ? 0 : 2;
+        const s = c.cw ? -1 : 1;
+        return [m[k] * s, m[3 + k] * s, m[6 + k] * s];
+      };
+      const a = way(on, circle);
+      const b = way(compose(edit.ref, other.m), other.circle);
+      if (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] >= 0) return on;
+      // Half a turn across the axle: its normal reversed, still along the axle.
+      return compose(on, circle.plane === "zy" ? HALF_TURN_Y : HALF_TURN_X);
+    }
     const was = compose(edit.ref, edit.points[edit.index].m);
     // The point's travel is its -Y; the port's -Y points out of the part.
     const same = was[1] * port[1] + was[4] * port[4] + was[7] * port[7] >= 0;
@@ -2077,6 +2124,8 @@ export class Editor {
     keepRoll = false,
     inner: PartRef | null = null,
     lead = 0,
+    /** A circle point's radius there (a belt's round a pulley's groove), if not as it was. */
+    radius?: number,
   ) {
     const next = at.map(clean);
     if (next.every((v, i) => v === edit.shown[i])) return;
@@ -2090,7 +2139,8 @@ export class Editor {
       const lines0 = { ...edit.file, lines: edit.lines };
       const file = end ? lines0 : attach(lines0, edit.index, edit.ref, on, point, inner);
       // An end with the lead of what it goes onto (none, off it, or on something it doesn't slide over).
-      const moved = withPoint(edit.points, edit.index, point);
+      const placed = withPoint(edit.points, edit.index, point);
+      const moved = radius ? placed.map((p, k) => (k === edit.index ? withRadius(p, radius) : p)) : placed;
       const points = end ? moved.map((p, k) => (k === edit.index ? { ...p, lead: lead || undefined } : p)) : moved;
       // Onto a connector far off: drooping to it, not arching (core/flex/hang.ts drooped); on release, resting on what's under it.
       // A chain's end, wherever it goes: a chain hangs.
@@ -2497,9 +2547,12 @@ export class Editor {
     );
   }
 
-  /** How thick a flexible part is (its radius, LDU): from its middle piece's size across, if known; else 2. */
+  /** How thick a flexible part is (its radius, LDU): a belt's from its thickness; else from its middle piece's size across, if known; else 2. */
   private flexRadius(file: ModelFile): number {
-    const middle = flexStatus(file)?.kind.middle;
+    const kind = flexStatus(file)?.kind;
+    // A belt: as thick as its description says (its pieces are a unit cylinder, scaled).
+    if (kind?.loop) return kind.loop.thickness / 2;
+    const middle = kind?.middle;
     const b = middle ? this.viewer.partBounds(middle) : null;
     if (!b || b.isEmpty()) return 2;
     // Its size across the path: the middle of its three sizes (a stretched tube's length along it is 1).
@@ -3391,6 +3444,8 @@ const XY_ON_AXLE: Mat = [1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0, 0];
 const ZY_ON_AXLE: Mat = [0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0];
 /** Half a turn about X: Y and Z reversed. */
 const HALF_TURN_X: Mat = [1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0];
+/** Half a turn about Y: X and Z reversed. */
+const HALF_TURN_Y: Mat = [-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 0];
 
 /** Which end of its path point `index` (of `count`) is, or null: a point between, or any of a loop's (a belt has no ends). */
 function endOf(file: ModelFile, index: number, count: number): "start" | "end" | null {

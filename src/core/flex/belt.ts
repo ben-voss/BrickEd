@@ -238,3 +238,81 @@ export function keptLength(
 /** Whether a path's CONTENT says it is looped (a band: its last point joins its first). */
 export const isLooped = (content: { params: [string, string][] } | null | undefined) =>
   !!content && (getParam({ cmd: "CONTENT", params: content.params }, "looped") ?? "").toLowerCase() === "true";
+
+/** How finely a pulley's outline is read along its axle (LDU). */
+const GROOVE_STEP = 0.5;
+
+/**
+ * Where a belt goes round a part on an axle (a pulley, a bush), from its
+ * geometry (`positions`, its vertices, part space) and the axle through it
+ * (`axle`: a frame of the part's, its Y along the axle, as a hole's is):
+ * that frame slid along the axle to the middle of the part's groove, and
+ * the groove's radius at its bottom (LDU). The groove is where the part's
+ * outline (its outermost vertex at each place along the axle) dips between
+ * a higher flange each side; with none, the belt goes round the part's
+ * middle at its outermost. Null if the part isn't round about the axle (a
+ * beam's hole, say): no pulley.
+ */
+export function pulleyGroove(positions: ArrayLike<number>, axle: Mat): { m: Mat; r: number } | null {
+  const o: V3 = [axle[9], axle[10], axle[11]];
+  const unitCol = (k: number): V3 => {
+    const v: V3 = [axle[k], axle[3 + k], axle[6 + k]];
+    const l = Math.hypot(...v) || 1;
+    return [v[0] / l, v[1] / l, v[2] / l];
+  };
+  const [u, a, w] = [unitCol(0), unitCol(1), unitCol(2)];
+  const outline = new Map<number, number>();
+  let tMin = Infinity;
+  let tMax = -Infinity;
+  const lo = [Infinity, Infinity];
+  const hi = [-Infinity, -Infinity];
+  let most = 0;
+  for (let i = 0; i + 2 < positions.length; i += 3) {
+    const d: V3 = [positions[i] - o[0], positions[i + 1] - o[1], positions[i + 2] - o[2]];
+    const t = d[0] * a[0] + d[1] * a[1] + d[2] * a[2];
+    const x = d[0] * u[0] + d[1] * u[1] + d[2] * u[2];
+    const z = d[0] * w[0] + d[1] * w[1] + d[2] * w[2];
+    const r = Math.hypot(x, z);
+    const k = Math.round(t / GROOVE_STEP) * GROOVE_STEP;
+    outline.set(k, Math.max(outline.get(k) ?? 0, r));
+    tMin = Math.min(tMin, t);
+    tMax = Math.max(tMax, t);
+    lo[0] = Math.min(lo[0], x);
+    hi[0] = Math.max(hi[0], x);
+    lo[1] = Math.min(lo[1], z);
+    hi[1] = Math.max(hi[1], z);
+    most = Math.max(most, r);
+  }
+  if (!(most > 0)) return null;
+  // Round about the axle: as wide every way across it as it reaches out from it, and centred on it.
+  const half = Math.max((hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2);
+  const off = Math.max(Math.abs(hi[0] + lo[0]) / 2, Math.abs(hi[1] + lo[1]) / 2);
+  if (most > half * 1.1 || off > 0.5 + most * 0.02) return null;
+  const at = (t: number, r: number) => {
+    const m = axle.slice();
+    m[9] = o[0] + a[0] * t;
+    m[10] = o[1] + a[1] * t;
+    m[11] = o[2] + a[2] * t;
+    return { m, r };
+  };
+  const mid = (tMin + tMax) / 2;
+  const plain = at(mid, most);
+  // The flanges: the highest of the outline each side of the middle, the nearest the middle of that height.
+  const ts = [...outline.keys()].sort((x, y) => x - y);
+  const left = ts.filter((t) => t < mid);
+  const right = ts.filter((t) => t > mid);
+  if (!left.length || !right.length) return plain;
+  const top = (side: number[]) => Math.max(...side.map((t) => outline.get(t)!));
+  const [hl, hr] = [top(left), top(right)];
+  const fl = Math.max(...left.filter((t) => outline.get(t)! >= hl - GROOVE_STEP));
+  const fr = Math.min(...right.filter((t) => outline.get(t)! >= hr - GROOVE_STEP));
+  // The groove's bottom: the outline at its middle (the nearest place read; some places have only inner vertices).
+  const centre = (fl + fr) / 2;
+  const between = ts.filter((t) => t > fl && t < fr);
+  if (!between.length) return plain;
+  const near = Math.min(...between.map((t) => Math.abs(t - centre)));
+  const bottom = Math.max(...between.filter((t) => Math.abs(Math.abs(t - centre) - near) < 1e-9).map((t) => outline.get(t)!));
+  // A dip at least a step deep under both flanges: a groove.
+  if (bottom > Math.min(hl, hr) - GROOVE_STEP) return plain;
+  return at(centre, bottom);
+}
