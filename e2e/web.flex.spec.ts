@@ -573,6 +573,16 @@ test("a sagging minifig chain (92338-f2) is a chain too, and its end ring goes o
     })()`,
   )) as number[];
   expect(ring.map((v) => Math.round(v * 100) / 100 + 0)).toEqual([stud[9], stud[11]]);
+  // Dropped where its other end was in the brick: that end, on nothing, let go and pulled out with the rest, none of it in the brick's body.
+  const inside = (await editor(
+    page,
+    `(() => {
+      const r = e.doc.files[0].lines.find((l) => l.kind === "ref" && l.file === "92338-f2-flex-1.ldr").m;
+      const at = (m) => [0, 1, 2].map((i) => r[3 * i] * m[9] + r[3 * i + 1] * m[10] + r[3 * i + 2] * m[11] + r[9 + i]);
+      return ${file}.lines.filter((l) => l.kind === "ref").map((l) => at(l.m)).filter((p) => Math.abs(p[0]) < 38 && p[1] > 2 && Math.abs(p[2]) < 18);
+    })()`,
+  )) as number[][];
+  expect(inside).toEqual([]);
   expect(errors).toEqual([]);
 });
 

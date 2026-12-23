@@ -8,7 +8,9 @@
  * its length, pushed out of their boxes as it goes (hung: falling, resting
  * on them), then stored as points along it (the automatic curve joining
  * them). Its ends stay where they are, and so does the stretch next to each
- * (an end goes onto or into a part).
+ * (an end goes onto or into a part); but an end let go (`free`: a hanging
+ * chain's end on nothing) is moved with the rest, falling, to rest on what
+ * is under it (the ground too: groundBox).
  */
 
 import type { DocLine, Mat, ModelFile } from "../document/Document";
@@ -54,6 +56,23 @@ export function boxesOf(solids: Iterable<Solid>, toLocal: Mat): Obb[] {
     }
   }
   return out;
+}
+
+/** Which ends move with the rest (see pushedOut): an end on nothing, let go. */
+export interface FreeEnds {
+  start?: boolean;
+  end?: boolean;
+}
+
+/**
+ * The ground under a model, as a box (its own space, as boxesOf's: `toLocal`
+ * takes the model's space there): everything below `floor` (LDraw: +Y is down).
+ */
+export function groundBox(floor: number, toLocal: Mat): Obb {
+  const H = 1e5;
+  const c: V3 = [toLocal[1] * (floor + H) + toLocal[9], toLocal[4] * (floor + H) + toLocal[10], toLocal[7] * (floor + H) + toLocal[11]];
+  const cols: V3[] = [0, 1, 2].map((k) => unit([toLocal[k], toLocal[3 + k], toLocal[6 + k]]));
+  return { c, u: cols as [V3, V3, V3], e: [H, H, H] };
 }
 
 /**
@@ -128,8 +147,11 @@ export function pushedOut(
     length?: number;
     /** The curve the chain starts from, if not `points`' (hung: let fall from where it was). */
     from?: PathCurve;
+    /** Ends that move with the rest (FreeEnds): their points go where it settles. */
+    free?: FreeEnds;
   } = {},
 ): { lines: DocLine[]; clear: boolean } {
+  const free = options.free ?? {};
   const lines = shape(points.slice());
   const path = readPath({ ...file, lines });
   if (!path || path.points.length < 2) return { lines, clear: true };
@@ -141,13 +163,18 @@ export function pushedOut(
   const mid = scale(add(a, curve.sample(curve.length).p), 0.5);
   const reach = Math.max(length / 2, len(sub(a, mid))) + radius + 8;
   boxes = boxes.filter((b) => len(sub(b.c, mid)) <= reach + len(b.e));
-  if (clearOf(curve, boxes, radius)) return { lines, clear: true };
+  if (clearOf(curve, boxes, radius, undefined, free)) return { lines, clear: true };
   // Let fall from there: from above, it lands on the tops of parts rather than in their hollows.
   if (options.from) curve = options.from;
 
   // Beads kept further out than the curve needs be: the curve through them cuts the corners they go round.
-  const beads = settle(curve, length, boxes, radius + Math.max(1, radius / 2), options.down);
+  const beads = settle(curve, length, boxes, radius + Math.max(1, radius / 2), options.down, free);
   if (!beads) return { lines, clear: false };
+  // A free end where it came to rest, going the way the chain goes there (its roll as it had).
+  const n = beads.length;
+  const given = points[points.length - 1];
+  const first = free.start ? { ...points[0], m: frameAtEnd(beads[1].p, beads[0].p, curve.sample(0).x, -1) } : points[0];
+  const last = free.end ? { ...given, m: frameAtEnd(beads[n - 2].p, beads[n - 1].p, curve.sample(curve.length).x, 1) } : given;
   // As points along the chain: as few as keep it clear.
   const total = beads.at(-1)!.s;
   for (let n = Math.max(1, Math.round(total / 40)); n <= Math.max(2, total / 6); n = Math.ceil(n * 1.6)) {
@@ -170,16 +197,19 @@ export function pushedOut(
         next: 0,
       });
     }
-    const out = shape([points[0], ...between, points[points.length - 1]], total);
+    const out = shape([first, ...between, last], total);
     const got = readPath({ ...file, lines: out });
-    if (got && clearOf(pathCurve(got), boxes, radius, up)) return { lines: out, clear: true };
+    if (got && clearOf(pathCurve(got), boxes, radius, up, free)) return { lines: out, clear: true };
   }
   return { lines, clear: false };
 }
 
-/** Whether a curve (but its ends' stretches) is out of the boxes, it being r thick. */
-function clearOf(curve: PathCurve, boxes: readonly Obb[], r: number, up?: V3): boolean {
-  for (let s = END_SKIP; s <= curve.length - END_SKIP; s += STEP) {
+/** A free end's frame: at `b`, next to `a`; going from a to b (`k` 1: arriving there) or from b to a (-1: leaving). */
+const frameAtEnd = (a: V3, b: V3, x: V3, k: 1 | -1): Mat => frameMat(b, scale(unit(sub(b, a)), k), x).map(tidy);
+
+/** Whether a curve (but its held ends' stretches) is out of the boxes, it being r thick. */
+function clearOf(curve: PathCurve, boxes: readonly Obb[], r: number, up?: V3, free: FreeEnds = {}): boolean {
+  for (let s = free.start ? 0 : END_SKIP; s <= curve.length - (free.end ? 0 : END_SKIP); s += STEP) {
     const p = curve.sample(s).p;
     if (pushOut(p, near(boxes, p), r, up)) return false;
   }
@@ -192,13 +222,20 @@ function clearOf(curve: PathCurve, boxes: readonly Obb[], r: number, up?: V3): b
  * beads within END_SKIP of an end held. Null if it ends up in a box still.
  * Each bead with its distance along the chain.
  */
-function settle(curve: PathCurve, length: number, boxes: readonly Obb[], r: number, down?: V3): { p: V3; s: number }[] | null {
+function settle(
+  curve: PathCurve,
+  length: number,
+  boxes: readonly Obb[],
+  r: number,
+  down?: V3,
+  free: FreeEnds = {},
+): { p: V3; s: number }[] | null {
   const n = Math.max(3, Math.min(MAX_BEADS, Math.ceil(length / BEAD) + 1));
   const rest = length / (n - 1);
   // Spread along the curve (a longer chain than the curve: bunched up, it straightens out as it goes).
   const p: V3[] = Array.from({ length: n }, (_, i) => curve.sample((curve.length * i) / (n - 1)).p);
   const was = p.map((q) => q.slice() as V3);
-  const held = p.map((_, i) => i * rest <= END_SKIP || (n - 1 - i) * rest <= END_SKIP);
+  const held = p.map((_, i) => (!free.start && i * rest <= END_SKIP) || (!free.end && (n - 1 - i) * rest <= END_SKIP));
   // Held beads follow the curve at their distance from its ends.
   for (let i = 0; i < n; i++)
     if (held[i]) {

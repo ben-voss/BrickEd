@@ -113,8 +113,8 @@ import { asCirclePoint, asPlainPoint, circlePoint, isLooped, PULLEY_RADIUS, with
 
 /** A circle point's radius when a point is made one (LDU): a wheel's or pulley's, about a 2 x 2 round's. */
 const CIRCLE_RADIUS = 20;
-import type { V3 } from "@core/flex/curve";
-import { boxesOf, pushedOut, type Obb } from "@core/flex/avoid";
+import type { PathCurve, V3 } from "@core/flex/curve";
+import { boxesOf, groundBox, pushedOut, type FreeEnds, type Obb } from "@core/flex/avoid";
 import { flipped, quickShape, type QuickShape } from "@core/flex/shapes";
 import { getParam, matrixParam, readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
@@ -2076,11 +2076,7 @@ export class Editor {
         const free = flexStatus(file)?.kind.freeLength ?? false;
         const shape = (pts: PathPoint[], got?: number) =>
           reshape(file, pts, {}, this.flexCandidates(), free && got ? Math.max(got, length) : length);
-        const { lines, clear } = pushedOut(file, points, this.obstacleBoxes(flex.ref), this.flexRadius(file), shape, {
-          down,
-          length,
-          from: pathCurve(path),
-        });
+        const { lines, clear } = this.restingOn(file, points, flex.ref, shape, { down, length, from: pathCurve(path) }, end);
         // Resting on them, still as long as it is to be; else the gentlest curve, arching over them, as it was.
         const kept = clear && this.keepsLength({ ...file, lines }) ? lines : from.lines;
         // (Its end keeping the roll it was given, as it had while dragged.)
@@ -2270,11 +2266,7 @@ export class Editor {
     const shape = (pts: PathPoint[], got?: number) =>
       reshape(base, pts, {}, this.flexCandidates(), free && got ? Math.max(got, length) : length);
     // (If it can't be, it hangs through them, and says so.)
-    const { lines, clear } = pushedOut(base, points, this.obstacleBoxes(flex.ref), this.flexRadius(flex.file), shape, {
-      down,
-      length,
-      from: pathCurve(path),
-    });
+    const { lines, clear } = this.restingOn(base, points, flex.ref, shape, { down, length, from: pathCurve(path) }, null);
     // Resting on them, still as long as it is to be? Else hung through them.
     const rests = clear && this.keepsLength({ ...base, lines });
     this.apply(new ReplaceFileLines("Hang", flex.file.key, rests ? lines : shape(points)));
@@ -2379,6 +2371,45 @@ export class Editor {
   private keepsLength(file: ModelFile): boolean {
     const status = flexStatus(file);
     return !status || status.target === null || Math.abs(status.length - status.target) <= 0.5;
+  }
+
+  /**
+   * A hung path (`file`, of `points`: flexible part `ref`'s) pushed out of
+   * the parts it hangs through, resting on them (core/flex/avoid.ts
+   * pushedOut). A chain that can't be, its ends where they are, is tried
+   * again with an end on nothing let go (not `held`, the end just put
+   * somewhere), if the other is on something: it falls with the rest, and
+   * is pulled along, as a real chain's loose end is, coming to rest on what
+   * is under it or the ground.
+   */
+  private restingOn(
+    file: ModelFile,
+    points: readonly PathPoint[],
+    ref: PartRef,
+    shape: (points: PathPoint[], length?: number) => DocLine[],
+    options: { down: V3; length: number; from: PathCurve },
+    held: "start" | "end" | null,
+  ): { lines: DocLine[]; clear: boolean } {
+    const radius = this.flexRadius(file);
+    const boxes = this.obstacleBoxes(ref);
+    const got = pushedOut(file, points, boxes, radius, shape, options);
+    if (got.clear || !readPath(file)?.turns) return got;
+    const on = new Set(attachmentsOf(file).flatMap((a) => (a.end ? [a.end] : [])));
+    const loose = (e: "start" | "end") => e !== held && !on.has(e);
+    const free: FreeEnds = { start: loose("start"), end: loose("end") };
+    // One end let go, the other holding it (on something, or just put there).
+    if (free.start === free.end) return got;
+    const ground = this.groundUnder(ref);
+    const again = pushedOut(file, points, ground ? [...boxes, ground] : boxes, radius, shape, { ...options, free });
+    return again.clear ? again : got;
+  }
+
+  /** The ground under the other parts (the bottom of the lowest), as a box in flexible part `ref`'s own space; null if there are none. */
+  private groundUnder(ref: PartRef): Obb | null {
+    const keys = this.sync.placements.filter((p) => p.key && childInContext(p.key, this.context) !== ref.id).map((p) => p.key!);
+    const b = keys.length ? this.viewer.boundsOf(keys) : null;
+    if (!b || b.isEmpty()) return null;
+    return groundBox(b.max.y, inverse(compose(this.resolved().m, ref.m)));
   }
 
   /** The other parts' collision boxes (but hidden ones), in flexible part `ref`'s own space. */

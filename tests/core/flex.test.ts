@@ -20,7 +20,7 @@ import {
   withoutViaAttachments,
 } from "@core/flex/attach";
 import { drooped, hang } from "@core/flex/hang";
-import { boxesOf, pushOut, pushedOut } from "@core/flex/avoid";
+import { boxesOf, groundBox, pushOut, pushedOut } from "@core/flex/avoid";
 import { flipped, quickShape } from "@core/flex/shapes";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { regenerate, withPoint } from "@core/flex/generate";
@@ -941,6 +941,41 @@ describe("pushed out of parts", () => {
     const curve = new PathCurve(after.points);
     expect(curve.length).toBeCloseTo(80, 0);
     for (let s = 0; s <= curve.length; s += 1) expect(pushOut(curve.sample(s).p, boxes, 0.9)).toBeNull();
+  });
+
+  it("hung with an end let go: that end moves with the rest, out of what it was in, onto what's under it", () => {
+    const g = newPathFile(kind("76250", "Flex-System Hose 4L (80LDU)"), "hose-1.ldr");
+    const [a, b] = readPath(g)!.points;
+    // Level along X (its ends 60 apart), its far end in a brick; the ground 30 below. (4 thick.)
+    const start = frameMat([0, 0, 0], [1, 0, 0], [0, 0, 1]);
+    const end = frameMat([60, 0, 0], [1, 0, 0], [0, 0, 1]);
+    const f = {
+      ...g,
+      lines: reshape(g, [
+        { ...a, m: start },
+        { ...b, m: end },
+      ]),
+    };
+    const path = readPath(f)!;
+    const shape = (pts: PathPoint[]) => reshape(f, pts, {}, [], 80);
+    const boxes = [...boxesOf([brick([60, 0, 0], [12, 12, 12])], I), groundBox(30, I)];
+    const down: V3 = [0, 1, 0];
+    const options = { down, length: 80, from: new PathCurve(path.points) };
+    // Both ends held: it can't come out.
+    expect(pushedOut(f, path.points, boxes, 4, shape, options).clear).toBe(false);
+
+    const { lines, clear } = pushedOut(f, path.points, boxes, 4, shape, { ...options, free: { end: true } });
+    expect(clear).toBe(true);
+    const after = readPath({ ...f, lines })!.points;
+    expect(after[0].m).toEqual(path.points[0].m);
+    const last = after.at(-1)!.m;
+    const at: V3 = [last[9], last[10], last[11]];
+    expect(pushOut(at, boxes, 3.9)).toBeNull();
+    // Resting: on the brick's top or the ground, not above where it was.
+    expect(at[1]).toBeGreaterThan(-14);
+    expect(at[1]).toBeLessThan(30);
+    const curve = new PathCurve(after);
+    for (let s = 0; s <= curve.length; s += 1) expect(pushOut(curve.sample(s).p, boxes, 3.9)).toBeNull();
   });
 
   it("leaves a path that runs into nothing as it was", () => {
