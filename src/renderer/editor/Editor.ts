@@ -2983,13 +2983,34 @@ const NO_CONNECTORS: ReadonlySet<Connector> = new Set();
 const HOLE_ENDS: ReadonlySet<Connector> = new Set(["pinHole", "axleHole"]);
 
 /**
+ * What the ends of the cables (Stage 7 of the plan) fit, by family, where
+ * it isn't what other link families' do:
+ *   thick fibre optics  a light pipe (40002k01: a bar's width, 20 LDU past
+ *                       the cable): into a pin hole, all the way;
+ *   electric cables     plugs (4.5V/12V, NXT): their pins go into sockets on
+ *                       motors and battery boxes, end on, which BrickEd
+ *                       doesn't know: nothing;
+ *   Circuit Cubes       clips that plug into the cubes: nothing;
+ *   23221               plain rings: nothing.
+ */
+const CABLE_ENDS: ReadonlyMap<string, ReadonlySet<Connector>> = new Map([
+  ["links:40002k02.dat", new Set<Connector>(["pinHole"])],
+  ["links:993.dat", NO_CONNECTORS],
+  ["links:932.dat", NO_CONNECTORS],
+  ["links:t1059k02.dat", NO_CONNECTORS],
+  ["links:23221k01.dat", NO_CONNECTORS],
+]);
+
+/**
  * What the ends of a flexible part fit: a pneumatic tube a nozzle (or a
- * stud, as before); the others (hoses, axles, cables, string) a stud, pin
- * hole or axle hole (an end that is itself a stud, `studEnd`, a hole only);
- * one BrickEd didn't make, anything.
+ * stud, as before); a cable as CABLE_ENDS says; the others (hoses, axles,
+ * cables with bars, string) a stud, pin hole or axle hole (an end that is
+ * itself a stud, `studEnd`, a hole only); one BrickEd didn't make, anything.
  */
 function endFits(file: ModelFile, studEnd = false): ReadonlySet<Connector> {
   const family = flexStatus(file)?.kind.family;
   if (!family) return ALL_CONNECTORS;
+  const cable = CABLE_ENDS.get(family.toLowerCase());
+  if (cable) return cable;
   return family === "pneumatic" ? TUBE_ENDS : studEnd ? HOLE_ENDS : PLUG_ENDS;
 }

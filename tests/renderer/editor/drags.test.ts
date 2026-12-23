@@ -379,6 +379,77 @@ describe("Editor path handles", () => {
     expect([end[4], end[7], end[10]].map((v) => v + 0)).toEqual([-1, 0, 0]); // into the hole, +X
   });
 
+  /**
+   * A cable (as Stage 7's, built here, not the library's): an end piece at
+   * each end, the cable between one long stretched piece along Z, `half` LDU
+   * either side of the middle; dropped beside a brick with a stud and a pin
+   * hole.
+   */
+  async function withCable(name: string, description: string, end: string, middle: string) {
+    const h = await open(ldr(at(1, 200, 0, 0, "3001.dat")));
+    h.viewer.studs["3001.dat"] = studs(4, 2);
+    h.viewer.ports["3001.dat"] = [{ kind: "pinHole", m: [0, 1, 0, -1, 0, 0, 0, 0, 1, -10, -10, 0] }];
+    h.viewer.descriptions[name] = description;
+    const half = 60;
+    const text = [
+      `0 ${description}`,
+      `1 16 0 0 ${half} 1 0 0 0 0 1 0 -1 0 ${end}`,
+      `1 16 0 0 ${half - 10} 1 0 0 0 0 1 0 ${-(2 * half - 20)} 0 ${middle}`,
+      `1 16 0 0 ${-half} 1 0 0 0 0 -1 0 1 0 ${end}`,
+    ].join("\n");
+    h.ed.partTexts = async (names) => new Map(names.map((n) => [n, n === name ? text : null]));
+    h.viewer.pickResult = null;
+    h.viewer.planePoint = new Vector3(0, 0, 0);
+    await h.ed.addPartAt(name, 0, 1, 1);
+    await h.settle();
+    const cable = h.refs().at(-1)!;
+    h.ed.select([cable.id]);
+    const file = () => h.ed.doc.files.find((x) => x.name === `${name.replace(/\.dat$/, "")}-flex-1.ldr`)!;
+    const attached = () => file().lines.filter((l) => l.kind === "raw" && l.text.includes("PATH_ATTACH")).length;
+    const last = () =>
+      file()
+        .lines.flatMap((l) => (l.kind === "raw" && l.text.includes("PATH_POINT") ? [l.text.match(/posOri=([^\]]*)/)![1]] : []))
+        .at(-1)!
+        .split(" ")
+        .map(Number);
+    const drag = listeners(h).pathHandleListener;
+    // Its far end dragged over the brick, near `point` (the pin hole is at (190, -10, 0); a stud out of its reach at (230, 0, 10)).
+    const over = async (point: [number, number, number]) => {
+      const index = (file().lines.filter((l) => l.kind === "raw" && l.text.includes("PATH_POINT")).length - 1) as number;
+      drag.start(index, ray([0, -100, 0], [0, 1, 0]));
+      h.viewer.pickAlongResult = { key: String(h.refs()[0].id), point: new Vector3(...point) };
+      drag.drag(ray([point[0], -100, point[2]], [0, 1, 0]), false);
+      drag.end(true);
+      await h.settle();
+    };
+    return { h, cable, file, attached, last, over };
+  }
+
+  it("puts a thick fibre optics cable's end (a light pipe) into a pin hole, not onto a stud", async () => {
+    const { h, cable, attached, last, over } = await withCable(
+      "fibre.dat",
+      "Electric Technic Fiber Optics Cable Thick 6L",
+      "40002k01.dat",
+      "40002k02.dat",
+    );
+    expect(h.ed.selectionProperties()!.flex!.kind.family).toBe("links:40002k02.dat");
+    await over([232, 0, 8]);
+    expect(attached()).toBe(0);
+    await over([192, -10, 2]);
+    expect(attached()).toBe(1);
+    const end = last();
+    expect(end.slice(0, 3)).toEqual([190 - cable.m[9], -10 - cable.m[10], 0 - cable.m[11]].map((v) => v + 0));
+    expect([end[4], end[7], end[10]].map((v) => v + 0)).toEqual([-1, 0, 0]); // into the hole, +X
+  });
+
+  it("puts a Circuit Cubes cable's end (a clip) onto neither a stud nor a pin hole", async () => {
+    const { h, attached, over } = await withCable("cubes.dat", "| Circuit Cubes Cable 6L", "t1059k01.dat", "t1059k02.dat");
+    expect(h.ed.selectionProperties()!.flex!.kind.family).toBe("links:t1059k02.dat");
+    await over([232, 0, 8]);
+    await over([192, -10, 2]);
+    expect(attached()).toBe(0);
+  });
+
   it("keeps an end on the part it was put on: moving that part re-routes the tube, one undo step", async () => {
     const { h, tube, path, drag } = await withTube();
     const brick = h.refs()[0];
