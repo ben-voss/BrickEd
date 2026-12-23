@@ -277,6 +277,38 @@ describe("flexible parts made straight, as the library's own", () => {
     expect(close(yAxis(ends[1].m), [0, 1, 0])).toBe(true);
   });
 
+  it("bent, with its pieces' radius known: each lengthened past its joints so the outside of the bend is closed", () => {
+    const f = newPathFile(kind("14653-f1", "Pneumatic Tube 5L"), "tube-1.ldr");
+    const path = readPath(f)!;
+    const end = frameMat([20, -60, 0], [0, -1, 0], [1, 0, 0]);
+    // 71533k03: a tube of radius 5.
+    const options = { donorRadius: (part: string) => (part === "71533k03.dat" ? 5 : undefined) };
+    const bent = { ...f, lines: regenerate(f, withPoint(path.points, 1, end), undefined, options) };
+    const tube = refs(bent).filter((r) => r.file === "71533k03.dat");
+    const unit = (v: number[]) => v.map((x) => x / Math.hypot(...v));
+    const across = (n: number[], t: number[]) => {
+      const d = n[0] * t[0] + n[1] * t[1] + n[2] * t[2];
+      return unit(n.map((x, k) => x - d * t[k]));
+    };
+    let bends = 0;
+    for (let i = 0; i + 1 < tube.length; i++) {
+      const [a, b] = [tube[i].m, tube[i + 1].m];
+      const [ta, tb] = [unit(yAxis(a)), unit(yAxis(b))];
+      const out = ta.map((v, k) => v - tb[k]);
+      if (Math.hypot(...out) < 1e-6) continue;
+      bends++;
+      // Where the outermost line of each meets the joint: the same point (no wedge open between them).
+      const n = unit(out);
+      const aEnd = pos(a).map((v, k) => v + yAxis(a)[k] + 5 * across(n, ta)[k]);
+      const bStart = pos(b).map((v, k) => v + 5 * across(n, tb)[k]);
+      expect(close(aEnd, bStart, 1e-6)).toBe(true);
+    }
+    expect(bends).toBeGreaterThan(10);
+    // Straight, nothing is lengthened: the pieces are the library part's.
+    const strip = (rs: PartRef[]) => rs.map((r) => ({ file: r.file, color: r.color, m: r.m }));
+    expect(strip(refs({ ...f, lines: regenerate(f, path.points, undefined, options) }))).toEqual(strip(refs(f)));
+  });
+
   it("a tight bend keeps the tube round: each piece's X and Z square to its Y and to each other", () => {
     const f = newPathFile(kind("14653-f1", "Pneumatic Tube 5L"), "tube-1.ldr");
     const path = readPath(f)!;
