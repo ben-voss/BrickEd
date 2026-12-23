@@ -7,7 +7,7 @@ import { LibraryService } from "../../src/main/library/LibraryService";
 import { parseDocument } from "@core/document/io";
 import { refsOf, type PartRef } from "@core/document/Document";
 import { normaliseName } from "@core/ldraw/parse";
-import { analyseLinks, kindOfLayout, layoutLength, LINK_PART_NAMES, pathFileFromLayout } from "@core/flex/layout";
+import { analyseLinks, formedLike, kindOfLayout, layoutLength, LINK_PART_NAMES, pathFileFromLayout } from "@core/flex/layout";
 import { readPath } from "@core/flex/ldcadPath";
 import { generate } from "@core/flex/generate";
 import { frameMat } from "@core/flex/curve";
@@ -105,5 +105,19 @@ describe("minifig chains, read from the library part", () => {
   it("isn't read from a chain drawn already bent (92338-f2), nor a plain run of links", async () => {
     const { layout } = await chain("92338-f2.dat");
     expect(layout).toBeNull();
+  });
+
+  it("92338-f2, the same chain drawn sagging: read as its -f1 (its ends where the -f1's are), as BrickEd makes chains", async () => {
+    const f1 = (await chain("92338-f1.dat")).layout!;
+    const { description, refs } = await chain("92338-f2.dat");
+    const l = formedLike("92338-f2.dat", description, refs, f1)!;
+    expect(l).not.toBeNull();
+    expect(l.part).toBe("92338-f2.dat");
+    expect(l.count).toBe(5);
+    expect(l.turns).toHaveLength(4);
+    expect(kindOfLayout(l)).toMatchObject({ family: "links:30104k02.dat", length: layoutLength(f1) });
+    // Not if its ends aren't where the first shape's are.
+    const moved = refs.map((r) => (normaliseName(r.file) === "30104k01.dat" ? { ...r, m: [...r.m.slice(0, 11), r.m[11] + 5] } : r));
+    expect(formedLike("92338-f2.dat", description, moved, f1)).toBeNull();
   });
 });

@@ -535,6 +535,47 @@ for (const [part, what] of [
     expect(errors).toEqual([]);
   });
 
+test("a sagging minifig chain (92338-f2) is a chain too, and its end ring goes over a stud", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Open…" }).click();
+  await (
+    await chooser
+  ).setFiles({ name: "brick.ldr", mimeType: "text/plain", buffer: Buffer.from("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n") });
+  await expect.poll(() => editor(page, `e.doc.files[0].lines.filter((l) => l.kind === "ref").length`)).toBe(1);
+  await page.waitForFunction(synced);
+
+  const box = (await page.locator(".viewport canvas").last().boundingBox())!;
+  await editor(page, `e.addPartAt("92338-f2.dat", 0, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.8})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  await page.waitForFunction(synced);
+  expect(await editor(page, `e.selectionProperties().flex.kind.family`)).toBe("links:30104k02.dat");
+  const file = `e.doc.files.find((f) => f.name === "92338-f2-flex-1.ldr")`;
+  expect(await editor(page, `${file}.lines.some((l) => l.kind === "raw" && l.text.startsWith("0 !BRICKED LINK_TURNS"))`)).toBe(true);
+
+  // Its far end over one of the brick's studs (the brick at the origin: its studs' tops 4 up).
+  const stud = (await editor(page, `e.viewer.partStuds("3001.dat")[0]`)) as number[];
+  const over = (await editor(page, `e.viewer.modelPointOnScreen(${stud[9]}, -4, ${stud[11]})`)) as Point;
+  await drag(page, (await editor(page, `e.viewer.pathHandleOnScreen(1)`)) as Point, over);
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  expect(await editor(page, `${file}.lines.find((l) => l.kind === "raw" && l.text.includes("PATH_ATTACH"))?.text`)).toMatch(
+    /^0 !BRICKED PATH_ATTACH \[end=end\] \[part=3001\.dat\]/,
+  );
+  // Its end ring's hole round the stud: on its axis.
+  const ring = (await editor(
+    page,
+    `(() => {
+      const r = e.doc.files[0].lines.find((l) => l.kind === "ref" && l.file === "92338-f2-flex-1.ldr").m;
+      const rings = ${file}.lines.filter((l) => l.kind === "ref" && l.file.toLowerCase() === "30104k01.dat");
+      const m = rings[rings.length - 1].m;
+      return [0, 2].map((i) => r[3 * i] * m[9] + r[3 * i + 1] * m[10] + r[3 * i + 2] * m[11] + r[9 + i]);
+    })()`,
+  )) as number[];
+  expect(ring.map((v) => Math.round(v * 100) / 100 + 0)).toEqual([stud[9], stud[11]]);
+  expect(errors).toEqual([]);
+});
+
 test("a minifig chain's end dragged over a bar goes round it: its end ring's hole on the bar, along it", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   const chooser = page.waitForEvent("filechooser");

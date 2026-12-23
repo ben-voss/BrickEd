@@ -573,6 +573,28 @@ function evenRun(group: readonly Pick<PartRef, "m">[]): { u: V3; spacing: number
 /** The family of a part made of links: by its link part. */
 export const linksFamily = (link: string) => `links:${normaliseName(link)}`;
 
+/**
+ * The library's other shape of a part (its `-f2`, `-f3`, …: the same part
+ * formed another way), as its first shape's layout (`first`, its `-f1`'s),
+ * if that is a chain (its links turning in turn) and its end pieces are
+ * where the first shape's are: a chain drawn sagging (92338-f2, which
+ * analyseLinks can't read: its links aren't in a line) is the same chain
+ * between the same ends, made again as BrickEd makes chains. Else null.
+ */
+export function formedLike(part: string, description: string, refs: readonly Ref[], first: LinkLayout): LinkLayout | null {
+  if (!first.turns || first.caps.length === 0) return null;
+  const at = (m: Mat) => pos(m);
+  const ends = refs.filter((r) => normaliseName(r.file) !== normaliseName(first.link));
+  if (ends.length !== first.caps.length) return null;
+  const left = first.caps.slice();
+  for (const r of ends) {
+    const i = left.findIndex((c) => normaliseName(c.part) === normaliseName(r.file) && len(sub(at(c.m), at(r.m))) < 0.01);
+    if (i < 0) return null;
+    left.splice(i, 1);
+  }
+  return { ...first, part: normaliseName(part), description };
+}
+
 /** The flexible kind of a part made of links (fixed length: its run's). */
 export function kindOfLayout(l: LinkLayout): FlexKind {
   return {

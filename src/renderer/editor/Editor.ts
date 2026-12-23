@@ -89,6 +89,7 @@ import { kindOfPath } from "@core/flex/autoCurve";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import {
   analyseLinks,
+  formedLike,
   drawnLayout,
   kindOfLayout,
   LINK_PART_NAMES,
@@ -1704,8 +1705,24 @@ export class Editor {
       layout = expanded ? analyseLinks(key, description, expanded) : null;
     }
     if (file && !layout) layout = await this.drawnLayoutOf(key, description, file, refs);
+    if (file && !layout) layout = await this.formedLayoutOf(key, description, refs);
     this.layouts.set(key, layout);
     return layout;
+  }
+
+  /**
+   * A part the library has in another shape (`-f2`, …), as its first
+   * shape's (`-f1`) if that is a chain with its ends where this one's are
+   * (layout.ts formedLike: 92338-f2, the chain drawn sagging). Else null.
+   */
+  private async formedLayoutOf(part: string, description: string, refs: readonly PartRef[]): Promise<LinkLayout | null> {
+    const formed = /^(.*)-f(\d+)\.dat$/i.exec(part);
+    if (!formed || formed[2] === "1") return null;
+    const first = `${formed[1]}-f1.dat`;
+    const text = (await this.partTexts([first])).get(first) ?? null;
+    const own = text?.split(/\r?\n/)[0].replace(/^0\s+/, "").trim() ?? "";
+    const layout = text ? await this.layoutOf(first, own) : null;
+    return layout ? formedLike(part, description, refs, layout) : null;
   }
 
   /**
@@ -1877,7 +1894,9 @@ export class Editor {
    * socket: the electric cables' plugs, whose pins go into sockets along the
    * cable, end on) go on nothing; but one with a hole a bar goes through
    * (a minifig chain's end ring) goes round a bar: its `ring`, that hole's
-   * middle, its Y along it (the path's space). Nothing for the other
+   * middle, its Y along it (the path's space); and, with no stud of its own,
+   * over a stud, as a round plate's underside does (its socket under that
+   * hole). Nothing for the other
    * families (their ends are placed as families.ts says), or if its end
    * pieces' geometry isn't loaded.
    */
@@ -1909,8 +1928,10 @@ export class Editor {
       const size = (b.max.x - b.min.x) * (b.max.y - b.min.y) * (b.max.z - b.min.z);
       if (y > 0 && Math.abs(m[1] * out[0] + m[4] * out[1] + m[7] * out[2]) / y < 0.01 && (!upright || size > upright.size)) {
         const own = this.viewer.partStuds(part).filter((s) => s[4] / (Math.hypot(s[1], s[4], s[7]) || 1) > 0.99);
-        const socket = own.length === 1 ? compose(m, [1, 0, 0, 0, 1, 0, 0, 0, 1, own[0][9], b.max.y, own[0][11]]) : null;
         const hole = this.viewer.partPorts(part).find((q) => q.kind === "barHole");
+        // No stud of its own, but a ring (a minifig chain's end, as a round plate's underside): its hole over the stud.
+        const under = own.length === 1 ? own[0] : own.length === 0 && hole ? hole.m : null;
+        const socket = under ? compose(m, [1, 0, 0, 0, 1, 0, 0, 0, 1, under[9], b.max.y, under[11]]) : null;
         upright = { socket, ring: hole ? compose(m, hole.m) : null, size };
       }
       for (const x of [b.min.x, b.max.x])
@@ -3256,6 +3277,8 @@ const NO_CONNECTORS: ReadonlySet<Connector> = new Set();
 const HOLE_ENDS: ReadonlySet<Connector> = new Set(["pinHole", "axleHole"]);
 /** An end that goes round a bar (a minifig chain's end ring: Editor.endFace's ring). */
 const RING_ENDS: ReadonlySet<Connector> = new Set(["bar"]);
+/** A minifig chain's end ring: round a bar, or over a stud (its underside as a round plate's: Editor.endFace's socket). */
+const CHAIN_ENDS: ReadonlySet<Connector> = new Set(["bar", "stud"]);
 
 /** What a point between the ends goes onto: holes (a cable through one; a pulley on an axle in one). */
 const VIA_FITS: ReadonlySet<Connector> = new Set<Connector>(["pinHole", "axleHole"]);
@@ -3282,7 +3305,8 @@ function endOf(file: ModelFile, index: number, count: number): "start" | "end" |
  *   Circuit Cubes       clips that plug into the cubes: nothing;
  *   23221               plain rings: nothing;
  *   minifig chains      end rings that go round a bar (a minifig's hand,
- *                       which holds one, BrickEd has no connector for);
+ *                       which holds one, BrickEd has no connector for),
+ *                       or over a stud (their underside a round plate's);
  *   ribbed hoses        as the other hoses, and over an axle's tip;
  *   the wavy cable      bars (6955k01) that go through a hole a bar fits
  *                       (a bar holder's, a round brick's): centred in it.
@@ -3293,8 +3317,8 @@ const CABLE_ENDS: ReadonlyMap<string, ReadonlySet<Connector>> = new Map([
   ["links:932.dat", NO_CONNECTORS],
   ["links:t1059k02.dat", NO_CONNECTORS],
   ["links:23221k01.dat", NO_CONNECTORS],
-  ["links:30104k02.dat", RING_ENDS],
-  ["links:60169k02.dat", RING_ENDS],
+  ["links:30104k02.dat", CHAIN_ENDS],
+  ["links:60169k02.dat", CHAIN_ENDS],
   ["links:71944k02.dat", new Set<Connector>([...PLUG_ENDS, "axle"])],
   ["links:6955k02.dat", new Set<Connector>(["barHole"])],
 ]);

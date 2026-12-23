@@ -504,12 +504,30 @@ describe("Editor path handles", () => {
     expect([end[4], end[7], end[10]].map((v) => v + 0)).toEqual([1, 0, 0]);
   });
 
-  it("puts a minifig chain's end ring round a bar (its hole on it, along it), not onto a stud or into a pin hole", async () => {
+  it("puts a minifig chain's end ring over a stud, as a round plate's underside goes: its hole on it", async () => {
+    const { h, cable, file, attached, over } = await withCable("chain.dat", "Minifig Chain  6L", "30104k01.dat", "30104k02.dat", true);
+    // The ring's hole: at (0, 2, 0) in it, along its Y; its underside at y 8 (the part's box).
+    h.viewer.ports["30104k01.dat"] = [{ kind: "barHole", m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0] }];
+    // The brick's stud at (230, 0, 10).
+    await over([232, 0, 8]);
+    expect(attached()).toBe(1);
+    expect(file().lines.find((l) => l.kind === "raw" && l.text.includes("PATH_ATTACH"))).toMatchObject({
+      text: expect.stringMatching(/^0 !BRICKED PATH_ATTACH \[end=end\] \[part=3001\.dat\]/),
+    });
+    // The ring at the far end: its hole's axis on the stud's, its underside on the stud's base (y 0), lying flat.
+    const rings = file().lines.filter((l): l is PartRef => l.kind === "ref" && l.file === "30104k01.dat");
+    const ring = compose(cable.m, rings.at(-1)!.m);
+    expect([ring[9], ring[10] + 8 * ring[4], ring[11]].map((v) => Math.round(v * 100) / 100 + 0)).toEqual([230, 0, 10]);
+    expect(Math.abs(ring[4])).toBeCloseTo(1, 6);
+  });
+
+  it("puts a minifig chain's end ring round a bar (its hole on it, along it), not into a pin hole", async () => {
     const { h, cable, file, attached, over } = await withCable("chain.dat", "Minifig Chain  6L", "30104k01.dat", "30104k02.dat", true);
     expect(h.ed.selectionProperties()!.flex!.kind.family).toBe("links:30104k02.dat");
     // The ring's hole: at (0, 2, 0) in it, along its Y.
     h.viewer.ports["30104k01.dat"] = [{ kind: "barHole", m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0] }];
-    await over([232, 0, 8]);
+    // (No studs on the brick, here: the ring would go over one near the pin hole.)
+    h.viewer.studs["3001.dat"] = [];
     await over([192, -10, 2]);
     expect(attached()).toBe(0);
     // A bar along X above the brick, at y -30, from x 180 to 220.
