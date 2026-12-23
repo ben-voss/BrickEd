@@ -91,6 +91,7 @@ import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, withTu
 import { pathCurve, regenerate, withPoint } from "@core/flex/generate";
 import { attach, attachmentsOf, followed, withAttachments } from "@core/flex/attach";
 import { drooped, hang } from "@core/flex/hang";
+import { circlePoint, isLooped, PULLEY_RADIUS, withRadius } from "@core/flex/belt";
 import type { V3 } from "@core/flex/curve";
 import { boxesOf, pushedOut, type Obb } from "@core/flex/avoid";
 import { quickShape, type QuickShape } from "@core/flex/shapes";
@@ -1286,8 +1287,9 @@ export class Editor {
     return {
       index: picked.index,
       count: picked.points.length,
-      end: picked.index === 0 ? "start" : picked.index === last ? "end" : null,
+      end: endOf(picked.file, picked.index, last + 1),
       position: [clean(p[9]), clean(p[10]), clean(p[11])],
+      radius: picked.points[picked.index].circle?.r ?? null,
     };
   }
 
@@ -1453,7 +1455,8 @@ export class Editor {
   addPathPoint(at: Vector3): boolean {
     const flex = this.selectedFlexible();
     const path = flex ? readPath(flex.file) : null;
-    if (!flex || !path || path.points.length < 2) return false;
+    const loop = isLooped(path?.content);
+    if (!flex || !path || path.points.length < (loop ? 1 : 2)) return false;
     const local = transformPoint(inverse(compose(this.resolved().m, flex.ref.m)), at.toArray());
     const curve = pathCurve(path);
     // The nearest place on the curve (to about 1 LDU), not right on a point.
@@ -1470,14 +1473,21 @@ export class Editor {
       }
     }
     const after = curve.pointAt.findIndex((s, i) => i + 1 < curve.pointAt.length && best >= s && best < curve.pointAt[i + 1]);
-    const index = (after < 0 ? path.points.length - 2 : after) + 1;
-    const point: PathPoint = {
-      meta: { cmd: "PATH_POINT", params: [["type", "bezier"]] },
-      m: curve.frame(best).map(clean),
-      prev: 0,
-      next: 0,
-    };
-    const points = [...path.points.slice(0, index), point, ...path.points.slice(index)];
+    const index = after >= 0 ? after + 1 : loop ? path.points.length : path.points.length - 1;
+    // A belt's: a pulley there (a circle point in the belt's plane, as its first is), which the belt then pulls out to its length.
+    const like = path.points.find((p) => p.circle) ?? path.points[0];
+    const where = curve.sample(best).p;
+    const point: PathPoint = loop
+      ? circlePoint([...like.m.slice(0, 9), ...where].map(clean), PULLEY_RADIUS)
+      : {
+          meta: { cmd: "PATH_POINT", params: [["type", "bezier"]] },
+          m: curve.frame(best).map(clean),
+          prev: 0,
+          next: 0,
+        };
+    // A belt round one circle (as it lies on its own): that one made a pulley too, so it goes round the two.
+    const was = loop && path.points.length === 1 ? [withRadius(path.points[0], PULLEY_RADIUS)] : path.points;
+    const points = [...was.slice(0, index), point, ...was.slice(index)];
     this.apply(new ReplaceFileLines("Add Point", flex.file.key, reshape(flex.file, points, {}, this.flexCandidates())));
     this.pathPoint = { ref: flex.ref.id, index };
     this.updateSelectionBox();
@@ -1491,13 +1501,31 @@ export class Editor {
     const path = flex ? readPath(flex.file) : null;
     const index = this.pathPoint?.index ?? -1;
     if (!flex || !path || index < 0) return false;
-    if (index === 0 || index === path.points.length - 1) {
+    if (isLooped(path.content) && path.points.length < 2) {
+      this.onBlocked("A belt keeps one point at least: it goes round it.");
+      return false;
+    }
+    if (endOf(flex.file, index, path.points.length)) {
       this.onBlocked("An end of a flexible part can't be removed: only a point between its ends.");
       return false;
     }
     const points = path.points.filter((_, i) => i !== index);
     this.pathPoint = null;
     this.apply(new ReplaceFileLines("Delete Point", flex.file.key, reshape(flex.file, points, {}, this.flexCandidates())));
+    return true;
+  }
+
+  /**
+   * Sets the radius (LDU) of the picked path point if it is a circle point
+   * (a belt's pulley): the belt then keeps its length (core/flex/belt.ts).
+   * One undo step. False if none is picked, or it isn't one.
+   */
+  setPathPointRadius(r: number): boolean {
+    const picked = this.pickedPoint();
+    const point = picked?.points[picked.index];
+    if (!picked || !point?.circle || !Number.isFinite(r) || r <= 0 || Math.abs(r - point.circle.r) < 1e-6) return false;
+    const points = picked.points.map((p, i) => (i === picked.index ? withRadius(p, r) : p));
+    this.apply(new ReplaceFileLines("Point Radius", picked.file.key, reshape(picked.file, points, {}, this.flexCandidates())));
     return true;
   }
 
@@ -1625,7 +1653,7 @@ export class Editor {
   private dragPoint(ray: LdrawRay, free: boolean) {
     const edit = this.pointDrag;
     if (!edit) return;
-    const end = edit.index === 0 ? "start" : edit.index === edit.points.length - 1 ? "end" : null;
+    const end = endOf(edit.file, edit.index, edit.points.length);
     // (From the lines as they were: previews change the file's.)
     const face = end ? this.endFace({ ...edit.file, lines: edit.lines }, edit.points, end) : null;
     // An upright end piece that isn't a round 1 x 1 plate (a cable's plug) goes on nothing (see endFace).
@@ -1791,7 +1819,7 @@ export class Editor {
       const point = compose(inverse(edit.ref), next).map(clean);
       const file = { ...edit.file, lines: edit.lines };
       const points = withPoint(edit.points, edit.index, point);
-      const end = edit.index === 0 ? "start" : edit.index === edit.points.length - 1 ? "end" : null;
+      const end = endOf(file, edit.index, edit.points.length);
       // Onto a connector far off: drooping to it, not arching (core/flex/hang.ts drooped); on release, resting on what's under it.
       // A chain's end, wherever it goes: a chain hangs.
       const droop = end && (on || readPath(file)?.turns) ? this.droopOf(file, points) : null;
@@ -1948,7 +1976,7 @@ export class Editor {
    * part's transform.
    */
   private withPointSet(file: ModelFile, points: readonly PathPoint[], index: number, point: Mat, flexM: Mat): DocLine[] {
-    const end = index === 0 ? "start" : index === points.length - 1 ? "end" : null;
+    const end = endOf(file, index, points.length);
     const was = points[index].m;
     const off =
       Math.hypot(point[9] - was[9], point[10] - was[10], point[11] - was[11]) > 1e-6 ||
@@ -2010,6 +2038,10 @@ export class Editor {
     const flex = this.selectedFlexible();
     const path = flex ? readPath(flex.file) : null;
     if (!flex || !path) return false;
+    if (isLooped(path.content)) {
+      this.onBlocked("Not hung: a belt has no ends to hang from.");
+      return false;
+    }
     const status = flexStatus(flex.file);
     // Tubing cut to length: as long as the tube it counts as, or as it is if longer.
     const length = status ? (status.target ?? Math.max(status.length, status.kind.length)) : pathCurve(path).length;
@@ -2081,6 +2113,10 @@ export class Editor {
     const flex = this.selectedFlexible();
     const path = flex ? readPath(flex.file) : null;
     if (!flex || !path) return false;
+    if (isLooped(path.content)) {
+      this.onBlocked("Not pushed out: a belt goes where its pulleys are.");
+      return false;
+    }
     const shape = (pts: PathPoint[]) => reshape(flex.file, pts, {}, this.flexCandidates());
     const { lines, clear } = pushedOut(flex.file, path.points, this.obstacleBoxes(flex.ref), this.flexRadius(flex.file), shape);
     const same = shape(path.points.slice());
@@ -2886,7 +2922,8 @@ export interface SelectionProperties {
   /** One flexible part selected: how its path stands (length, too short); else null. */
   flex: FlexStatus | null;
   /** Its path point picked: which (from 0, of how many; an end?) and where (LDU, in the context's space); else null. */
-  point: { index: number; count: number; end: "start" | "end" | null; position: [number, number, number] } | null;
+  /** (`radius`: a circle point's, a belt's pulley, LDU; else null.) */
+  point: { index: number; count: number; end: "start" | "end" | null; position: [number, number, number]; radius: number | null } | null;
 }
 
 /** An LDraw matrix's rotation as angles in degrees: about X, then Y, then Z (three.js "XYZ" order). */
@@ -2985,6 +3022,12 @@ const PLUG_ENDS: ReadonlySet<Connector> = new Set(["stud", "pinHole", "axleHole"
 const NO_CONNECTORS: ReadonlySet<Connector> = new Set();
 /** An end that is a stud itself (Editor.endFace): not onto a stud. */
 const HOLE_ENDS: ReadonlySet<Connector> = new Set(["pinHole", "axleHole"]);
+
+/** Which end of its path point `index` (of `count`) is, or null: a point between, or any of a loop's (a belt has no ends). */
+function endOf(file: ModelFile, index: number, count: number): "start" | "end" | null {
+  if (isLooped(readPath(file)?.content)) return null;
+  return index === 0 ? "start" : index === count - 1 ? "end" : null;
+}
 
 /**
  * What the ends of the cables (Stage 7 of the plan) fit, by family, where

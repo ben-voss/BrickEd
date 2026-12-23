@@ -14,6 +14,7 @@ import { PathCurve, frameMat, positionOf, yAxisOf } from "./curve";
 import { fitCurve, kindOfPath, lengthMargin, targetLength } from "./autoCurve";
 import { CONTENT, capsFor, flexKindOf, lengthFor, skinFor, straightPoints, type FlexFamilyId, type FlexKind } from "./families";
 import { pathCurve, regenerate, type GenerateOptions } from "./generate";
+import { beltPoints, keptLength } from "./belt";
 import { formatMeta, getParam, parseMeta, readPath, unitParam, withTwist, type FlexPath, type PathMeta, type PathPoint } from "./ldcadPath";
 
 /** A new path subfile named `name` for `kind`, straight, as the library's part is. */
@@ -28,16 +29,21 @@ export function newPathFile(kind: FlexKind, name: string, options: GenerateOptio
       raw(`0 Name: ${name}`),
       raw("0 Author: BrickEd"),
       raw("0 !KEYWORDS flexible"),
-      raw(formatMeta(CONTENT)),
+      raw(formatMeta(kind.loop ? LOOPED : CONTENT)),
       raw(formatMeta(skinFor(kind))),
       raw(formatMeta(lengthFor(kind))),
     ],
     noFile: null,
   };
+  // A belt: its loop round one circle point, no end pieces.
+  if (kind.loop) return { ...header, lines: regenerate(header, beltPoints(kind.length), [], options) };
   const points = straightPoints(kind);
   const caps = capsFor(kind, points[0].m, points[points.length - 1].m);
   return { ...header, lines: regenerate(header, points, caps, options) };
 }
+
+/** A belt's content line: looped (its last point joins its first). */
+const LOOPED: PathMeta = { ...CONTENT, params: CONTENT.params.map(([k, v]) => [k, k === "looped" ? "true" : v]) };
 
 /**
  * The library part a path subfile counts as in a parts list: its
@@ -92,6 +98,8 @@ export function reshape(
   const path = readPath(file);
   const kind = path ? kindOfPath(path) : null;
   if (!path || !kind) return regenerate(file, points, undefined, options);
+  // A belt: round its pulleys, kept its length by sliding the one moved (belt.ts); no handles, no twist.
+  if (kind.loop) return regenerate(file, keptLength(path.points, points, targetLength(path) ?? kind.length), undefined, options);
   const target = targetLength(path) ?? length ?? null;
   const fitted = fitCurve(points, target, target === null ? 0 : lengthMargin(path, target));
   const counted = kind.freeLength ? countedTube(candidates, kind, fitted.length) : null;

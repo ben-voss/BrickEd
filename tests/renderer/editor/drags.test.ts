@@ -628,7 +628,7 @@ describe("Editor path handles", () => {
     h.ed.pickPathPoint(1);
     const start = path()[0];
     const props = () => h.ed.selectionProperties()!.point!;
-    expect(props()).toEqual({ index: 1, count: 2, end: "end", position: [tube.m[9] + 50, tube.m[10], tube.m[11]] });
+    expect(props()).toEqual({ index: 1, count: 2, end: "end", position: [tube.m[9] + 50, tube.m[10], tube.m[11]], radius: null });
 
     // Right (the camera looks along −Z): one step along X; the part stays where it was.
     h.ed.nudge(1, 0);

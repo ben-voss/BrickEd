@@ -16,14 +16,21 @@
  *   Flex-System hose   "Flex-System Hose 4L (80LDU)": a unit hose segment
  *                      (77) stretched along it between two ends (u9053),
  *                      each 1 LDU long. A fixed length, given in LDU.
+ *   Rubber belt        "Rubber Belt Round 15 / 1.6" (a loop D mm across its
+ *                      middle, T mm thick; "Square": a square section): a
+ *                      looped path round circle points (pulleys), a unit
+ *                      cylinder (4-4cyli) or open box (box4o4a) the belt's
+ *                      thickness stretched along it. A fixed length, π D mm
+ *                      (see belt.ts). Not the formed ones ("(Formed for …)"):
+ *                      they are shapes, not parts to bend.
  */
 
 import type { Mat } from "../document/Document";
 import { compose } from "../ldraw/matrix";
 import { frameMat, type V3 } from "./curve";
-import { formatMm, formatOri, formatPosOri, type PathMeta, type PathPoint } from "./ldcadPath";
+import { LDU_PER_MM, formatMm, formatOri, formatPosOri, type PathMeta, type PathPoint } from "./ldcadPath";
 
-/** "pneumatic", "flexSystem", or "links:<link part>" for one made from a part's own links (layout.ts). */
+/** "pneumatic", "flexSystem", "belt", or "links:<link part>" for one made from a part's own links (layout.ts). */
 export type FlexFamilyId = string;
 
 /** An end piece: placed `offset` LDU in from its end, pointing in (along the part) or out, taking `extra` LDU of the length. */
@@ -51,6 +58,8 @@ export interface FlexKind {
   /** The straight part's run, in its own space: from `from` to `to`. */
   from: V3;
   to: V3;
+  /** A loop (a rubber belt): its section, square or round, and its thickness (LDU); else none. */
+  loop?: { square: boolean; thickness: number };
 }
 
 /** A pneumatic tube is n studs long. */
@@ -95,6 +104,23 @@ export function flexKindOf(part: string, description: string): FlexKind | null {
       to: [0, length, 0],
     };
   }
+  const belt = /^rubber belt (round|square)\s+(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*$/i.exec(description.trim());
+  if (belt) {
+    const square = belt[1].toLowerCase() === "square";
+    return {
+      family: "belt",
+      part: file,
+      description,
+      length: Math.PI * Number(belt[2]) * LDU_PER_MM,
+      freeLength: false,
+      end: { part: "", offset: 0, extra: 0, outward: false },
+      middle: square ? "box4o4a.dat" : "4-4cyli.dat",
+      segment: 4,
+      from: [0, 0, 0],
+      to: [0, 0, 0],
+      loop: { square, thickness: Number(belt[3]) * LDU_PER_MM },
+    };
+  }
   return null;
 }
 
@@ -135,14 +161,20 @@ export function capsFor(kind: FlexKind, start: Mat, end: Mat): PathMeta[] {
   return [cap("start", endPieceMat(kind, start, "start")), cap("end", endPieceMat(kind, end, "end"))];
 }
 
-/** The skin: the middle stretched along the path, a short copy per segment, laid end to end. */
+/**
+ * The skin: the middle stretched along the path, a short copy per segment,
+ * laid end to end. A belt's (a unit cylinder or box, 1 or 2 across) made
+ * its thickness across.
+ */
 export function skinFor(kind: FlexKind): PathMeta {
+  const half = kind.loop ? kind.loop.thickness / 2 : 1;
+  const across: Mat = [half, 0, 0, 0, 1, 0, 0, 0, half, 0, 0, 0];
   return {
     cmd: "PATH_SKIN",
     params: [
       ["donCol", "16"],
       // The unit segment runs along its +Y; the path along the frame's -Y.
-      ["donOri", formatOri(FLIP)],
+      ["donOri", formatOri(compose(FLIP, across))],
       ["donPart", kind.middle],
       ["donYSize", formatMm(1)],
       ["donCen", "partCen"],

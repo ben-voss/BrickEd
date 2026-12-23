@@ -118,6 +118,21 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
               />
             </label>
           </div>
+          <label
+            v-if="sel.point.radius !== null"
+            class="row twist"
+            title="The pulley's radius: the belt keeps its length, the pulley sliding in or out"
+          >
+            <span class="label">Radius</span>
+            <NumberField
+              :value="sel.point.radius"
+              :step="0.5"
+              label="Pulley radius"
+              data-testid="point-radius"
+              @commit="(v) => store.editor?.setPathPointRadius(v)"
+            />
+            <span class="unit">LDU</span>
+          </label>
         </div>
 
         <div v-if="flex" class="flex" data-testid="flex-status">
@@ -140,49 +155,54 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
             </button>
             <p v-else class="muted">No longer one in the library reaches.</p>
           </template>
-          <label class="row twist" title="Roll from the start to the end, spread evenly along it; the start stays as it is">
-            <span class="label">Twist</span>
-            <NumberField
-              :value="flex.twist"
-              :step="steps.angle"
-              label="Twist"
-              data-testid="flex-twist"
-              @commit="(v) => store.editor?.setFlexTwist(v)"
-            />
-            <span class="unit">degrees</span>
-          </label>
-          <button
-            class="hang"
-            data-testid="flex-hang"
-            title="Let it sag between its ends, as string or a loose tube hangs (the points between its ends are replaced)"
-            @click="store.editor?.hangFlexPart()"
-          >
-            Hang
-          </button>
-          <button
-            class="hang"
-            data-testid="flex-push-out"
-            title="Move it out of the parts it runs through (its ends stay put)"
-            @click="store.editor?.pushOutFlexPart()"
-          >
-            Push Out
-          </button>
-          <label class="row twist" title="The bend radius for Arc, U-Turn and S-Bend">
-            <span class="label">Radius</span>
-            <NumberField :value="shapeRadius" :step="1" label="Radius" data-testid="flex-radius" @commit="(v) => (shapeRadius = v)" />
-            <span class="unit">LDU</span>
-          </label>
-          <div class="shapes">
+          <p v-if="flex.kind.loop" class="muted" data-testid="flex-belt-hint">
+            A belt: double-click it to add a pulley; pick a pulley to move it or set its radius.
+          </p>
+          <template v-else>
+            <label class="row twist" title="Roll from the start to the end, spread evenly along it; the start stays as it is">
+              <span class="label">Twist</span>
+              <NumberField
+                :value="flex.twist"
+                :step="steps.angle"
+                label="Twist"
+                data-testid="flex-twist"
+                @commit="(v) => store.editor?.setFlexTwist(v)"
+              />
+              <span class="unit">degrees</span>
+            </label>
             <button
-              v-for="q in QUICK_SHAPES"
-              :key="q.shape"
-              :data-testid="`flex-shape-${q.shape}`"
-              :title="`Lay it out ${q.radius ? `as ${q.label.toLowerCase()} of that radius` : 'straight'}, from its start, as long as it is (bending towards its start's X)`"
-              @click="store.editor?.shapeFlexPart(q.shape, shapeRadius)"
+              class="hang"
+              data-testid="flex-hang"
+              title="Let it sag between its ends, as string or a loose tube hangs (the points between its ends are replaced)"
+              @click="store.editor?.hangFlexPart()"
             >
-              {{ q.label }}
+              Hang
             </button>
-          </div>
+            <button
+              class="hang"
+              data-testid="flex-push-out"
+              title="Move it out of the parts it runs through (its ends stay put)"
+              @click="store.editor?.pushOutFlexPart()"
+            >
+              Push Out
+            </button>
+            <label class="row twist" title="The bend radius for Arc, U-Turn and S-Bend">
+              <span class="label">Radius</span>
+              <NumberField :value="shapeRadius" :step="1" label="Radius" data-testid="flex-radius" @commit="(v) => (shapeRadius = v)" />
+              <span class="unit">LDU</span>
+            </label>
+            <div class="shapes">
+              <button
+                v-for="q in QUICK_SHAPES"
+                :key="q.shape"
+                :data-testid="`flex-shape-${q.shape}`"
+                :title="`Lay it out ${q.radius ? `as ${q.label.toLowerCase()} of that radius` : 'straight'}, from its start, as long as it is (bending towards its start's X)`"
+                @click="store.editor?.shapeFlexPart(q.shape, shapeRadius)"
+              >
+                {{ q.label }}
+              </button>
+            </div>
+          </template>
         </div>
         <p class="same muted">
           Select all of the same

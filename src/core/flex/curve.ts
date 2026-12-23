@@ -142,7 +142,8 @@ export class PathCurve {
     let s = 0;
     this.pointAt.push(0);
     const guides = points.map(circleOf);
-    if (points.length === 1) {
+    // (Looped round a single circle point: the whole circle, a belt as it lies on its own.)
+    if (points.length === 1 && !(looped && guides[0])) {
       const t = unit(scale(yAxisOf(first.m), -1), [0, -1, 0]);
       this.samples.push({ s: 0, p: positionOf(first.m), t, x: across(x, t, perpendicular(t)) });
       return;
@@ -346,6 +347,19 @@ function arc(g: Placed, from: V3, to: V3): Piece | null {
   };
 }
 
+/** Once round circle g, its way round, from where it goes along e1 (a loop of one circle point). */
+function wholeCircle(g: Placed): Piece {
+  const start = onCircle(g, 0).p;
+  const a = unit(sub(start, g.c));
+  const axis = scale(g.n, g.sense);
+  const angle = 2 * Math.PI;
+  return {
+    at: (u) => add(g.c, scale(rotate(a, axis, angle * u), g.r)),
+    d: (u) => scale(cross(axis, rotate(a, axis, angle * u)), g.r * angle),
+    steps: 128,
+  };
+}
+
 /**
  * The pieces of a path in order: from each point to the next a Bézier
  * segment (from or to where a circle point's circle is touched, along it),
@@ -353,6 +367,7 @@ function arc(g: Placed, from: V3, to: V3): Piece | null {
  */
 function piecesOf(points: readonly CurvePoint[], guides: readonly (Placed | null)[], looped: boolean): Piece[] {
   const n = points.length;
+  if (n === 1 && looped && guides[0]) return [wholeCircle(guides[0])];
   const into: (Touch | null)[] = Array(n).fill(null);
   const out: (Touch | null)[] = Array(n).fill(null);
   /** The segments: from each point to the next, and, looped, from the last back to the first. */

@@ -1052,3 +1052,61 @@ test("a minifig chain is a flexible part, its links turning in turn; it hangs be
   expect(await lines(`l.kind === "ref" && l.file.toLowerCase() === "30104k02.dat"`)).toHaveLength(21);
   expect(errors).toEqual([]);
 });
+
+test("a rubber belt is a loop round its pulleys, its length kept: double-clicked, it goes round two; a pulley's radius set", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("85543.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.selectionProperties().file`)).toBe("85543.dat");
+  expect(await editor(page, `e.selectionProperties().flex.kind.family`)).toBe("belt");
+  const length = Math.PI * 15 * 2.5;
+  const flexLength = () => editor(page, `e.selectionProperties().flex.length`) as Promise<number>;
+  expect(await flexLength()).toBeCloseTo(length, 0);
+  const file = `e.doc.files.find((f) => f.name === "85543-flex-1.ldr")`;
+  const points = () => editor(page, `${file}.lines.filter((l) => l.kind === "raw" && l.text.includes("PATH_POINT")).length`);
+  expect(await points()).toBe(1);
+  expect(await editor(page, `${file}.lines.filter((l) => l.kind === "ref").every((l) => l.file === "4-4cyli.dat")`)).toBe(true);
+  // No twist, hang or shapes for a belt: it says how it is edited instead.
+  await expect(page.getByTestId("flex-belt-hint")).toBeVisible();
+  await expect(page.getByTestId("flex-twist")).toHaveCount(0);
+
+  // Double-clicked on the belt: a pulley there, the belt round it and the one it went round (both a pulley's size).
+  const onBelt = await editor(
+    page,
+    `(() => {
+      const r = e.doc.files[0].lines.find((l) => l.kind === "ref" && l.file === "85543-flex-1.ldr").m;
+      const p = [18.75, 0, 0];
+      const q = [0, 1, 2].map((i) => r[3 * i] * p[0] + r[3 * i + 1] * p[1] + r[3 * i + 2] * p[2] + r[9 + i]);
+      return e.viewer.modelPointOnScreen(q[0], q[1], q[2]);
+    })()`,
+  );
+  await page.mouse.dblclick(onBelt.clientX, onBelt.clientY);
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Add Point");
+  expect(await points()).toBe(2);
+  expect(await flexLength()).toBeCloseTo(length, 0);
+  expect(await editor(page, `e.selectionProperties().point.radius`)).toBe(8.5);
+
+  // The pulley made bigger: the belt still its length, the pulley nearer the other.
+  const near = () =>
+    editor(
+      page,
+      `(() => { const [a, b] = ${file}.lines.filter((l) => l.kind === "raw" && l.text.includes("PATH_POINT")).map((l) => l.text.match(/posOri=(\\S+) (\\S+) (\\S+)/).slice(1).map(Number)); return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); })()`,
+    ) as Promise<number>;
+  const apart = await near();
+  await page.getByTestId("point-radius").fill("12");
+  await page.getByTestId("point-radius").press("Enter");
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Point Radius");
+  expect(await editor(page, `e.selectionProperties().point.radius`)).toBe(12);
+  expect(await flexLength()).toBeCloseTo(length, 0);
+  expect(await near()).toBeLessThan(apart - 1);
+  await expect(page.getByTestId("flex-too-short")).toHaveCount(0);
+
+  // Hang is refused (no ends); Delete Point leaves one pulley, the belt round it as it lies on its own.
+  expect(await editor(page, `e.hangFlexPart()`)).toBe(false);
+  expect(await editor(page, `e.deletePathPoint()`)).toBe(true);
+  expect(await points()).toBe(1);
+  expect(await flexLength()).toBeCloseTo(length, 0);
+  expect(errors).toEqual([]);
+});
