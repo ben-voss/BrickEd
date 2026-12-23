@@ -494,7 +494,7 @@ function linesOf(f: Flat, colors: Map<number, ColorDef>): LineData {
 //
 // Corners of triangles that share an edge are merged into one "smoothing
 // group" unless the edge is a drawn LDraw line (a hard crease) or the faces
-// meet at a sharp angle. Each group gets the area-weighted average normal.
+// meet at a sharp angle. Each group gets the angle-weighted average normal.
 
 function smoothMesh(
   tri: Float32Array,
@@ -607,15 +607,31 @@ function smoothMesh(
     }
   }
 
-  // Accumulate normals per smoothing group.
+  // Accumulate normals per smoothing group, each face's weighted by its angle at the corner
+  // (not its area: a quad split in two would lean every normal towards its diagonal, and a
+  // cylinder's would twist one way at one end and the other way at the other).
   const nsum = new Float64Array(nTri * 9);
+  const angleAt = (c: number, a: number, b: number) => {
+    const ux = wpos[a * 3] - wpos[c * 3],
+      uy = wpos[a * 3 + 1] - wpos[c * 3 + 1],
+      uz = wpos[a * 3 + 2] - wpos[c * 3 + 2];
+    const vx = wpos[b * 3] - wpos[c * 3],
+      vy = wpos[b * 3 + 1] - wpos[c * 3 + 1],
+      vz = wpos[b * 3 + 2] - wpos[c * 3 + 2];
+    const cx = uy * vz - uz * vy,
+      cy = uz * vx - ux * vz,
+      cz = ux * vy - uy * vx;
+    return Math.atan2(Math.hypot(cx, cy, cz), ux * vx + uy * vy + uz * vz);
+  };
   for (let t = 0; t < nTri; t++) {
     if (!live[t]) continue;
+    const l = Math.hypot(fn[t * 3], fn[t * 3 + 1], fn[t * 3 + 2]);
     for (let k = 0; k < 3; k++) {
       const r = find(t * 3 + k);
-      nsum[r * 3] += fn[t * 3];
-      nsum[r * 3 + 1] += fn[t * 3 + 1];
-      nsum[r * 3 + 2] += fn[t * 3 + 2];
+      const w = angleAt(corner[t * 3 + k], corner[t * 3 + ((k + 1) % 3)], corner[t * 3 + ((k + 2) % 3)]) / l;
+      nsum[r * 3] += fn[t * 3] * w;
+      nsum[r * 3 + 1] += fn[t * 3 + 1] * w;
+      nsum[r * 3 + 2] += fn[t * 3 + 2] * w;
     }
   }
 
