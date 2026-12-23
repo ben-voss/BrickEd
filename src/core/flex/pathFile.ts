@@ -15,6 +15,7 @@ import { fitCurve, kindOfPath, lengthMargin, targetLength } from "./autoCurve";
 import { CONTENT, capsFor, flexKindOf, lengthFor, skinFor, straightPoints, type FlexFamilyId, type FlexKind } from "./families";
 import { pathCurve, regenerate, type GenerateOptions } from "./generate";
 import { beltPoints, keptLength } from "./belt";
+import { attachedVias } from "./attach";
 import { formatMeta, getParam, parseMeta, readPath, unitParam, withTwist, type FlexPath, type PathMeta, type PathPoint } from "./ldcadPath";
 
 /** A new path subfile named `name` for `kind`, straight, as the library's part is. */
@@ -99,7 +100,9 @@ export function reshape(
   const kind = path ? kindOfPath(path) : null;
   if (!path || !kind) return regenerate(file, points, undefined, options);
   // A belt: round its pulleys, kept its length by sliding the one moved (belt.ts); no handles, no twist.
-  if (kind.loop) return regenerate(file, keptLength(path.points, points, targetLength(path) ?? kind.length), undefined, options);
+  // (Its pulleys attached to parts stay where they are: another slides.)
+  if (kind.loop)
+    return regenerate(file, keptLength(path.points, points, targetLength(path) ?? kind.length, attachedVias(file)), undefined, options);
   const target = targetLength(path) ?? length ?? null;
   const fitted = fitCurve(points, target, target === null ? 0 : lengthMargin(path, target));
   const counted = kind.freeLength ? countedTube(candidates, kind, fitted.length) : null;

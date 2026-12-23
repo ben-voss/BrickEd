@@ -164,3 +164,21 @@ describe("circle points made from BrickEd", () => {
     expect(loopLength(flipped)).toBeCloseTo(BELT_LENGTH, 2);
   });
 });
+
+describe("a belt's pulleys on axles", () => {
+  it("stay where they are: another slides to keep the length; all on axles, as it is", () => {
+    const one = circlePoint(at(0, 0), PULLEY_RADIUS);
+    const two = circlePoint(at(20, 0), PULLEY_RADIUS);
+    // (In order round the loop, the way the belt goes round them: else it crosses itself.)
+    const three = circlePoint(at(10, -20), PULLEY_RADIUS);
+    const before = [one, two, three];
+    // The first moved (its part moved, say) and it is on an axle: the last, free, slides instead.
+    const moved = [{ ...one, m: at(-5, 0) }, two, three];
+    const kept = keptLength(before, moved, BELT_LENGTH, new Set([0]));
+    expect(kept[0].m.slice(9)).toEqual([-5, 0, 0]);
+    expect(kept[1]).toBe(two);
+    expect(kept[2].m.slice(9)).not.toEqual(three.m.slice(9));
+    expect(loopLength(kept)).toBeCloseTo(BELT_LENGTH, 2);
+    expect(keptLength(before, moved, BELT_LENGTH, new Set([0, 1, 2]))).toEqual(moved);
+  });
+});

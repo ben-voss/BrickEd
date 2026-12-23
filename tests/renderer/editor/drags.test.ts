@@ -11,6 +11,7 @@ import type { GizmoHandle } from "@render/TransformGizmo";
 import { snapSteps } from "@renderer/editor/Editor";
 import type { LdrawRay, PickHit } from "@render/Viewer";
 import { at, ldr, open, type Harness } from "./harness";
+import type { PartRef } from "@core/document/Document";
 
 const TWO = ldr(at(4, 0, 0, 0, "3001.dat"), at(1, 80, 0, 0, "3001.dat"));
 const pos = (m: number[]) => [m[9], m[10], m[11]];
@@ -448,6 +449,100 @@ describe("Editor path handles", () => {
     await over([232, 0, 8]);
     await over([192, -10, 2]);
     expect(attached()).toBe(0);
+  });
+
+  /** The points' posOri, as numbers, and the attachment lines, of a path file. */
+  const pointsOf = (f: { lines: { kind: string; text?: string }[] }) =>
+    f.lines.flatMap((l) =>
+      l.kind === "raw" && l.text!.includes("PATH_POINT")
+        ? [
+            l
+              .text!.match(/posOri=([^\]]*)/)![1]
+              .split(" ")
+              .map(Number),
+          ]
+        : [],
+    );
+  const attachLinesOf = (f: { lines: { kind: string; text?: string }[] }) =>
+    f.lines.flatMap((l) => (l.kind === "raw" && l.text!.includes("PATH_ATTACH") ? [l.text!] : []));
+
+  it("puts a point between the ends through a pin hole, and keeps it there as the part moves; deleted, its attachment goes", async () => {
+    const { h, tube, drag } = await withTube();
+    h.viewer.ports["3001.dat"] = [{ kind: "pinHole", m: [0, 1, 0, -1, 0, 0, 0, 0, 1, -10, -10, 0] }];
+    const file = () => h.ed.doc.files.find((x) => x.name === "14653-f1-flex-1.ldr")!;
+    expect(h.ed.addPathPoint(new Vector3(tube.m[9], tube.m[10], tube.m[11]))).toBe(true);
+    await h.settle();
+    expect(pointsOf(file())).toHaveLength(3);
+    // Dragged over the brick by its hole (at (190, -10, 0)): through it, going in (+X) as the tube went.
+    drag.start(1, ray([0, -100, 0], [0, 1, 0]));
+    h.viewer.pickAlongResult = { key: String(h.refs()[0].id), point: new Vector3(192, -10, 2) };
+    drag.drag(ray([192, -100, 2], [0, 1, 0]), false);
+    drag.end(true);
+    await h.settle();
+    expect(attachLinesOf(file())).toEqual([expect.stringMatching(/^0 !BRICKED PATH_ATTACH \[point=1\] \[part=3001\.dat\] \[at=/)]);
+    const via = () => pointsOf(file())[1];
+    expect(via().slice(0, 3)).toEqual([190 - tube.m[9], -10 - tube.m[10], 0 - tube.m[11]].map((v) => v + 0));
+    expect(Math.abs(via()[4])).toBeCloseTo(1, 6); // along the hole (its Y, X in the model)
+
+    // The brick moved 30 along Z: the point goes with it, the ends stay.
+    const ends = [pointsOf(file())[0], pointsOf(file())[2]];
+    h.ed.select([h.refs()[0].id]);
+    h.ed.moveSelectionBy(2, 30);
+    await h.settle();
+    expect(via().slice(0, 3)).toEqual([190 - tube.m[9], -10 - tube.m[10], 30 - tube.m[11]].map((v) => v + 0));
+    expect([pointsOf(file())[0], pointsOf(file())[2]]).toEqual(ends);
+
+    // A point put in before it: its attachment's index moves up; that point deleted: it moves back; it deleted: gone.
+    h.ed.select([tube.id]);
+    const firstHalf = pointsOf(file())[0];
+    expect(h.ed.addPathPoint(new Vector3(tube.m[9] + firstHalf[0] / 2, tube.m[10], tube.m[11]))).toBe(true);
+    await h.settle();
+    expect(attachLinesOf(file())[0]).toMatch(/\[point=2\]/);
+    expect(h.ed.deletePathPoint()).toBe(true);
+    await h.settle();
+    expect(attachLinesOf(file())[0]).toMatch(/\[point=1\]/);
+    h.ed.pickPathPoint(1);
+    expect(h.ed.deletePathPoint()).toBe(true);
+    await h.settle();
+    expect(attachLinesOf(file())).toEqual([]);
+  });
+
+  it("follows a part moved inside a submodel: a point on it outside the submodel goes with it", async () => {
+    const h = await open(ldr("0 FILE main.ldr", at(16, 100, 0, 0, "sub.ldr"), "0 FILE sub.ldr", at(4, 100, 0, 0, "3001.dat")));
+    h.viewer.studs["3001.dat"] = studs(4, 2);
+    h.viewer.ports["3001.dat"] = [{ kind: "pinHole", m: [0, 1, 0, -1, 0, 0, 0, 0, 1, -10, -10, 0] }];
+    h.viewer.descriptions["14653-f1.dat"] = "Technic Pneumatic Tube  5L";
+    h.viewer.pickResult = null;
+    h.viewer.planePoint = new Vector3(0, 0, 0);
+    await h.ed.addPartAt("14653-f1.dat", 4, 1, 1);
+    await h.settle();
+    const sub = h.refs()[0];
+    const tube = h.refs().at(-1)!;
+    h.ed.select([tube.id]);
+    const file = () => h.ed.doc.files.find((x) => x.name === "14653-f1-flex-1.ldr")!;
+    expect(h.ed.addPathPoint(new Vector3(tube.m[9], tube.m[10], tube.m[11]))).toBe(true);
+    await h.settle();
+    // Its point between onto the hole of the brick inside the submodel (the brick at 200 in the model).
+    const brick = h.ed.doc.files.find((x) => x.name === "sub.ldr")!.lines.find((l): l is PartRef => l.kind === "ref")!;
+    const drag = listeners(h).pathHandleListener;
+    drag.start(1, ray([0, -100, 0], [0, 1, 0]));
+    h.viewer.pickAlongResult = { key: `${sub.id}/${brick.id}`, point: new Vector3(192, -10, 2) };
+    drag.drag(ray([192, -100, 2], [0, 1, 0]), false);
+    drag.end(true);
+    await h.settle();
+    expect(attachLinesOf(file())).toEqual([expect.stringMatching(/\[point=1\] \[part=sub\.ldr\] .*\[inner=3001\.dat\] \[innerAt=/)]);
+    const via = () => pointsOf(file())[1].slice(0, 3);
+    expect(via()).toEqual([190 - tube.m[9], -10 - tube.m[10], 0 - tube.m[11]].map((v) => v + 0));
+
+    // Into the submodel, the brick moved 20 along Z: the point outside goes with it, one undo step.
+    expect(h.ed.enterSubmodel(sub.id)).toBe(true);
+    h.ed.select([brick.id]);
+    h.ed.moveSelectionBy(2, 20);
+    await h.settle();
+    expect(via()).toEqual([190 - tube.m[9], -10 - tube.m[10], 20 - tube.m[11]].map((v) => v + 0));
+    h.ed.undo();
+    await h.settle();
+    expect(via()).toEqual([190 - tube.m[9], -10 - tube.m[10], 0 - tube.m[11]].map((v) => v + 0));
   });
 
   it("keeps an end on the part it was put on: moving that part re-routes the tube, one undo step", async () => {

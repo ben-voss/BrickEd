@@ -180,11 +180,22 @@ const tidy = (v: number) => {
  * (see movedIndex) slid towards or away from the middle of the others, in
  * its circle's plane. As it was if it can't be: even as near as it goes,
  * the loop is longer (too short: the part says so, see FlexStatus).
+ * `fixed`: points that stay where they are (pulleys on axles: attached);
+ * if the one moved is, the last of the others slides instead; if all are,
+ * as it is.
  */
-export function keptLength(before: readonly PathPoint[], after: readonly PathPoint[], target: number): PathPoint[] {
+export function keptLength(
+  before: readonly PathPoint[],
+  after: readonly PathPoint[],
+  target: number,
+  fixed: ReadonlySet<number> = new Set(),
+): PathPoint[] {
   if (after.length === 0) return [];
-  if (after.length === 1) return after[0].circle ? [withRadius(after[0], target / (2 * Math.PI))] : after.slice();
-  const i = movedIndex(before, after);
+  if (after.length === 1) return after[0].circle && !fixed.has(0) ? [withRadius(after[0], target / (2 * Math.PI))] : after.slice();
+  const moved = movedIndex(before, after);
+  const free = after.map((_, k) => k).filter((k) => !fixed.has(k));
+  if (free.length === 0) return after.slice();
+  const i = fixed.has(moved) ? free[free.length - 1] : moved;
   const p = after[i];
   const others = after.filter((_, k) => k !== i).map((q) => positionOf(q.m));
   const middle = scale(others.reduce(add, [0, 0, 0]), 1 / others.length);

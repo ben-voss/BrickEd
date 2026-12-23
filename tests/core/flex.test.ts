@@ -9,7 +9,16 @@ import { partsList } from "@core/document/partsList";
 import { History, ReplaceFileLines } from "@core/document/history";
 import type { DocLine, ModelFile, PartRef } from "@core/document/Document";
 import { PathCurve, frameMat, type V3 } from "@core/flex/curve";
-import { attach, attachedRefs, attachmentsOf, followed } from "@core/flex/attach";
+import {
+  attach,
+  attachedRefs,
+  attachedVias,
+  attachmentsOf,
+  followed,
+  followedInside,
+  shiftedAttachments,
+  withoutViaAttachments,
+} from "@core/flex/attach";
 import { drooped, hang } from "@core/flex/hang";
 import { boxesOf, pushOut, pushedOut } from "@core/flex/avoid";
 import { quickShape } from "@core/flex/shapes";
@@ -638,7 +647,7 @@ describe("ends attached to parts", () => {
     const tube = tubeAt(0);
     // The end (50, 0, 0) of the tube, on a brick at x 40: 10 along it, 40 above.
     const on = attach(f, "end", tube.m, brick(1, 40));
-    expect(attachmentsOf(on)).toEqual([{ end: "end", part: "3001.dat", at: [...pointsOf(on)[1].m.slice(0, 9), 10, -40, 0] }]);
+    expect(attachmentsOf(on)).toEqual([{ end: "end", point: null, part: "3001.dat", at: [...pointsOf(on)[1].m.slice(0, 9), 10, -40, 0] }]);
     const contentAt = on.lines.findIndex((l) => l.kind === "raw" && /CONTENT/.test(l.text));
     const attachAt = on.lines.findIndex((l) => l.kind === "raw" && /PATH_ATTACH/.test(l.text));
     expect(attachAt).toBe(contentAt + 1);
@@ -660,6 +669,54 @@ describe("ends attached to parts", () => {
   });
 
   const pointsOf = (f: ModelFile) => readPath(f)!.points;
+
+  /** A tube with a point put in at its middle (25, 0, 0), in the tube's space. */
+  const withVia = () => {
+    const f = newPathFile(kind("14653-f1", "Pneumatic Tube 5L"), "tube-1.ldr");
+    const [a, b] = pointsOf(f);
+    const via = { ...a, m: frameMat([25, 0, 0], [1, 0, 0], [0, 1, 0]) };
+    return { ...f, lines: reshape(f, [a, via, b]) };
+  };
+
+  it("a point between attached by its index ([point=n]), and followed as the part it is on moves", () => {
+    const f = withVia();
+    const tube = tubeAt(0);
+    const a = brick(1, 0);
+    const on = attach(f, 1, tube.m, a);
+    expect(attachmentsOf(on)).toEqual([{ end: null, point: 1, part: "3001.dat", at: [...pointsOf(on)[1].m.slice(0, 9), 25, -40, 0] }]);
+    expect(on.lines.some((l) => l.kind === "raw" && /^0 !BRICKED PATH_ATTACH \[point=1\] \[part=3001\.dat\]/.test(l.text))).toBe(true);
+    expect(attachedRefs(on, tube, [a, tube]).get(1)!.ref).toBe(a);
+    expect(attachedVias(on)).toEqual(new Set([1]));
+    // The brick moves 30 along Z: the point between with it, its ends where they were.
+    const points = followed(on, tube, [a, tube], new Map([[1, [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 30]]]))!;
+    expect(points[1].m.slice(9)).toEqual([25, 0, 30]);
+    expect(points[0].m).toEqual(pointsOf(on)[0].m);
+    // Points put in before it, or it taken out: its index kept right, or its attachment gone with it.
+    expect(attachmentsOf(shiftedAttachments(on, 1, 1))[0].point).toBe(2);
+    expect(attachmentsOf(shiftedAttachments(on, 2, 1))[0].point).toBe(1);
+    expect(attachmentsOf(shiftedAttachments(on, 1, -1))).toEqual([]);
+    // Laid out afresh (hung, shaped): its points between come off; its ends stay on.
+    const both = attach(on, "end", tube.m, brick(2, 40));
+    expect(attachmentsOf(withoutViaAttachments(both)).map((x) => x.end)).toEqual(["end"]);
+  });
+
+  it("on a part inside a submodel: moved inside it, the point outside follows it", () => {
+    const f = withVia();
+    const tube = tubeAt(0);
+    // The submodel placed at (100, 0, 0); its brick (id 5) at (-75, 0, 0) in it: at the via point's x (25).
+    const subRef: PartRef = { kind: "ref", id: 2, color: 16, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 100, 0, 0], file: "sub.ldr", raw: null };
+    const inner: PartRef = { kind: "ref", id: 5, color: 4, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, -75, 0, 0], file: "3001.dat", raw: null };
+    const on = attach(f, 1, tube.m, subRef, undefined, inner);
+    const [att] = attachmentsOf(on);
+    expect(att.part).toBe("sub.ldr");
+    expect(att.inner).toEqual({ part: "3001.dat", at: [...att.at.slice(0, 9), 0, -40, 0] });
+    // The brick moved 20 along Z inside the submodel: the point with it, the attachment's frame in the submodel too.
+    const got = followedInside(on, tube, [subRef, tube], "sub.ldr", [inner], new Map([[5, [1, 0, 0, 0, 1, 0, 0, 0, 1, -75, 0, 20]]]))!;
+    expect(got.points[1].m.slice(9)).toEqual([25, 0, 20]);
+    expect(attachmentsOf(got.file)[0].at.slice(9)).toEqual([-75, -40, 20]);
+    // Another part of it moving doesn't matter.
+    expect(followedInside(on, tube, [subRef, tube], "sub.ldr", [inner], new Map([[6, [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]]]))).toBeNull();
+  });
 });
 
 describe("hanging", () => {

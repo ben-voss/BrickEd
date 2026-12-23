@@ -89,7 +89,16 @@ import { kindOfPath } from "@core/flex/autoCurve";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, withTubeExpanded, type LinkLayout } from "@core/flex/layout";
 import { pathCurve, regenerate, withPoint } from "@core/flex/generate";
-import { attach, attachmentsOf, followed, withAttachments } from "@core/flex/attach";
+import {
+  attach,
+  attachedPoint,
+  attachmentsOf,
+  followed,
+  followedInside,
+  shiftedAttachments,
+  withAttachments,
+  withoutViaAttachments,
+} from "@core/flex/attach";
 import { drooped, hang } from "@core/flex/hang";
 import { asCirclePoint, asPlainPoint, circlePoint, isLooped, PULLEY_RADIUS, withRadius, withWrap } from "@core/flex/belt";
 
@@ -1161,7 +1170,36 @@ export class Editor {
       const points = followed(file, flex, refs, moved);
       if (points) follow.push(new ReplaceFileLines(label, file.key, reshape(file, points, {}, this.flexCandidates())));
     }
+    follow.push(...this.followInside(label, moved, seen));
     return follow.length ? new Compound(label, [op, ...follow]) : op;
+  }
+
+  /**
+   * Re-routes flexible parts outside the submodel being edited whose points
+   * are on parts in it that are moving (`moved`; see core/flex/attach.ts
+   * followedInside): beside a reference to the submodel, in any file. Not
+   * those in `seen` (already followed).
+   */
+  private followInside(label: string, moved: ReadonlyMap<number, Mat>, seen: Set<string>): Operation[] {
+    const sub = this.resolved().file;
+    if (this.context.length === 0) return [];
+    const subRefs = refsOf(sub);
+    const out: Operation[] = [];
+    for (const f of this.doc.files) {
+      if (f === sub || isFlexibleFile(f)) continue;
+      const refs = refsOf(f);
+      if (!refs.some((r) => normaliseName(r.file) === sub.key)) continue;
+      for (const flex of refs) {
+        const file = findFile(this.doc, flex.file);
+        if (!file || !isFlexibleFile(file) || seen.has(file.key)) continue;
+        if (!attachmentsOf(file).some((a) => a.part === sub.key && a.inner)) continue;
+        const got = followedInside(file, flex, refs, sub.key, subRefs, moved);
+        if (!got) continue;
+        seen.add(file.key);
+        out.push(new ReplaceFileLines(label, file.key, reshape(got.file, got.points, {}, this.flexCandidates())));
+      }
+    }
+    return out;
   }
 
   /**
@@ -1493,7 +1531,9 @@ export class Editor {
     // A belt round one circle (as it lies on its own): that one made a pulley too, so it goes round the two.
     const was = loop && path.points.length === 1 ? [withRadius(path.points[0], PULLEY_RADIUS)] : path.points;
     const points = [...was.slice(0, index), point, ...was.slice(index)];
-    this.apply(new ReplaceFileLines("Add Point", flex.file.key, reshape(flex.file, points, {}, this.flexCandidates())));
+    // (Attached points after it keep their attachments: their indices move up one.)
+    const file = shiftedAttachments(flex.file, index, 1);
+    this.apply(new ReplaceFileLines("Add Point", flex.file.key, reshape(file, points, {}, this.flexCandidates())));
     this.pathPoint = { ref: flex.ref.id, index };
     this.updateSelectionBox();
     this.changed();
@@ -1516,7 +1556,9 @@ export class Editor {
     }
     const points = path.points.filter((_, i) => i !== index);
     this.pathPoint = null;
-    this.apply(new ReplaceFileLines("Delete Point", flex.file.key, reshape(flex.file, points, {}, this.flexCandidates())));
+    // (Its attachment goes with it; those after it move down one.)
+    const file = shiftedAttachments(flex.file, index, -1);
+    this.apply(new ReplaceFileLines("Delete Point", flex.file.key, reshape(file, points, {}, this.flexCandidates())));
     return true;
   }
 
@@ -1707,9 +1749,12 @@ export class Editor {
     // An upright end piece that isn't a round 1 x 1 plate (a cable's plug) goes on nothing (see endFace).
     const fits = face?.upright && !face.socket ? NO_CONNECTORS : endFits(edit.file, face?.stud ?? false);
     const onto = end && !free ? this.connectorUnder(ray, fits) : null;
+    // A point between: through a hole (a belt's pulley: on its axle).
+    const via = !end && !free ? this.connectorUnder(ray, VIA_FITS) : null;
+    if (via) return this.previewPoint(edit, this.viaOn(edit, via.m), via.ref, false, via.inner);
     // On a stud: its end piece's socket on it, if it sits across the path; else its face on the stud's base (the path ends that far up from it).
     if (onto?.stud && face?.socket) return this.previewPoint(edit, this.socketOnStud(edit, onto.m, face.socket), onto.ref, true);
-    if (onto) return this.previewPoint(edit, pathEndOnStud(onto.m, end!, onto.stud ? (face?.reach ?? 0) : 0), onto.ref);
+    if (onto) return this.previewPoint(edit, pathEndOnStud(onto.m, end!, onto.stud ? (face?.reach ?? 0) : 0), onto.ref, false, onto.inner);
     const m = this.resolved().m;
     const o = pointInContext(m, [ray.origin.x, ray.origin.y, ray.origin.z]);
     const d = directionInContext(m, [ray.direction.x, ray.direction.y, ray.direction.z]);
@@ -1731,7 +1776,10 @@ export class Editor {
    * the one nearest the point hit, within reach; and the reference it is on
    * (of the file being edited). Null with stud snapping off, or none there.
    */
-  private connectorUnder(ray: LdrawRay, fits: ReadonlySet<Connector>): { m: Mat; ref: PartRef | null; stud: boolean } | null {
+  private connectorUnder(
+    ray: LdrawRay,
+    fits: ReadonlySet<Connector>,
+  ): { m: Mat; ref: PartRef | null; stud: boolean; inner: PartRef | null } | null {
     if (!this.grid.studs) return null;
     const hit = this.viewer.pickAlong(ray, (key) => this.inSelection(key));
     const on = hit ? this.sync.placements.find((p) => p.key === hit.key) : null;
@@ -1758,10 +1806,13 @@ export class Editor {
       }
     }
     if (!best) return null;
-    // The reference of the file being edited it is on (the part, or the submodel it is in).
+    // The reference of the file being edited it is on (the part, or the submodel it is in), and in a submodel, the reference of its file.
     const id = childInContext(hit.key, this.context);
     const ref = this.resolved().file.lines.find((l): l is PartRef => l.kind === "ref" && l.id === id) ?? null;
-    return { m: orthonormal(best), ref, stud };
+    const sub = ref && id !== null ? findFile(this.doc, ref.file) : null;
+    const innerId = sub && id !== null ? childInContext(hit.key, [...this.context, id]) : null;
+    const inner = sub?.lines.find((l): l is PartRef => l.kind === "ref" && l.id === innerId) ?? null;
+    return { m: orthonormal(best), ref, stud, inner };
   }
 
   /**
@@ -1830,6 +1881,21 @@ export class Editor {
   }
 
   /**
+   * A point between the ends put on a hole (`port`, the context's space: its
+   * -Y out of the part): a plain point through it, going the way it went
+   * (in or out); a circle point (a belt's pulley) centred on it, its circle
+   * square to the hole, as a pulley on an axle in it.
+   */
+  private viaOn(edit: NonNullable<Editor["pointDrag"]>, port: Mat): Mat {
+    const circle = edit.points[edit.index].circle;
+    if (circle) return compose(port, circle.plane === "zy" ? ZY_ON_AXLE : XY_ON_AXLE);
+    const was = compose(edit.ref, edit.points[edit.index].m);
+    // The point's travel is its -Y; the port's -Y points out of the part.
+    const same = was[1] * port[1] + was[4] * port[4] + was[7] * port[7] >= 0;
+    return same ? port : compose(port, HALF_TURN_X);
+  }
+
+  /**
    * The dragged end (the context's space) with its end piece's socket (see
    * endFace) on `stud`, the path's end going with it; turned about the stud
    * (the piece is round) so the path leaves it towards its other end.
@@ -1857,7 +1923,13 @@ export class Editor {
    * again; unless it already is there. An end goes onto `on` (attached to
    * it: see core/flex/attach.ts), or, null, comes off what it was on.
    */
-  private previewPoint(edit: NonNullable<Editor["pointDrag"]>, at: Mat, on: PartRef | null, keepRoll = false) {
+  private previewPoint(
+    edit: NonNullable<Editor["pointDrag"]>,
+    at: Mat,
+    on: PartRef | null,
+    keepRoll = false,
+    inner: PartRef | null = null,
+  ) {
     const next = at.map(clean);
     if (next.every((v, i) => v === edit.shown[i])) return;
     edit.shown = next;
@@ -1865,19 +1937,23 @@ export class Editor {
     edit.op = null;
     if (!next.every((v, i) => v === clean(edit.from[i]))) {
       const point = compose(inverse(edit.ref), next).map(clean);
-      const file = { ...edit.file, lines: edit.lines };
+      const end = endOf(edit.file, edit.index, edit.points.length);
+      // A point between onto a hole (or off one): attached first, so a belt's pulley put on an axle stays there (belt.ts keptLength).
+      const lines0 = { ...edit.file, lines: edit.lines };
+      const file = end ? lines0 : attach(lines0, edit.index, edit.ref, on, point, inner);
       const points = withPoint(edit.points, edit.index, point);
-      const end = endOf(file, edit.index, edit.points.length);
       // Onto a connector far off: drooping to it, not arching (core/flex/hang.ts drooped); on release, resting on what's under it.
       // A chain's end, wherever it goes: a chain hangs.
       const droop = end && (on || readPath(file)?.turns) ? this.droopOf(file, points) : null;
       // The gentlest curve, arching over what is between: where it drops from when let go.
       const arch = { ...file, lines: reshape(file, points, {}, this.flexCandidates()) };
-      edit.droop = droop && end ? { ...droop, file, end, on, point, from: arch } : null;
-      const fitted = droop ? { ...file, lines: reshape(file, droop.points, {}, this.flexCandidates(), droop.length) } : arch;
+      // (Drooped, its points between are replaced: off any holes they were through.)
+      const hung = droop ? withoutViaAttachments(file) : file;
+      edit.droop = droop && end ? { ...droop, file: hung, end, on, point, from: arch } : null;
+      const fitted = droop ? { ...hung, lines: reshape(hung, droop.points, {}, this.flexCandidates(), droop.length) } : arch;
       // An end piece set on a stud as a plate is (socketOnStud): the end keeps the roll it was given.
       const shaped = keepRoll && end === "end" ? rolledTo(fitted, point) : fitted;
-      const lines = end ? attach(shaped, end, edit.ref, on, point).lines : shaped.lines;
+      const lines = end ? attach(shaped, end, edit.ref, on, point, inner).lines : shaped.lines;
       edit.op = new ReplaceFileLines("Move Point", edit.file.key, lines);
       edit.op.apply(this.doc);
       this.keepEndPicked(edit, lines);
@@ -2029,7 +2105,9 @@ export class Editor {
     const off =
       Math.hypot(point[9] - was[9], point[10] - was[10], point[11] - was[11]) > 1e-6 ||
       Math.abs(point[1] * was[1] + point[4] * was[4] + point[7] * was[7] - 1) > 1e-6;
-    const kept = end && off && attachmentsOf(file).some((a) => a.end === end) ? attach(file, end, flexM, null) : file;
+    // (A point between, too: one moved off its hole comes off it.)
+    const which = end ?? index;
+    const kept = off && attachmentsOf(file).some((a) => attachedPoint(a) === which) ? attach(file, which, flexM, null) : file;
     return reshape(kept, withPoint(points, index, point), {}, this.flexCandidates());
   }
 
@@ -2102,19 +2180,21 @@ export class Editor {
       return false;
     }
     this.pathPoint = null;
+    // Its points between replaced: off any holes they were through.
+    const base = withoutViaAttachments(flex.file);
     // Draped over what is under it, not through it.
     // Tubing cut to length: as long as it came out resting on what's under it.
     const free = status?.kind.freeLength ?? false;
     const shape = (pts: PathPoint[], got?: number) =>
-      reshape(flex.file, pts, {}, this.flexCandidates(), free && got ? Math.max(got, length) : length);
+      reshape(base, pts, {}, this.flexCandidates(), free && got ? Math.max(got, length) : length);
     // (If it can't be, it hangs through them, and says so.)
-    const { lines, clear } = pushedOut(flex.file, points, this.obstacleBoxes(flex.ref), this.flexRadius(flex.file), shape, {
+    const { lines, clear } = pushedOut(base, points, this.obstacleBoxes(flex.ref), this.flexRadius(flex.file), shape, {
       down,
       length,
       from: pathCurve(path),
     });
     // Resting on them, still as long as it is to be? Else hung through them.
-    const rests = clear && this.keepsLength({ ...flex.file, lines });
+    const rests = clear && this.keepsLength({ ...base, lines });
     this.apply(new ReplaceFileLines("Hang", flex.file.key, rests ? lines : shape(points)));
     if (!rests) this.onBlocked("Hung, but through a part under it: it's too short to rest on it.");
     return true;
@@ -2144,9 +2224,10 @@ export class Editor {
       return false;
     }
     this.pathPoint = null;
+    // Only its start stays on what it is on: its other points are laid out afresh.
     const file = withAttachments(
       flex.file,
-      attachmentsOf(flex.file).filter((a) => a.end !== "end"),
+      attachmentsOf(flex.file).filter((a) => a.end === "start"),
     );
     this.apply(new ReplaceFileLines("Shape", flex.file.key, reshape(file, points, {}, this.flexCandidates(), length)));
     return true;
@@ -2165,8 +2246,10 @@ export class Editor {
       this.onBlocked("Not pushed out: a belt goes where its pulleys are.");
       return false;
     }
-    const shape = (pts: PathPoint[]) => reshape(flex.file, pts, {}, this.flexCandidates());
-    const { lines, clear } = pushedOut(flex.file, path.points, this.obstacleBoxes(flex.ref), this.flexRadius(flex.file), shape);
+    // (Its points between may move: off any holes they were through.)
+    const base = withoutViaAttachments(flex.file);
+    const shape = (pts: PathPoint[]) => reshape(base, pts, {}, this.flexCandidates());
+    const { lines, clear } = pushedOut(base, path.points, this.obstacleBoxes(flex.ref), this.flexRadius(flex.file), shape);
     const same = shape(path.points.slice());
     const changed =
       lines.length !== same.length || lines.some((l, i) => l.kind === "raw" && (same[i].kind !== "raw" || same[i].text !== l.text));
@@ -3082,6 +3165,14 @@ const PLUG_ENDS: ReadonlySet<Connector> = new Set(["stud", "pinHole", "axleHole"
 const NO_CONNECTORS: ReadonlySet<Connector> = new Set();
 /** An end that is a stud itself (Editor.endFace): not onto a stud. */
 const HOLE_ENDS: ReadonlySet<Connector> = new Set(["pinHole", "axleHole"]);
+
+/** What a point between the ends goes onto: holes (a cable through one; a pulley on an axle in one). */
+const VIA_FITS: ReadonlySet<Connector> = new Set<Connector>(["pinHole", "axleHole"]);
+/** A circle point's frame on a hole, from the hole's: its circle's normal along the hole (its Z, for xy; its X, for zy). */
+const XY_ON_AXLE: Mat = [1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0, 0];
+const ZY_ON_AXLE: Mat = [0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0];
+/** Half a turn about X: Y and Z reversed. */
+const HALF_TURN_X: Mat = [1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0];
 
 /** Which end of its path point `index` (of `count`) is, or null: a point between, or any of a loop's (a belt has no ends). */
 function endOf(file: ModelFile, index: number, count: number): "start" | "end" | null {
