@@ -53,22 +53,8 @@ import {
 export interface GenerateOptions {
   /** A donor part's length along its own Y (LDU), for skins sized or centred by it. */
   donorSize?: (part: string) => { minY: number; maxY: number } | undefined;
-  /**
-   * How far a donor reaches across its own Y (LDU, in its own space: a unit
-   * segment's radius), for stretched copies lengthened to close the gap
-   * on the outside of a bend (see generate). Defaults to the provider set
-   * with setDonorRadius; unknown, they are laid chord to chord.
-   */
-  donorRadius?: (part: string) => number | undefined;
   /** Written in the GENERATED line. */
   generator?: string;
-}
-
-let defaultDonorRadius: (part: string) => number | undefined = () => undefined;
-
-/** Sets where donors' radii come from when a call doesn't say (the renderer's part bounds, once loaded). */
-export function setDonorRadius(radius: (part: string) => number | undefined) {
-  defaultDonorRadius = radius;
 }
 
 /** One generated copy of a part. */
@@ -153,21 +139,11 @@ export function generate(path: FlexPath, options: GenerateOptions = {}): { refs:
     // Where the donor's origin sits along its Y, before scaling: its middle for the centred kinds, if known.
     const centreY = bounds && (cen === "abscen" || cen === "absycen") ? (bounds.minY + bounds.maxY) / 2 : 0;
     const yOfs = numberParam(skin, "donCenYOfs", 0);
-    // Its radius across the path (its own, times donOri's scale across): how much a stretched copy is lengthened at a bend.
-    const own0 = stretch ? (options.donorRadius ?? defaultDonorRadius)(part) : undefined;
-    const across = own0 ? own0 * Math.max(Math.hypot(donOri[0], donOri[6]), Math.hypot(donOri[2], donOri[8])) : 0;
-    const chordAt = (from: number, to: number): V3 | null => {
-      if (from < startExtra - 1e-9 || to > total - endExtra + 1e-9) return null;
-      const d = sub3(curve.sample(to).p, curve.sample(from).p);
-      const l = Math.hypot(...d);
-      return l > 1e-9 ? [d[0] / l, d[1] / l, d[2] / l] : null;
-    };
     for (let k = 0; k < count; k++) {
       const a = s + k * size;
       const b = a + size;
       let frame: Mat;
       let yScale: number;
-      let lengthened: { before: number; after: number; l: number; t: V3; mid: V3 } | null = null;
       if (stretch) {
         // Laid along the chord, from the segment's start to its end, so the copies join.
         const pa = curve.sample(a);
@@ -177,15 +153,6 @@ export function generate(path: FlexPath, options: GenerateOptions = {}): { refs:
         const t: V3 = l > 1e-9 ? [chord[0] / l, chord[1] / l, chord[2] / l] : pa.t;
         frame = frameMat(place === "refsstat" ? pa.p : mid(pa.p, pb.p), t, pa.x);
         yScale = (l > 1e-9 ? l : size) / own;
-        // Lengthened past each end that meets the next copy at an angle θ, by its radius times tan(θ/2):
-        // the straight copies then close the wedge they leave on the outside of the bend.
-        if (across > 0 && l > 1e-9) {
-          const past = (other: V3 | null) => {
-            const c = other ? Math.max(-1, Math.min(1, other[0] * t[0] + other[1] * t[1] + other[2] * t[2])) : 1;
-            return across * Math.tan(Math.min(Math.acos(c), MAX_CLOSED) / 2);
-          };
-          lengthened = { before: past(chordAt(a - size, a)), after: past(chordAt(b, b + size)), l, t, mid: mid(pa.p, pb.p) };
-        }
       } else {
         linkAt.push(place === "refsstat" ? a : (a + b) / 2);
         frame = curve.frame(place === "refsstat" ? a : (a + b) / 2);
@@ -196,31 +163,12 @@ export function generate(path: FlexPath, options: GenerateOptions = {}): { refs:
       let m = compose(ori, translateY(-centreY));
       m = compose(stretchY(yScale), m);
       m = compose(translateY(yOfs), m);
-      m = compose(frame, m);
-      if (lengthened) m = compose(lengthenedBy(lengthened), m);
-      refs.push({ color, m, file: part });
+      refs.push({ color, m: compose(frame, m), file: part });
     }
     s += count * size;
   }
   if (path.fill) refs.push(...filled(curve, path.fill, linkAt, startExtra, total - endExtra));
   return { refs, length: total };
-}
-
-/** The most of a bend a stretched copy is lengthened for (radians): sharper, it would stick out more than the gap. */
-const MAX_CLOSED = Math.PI / 3;
-
-/**
- * Lengthens what lies along a chord (`l` long, along `t`, its middle at
- * `mid`) by `before` past its start and `after` past its end.
- */
-function lengthenedBy(g: { before: number; after: number; l: number; t: V3; mid: V3 }): Mat {
-  const k = (g.l + g.before + g.after) / g.l - 1;
-  const { t } = g;
-  // Stretched along t about the middle (I + k t tᵀ), then moved along t by half the difference.
-  const r = [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => (i === j ? 1 : 0) + k * t[i] * t[j]));
-  const shift = (g.after - g.before) / 2;
-  const o = [0, 1, 2].map((i) => g.mid[i] - (r[3 * i] * g.mid[0] + r[3 * i + 1] * g.mid[1] + r[3 * i + 2] * g.mid[2]) + t[i] * shift);
-  return [...r, ...o];
 }
 
 /** Longest piece of filler laid along a bend (LDU): short enough to follow it. */

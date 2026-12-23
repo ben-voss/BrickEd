@@ -140,7 +140,7 @@ const MIRRORED_NORMAL_BEGIN = (() => {
 })();
 
 /**
- * Bending (proof of concept, see bend.ts): a copy may have an entry in the
+ * Bending (see bend.ts): a copy may have an entry in the
  * bend table: a second matrix, as a difference from its own, and the
  * part-space Y range it blends over. A vertex is placed by the copy's matrix
  * blended towards the second by how far along Y it is, as two-bone skinning
@@ -175,7 +175,7 @@ function bends<T extends Material>(m: T): T {
   return m;
 }
 
-/** Bending on or off in every material that bends (POC: to compare the two). */
+/** Bending on or off in every material that bends (to compare the two). */
 export function setBending(on: boolean) {
   bending = on;
   for (const m of bendable) {

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * Bending the stretched pieces of a flexible part (proof of concept; see
+ * Bending the stretched pieces of a flexible part (see
  * BEND_ATTRIBUTES_GLSL in materials.ts). A flexible part's generated file
  * places one stretched copy of its piece per segment of its path, each
  * along its segment's chord: neighbours meet end to end, at an angle, so

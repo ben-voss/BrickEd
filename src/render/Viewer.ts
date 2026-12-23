@@ -686,7 +686,7 @@ export class Viewer {
     this.lastFrame = now;
   }
 
-  /** Bending flexible parts' pieces in the shaders on or off (POC: to compare the two). */
+  /** Bending flexible parts' pieces in the shaders on or off (to compare the two). */
   setBending(on: boolean) {
     setBending(on);
     this.invalidate();
