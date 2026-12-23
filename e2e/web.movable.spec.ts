@@ -1,0 +1,143 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+import { expect, test, type Page } from "@playwright/test";
+import { openModel } from "./helpers.ts";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const editor = (page: Page, f: string) => page.evaluate(`((e) => ${f})(window.brickedStore.editor)`) as Promise<any>;
+
+/** What the selected part's reference is. */
+const selectedFile = (page: Page) => editor(page, `e.selectedRefs()[0].file`);
+/** The document's pose subfiles' names. */
+const poseFiles = (page: Page) => editor(page, `e.doc.files.map((f) => f.name).filter((n) => n.includes("-pose-"))`);
+/** The value the selected part's pose subfile's POSE line says, or null. */
+const poseValue = (page: Page) =>
+  editor(
+    page,
+    `(() => {
+      const f = e.doc.files.find((f) => f.key === e.selectedRefs()[0].file.toLowerCase());
+      const line = f && f.lines.find((l) => l.kind === "raw" && l.text.includes("!BRICKED POSE"));
+      return line ? Number(/value=([^\\]]*)/.exec(line.text)[1]) : null;
+    })()`,
+  );
+const undoLabel = (page: Page) =>
+  page.evaluate(() => (window as unknown as { brickedStore: { undoLabel: string | null } }).brickedStore.undoLabel);
+
+test("a pneumatic cylinder's rod moves from Properties: a pose subfile between its shapes, the library's part at them", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  // The "~Moved to" stub: it is the first shape.
+  await editor(page, `e.addPartAt("2793c01.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  const panel = page.locator(".properties");
+  await expect(panel.getByTestId("movement")).toBeVisible();
+  // Described as the official library's file is (not an unofficial one of the same name: "Moved to 74721p01-f1").
+  await expect(panel.locator(".what")).toContainText("Moved to 2793c01-f1");
+  await expect(panel.getByTestId("movement-shape-0")).toHaveText("Retracted");
+  await expect(panel.getByTestId("movement-shape-68")).toHaveText("Extended");
+  await expect(panel.getByLabel("Movement", { exact: true }).last()).toHaveValue("0");
+
+  // Half way out: a pose subfile, counted and shown as the part.
+  const field = panel.getByTestId("movement-value");
+  await field.fill("30");
+  await field.press("Enter");
+  await expect.poll(() => selectedFile(page)).toBe("2793c01-pose-1.ldr");
+  expect(await poseValue(page)).toBe(30);
+  expect(await undoLabel(page)).toBe("Move Pieces");
+  expect(await editor(page, `e.selectionProperties().file`)).toBe("2793c01-f1.dat");
+  await expect
+    .poll(() => editor(page, `e.partsList("model").filter((p) => p.part.startsWith("2793")).map((p) => [p.part, p.count])`))
+    .toEqual([["2793c01-f1.dat", 1]]);
+  await expect(field).toHaveValue("30");
+
+  // Further: the same subfile, posed again.
+  await field.fill("50");
+  await field.press("Enter");
+  await expect.poll(() => poseValue(page)).toBe(50);
+  expect(await poseFiles(page)).toEqual(["2793c01-pose-1.ldr"]);
+
+  // All the way: the library's extended shape, and the subfile gone.
+  await panel.getByTestId("movement-shape-68").click();
+  await expect.poll(() => selectedFile(page)).toBe("2793c01-f2.dat");
+  expect(await poseFiles(page)).toEqual([]);
+
+  // Dragging the slider: shown as it goes, one undo step at the end.
+  const slider = panel.getByTestId("movement-slider");
+  await slider.evaluate((el: HTMLInputElement) => {
+    for (const v of ["60", "40", "20"]) {
+      el.value = v;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  await expect.poll(() => poseValue(page)).toBe(20);
+  await slider.evaluate((el: HTMLInputElement) => el.dispatchEvent(new Event("change", { bubbles: true })));
+  await expect.poll(() => undoLabel(page)).toBe("Move Pieces");
+
+  // Undo: back through each step to the part as it was added.
+  await editor(page, `e.undo()`);
+  await expect.poll(() => selectedFile(page)).toBe("2793c01-f2.dat");
+  expect(await poseFiles(page)).toEqual([]);
+  await editor(page, `e.undo()`);
+  await expect.poll(() => poseValue(page)).toBe(50);
+  await editor(page, `e.undo()`);
+  await expect.poll(() => poseValue(page)).toBe(30);
+  await editor(page, `e.undo()`);
+  await expect.poll(() => selectedFile(page)).toBe("2793c01.dat");
+  expect(await poseFiles(page)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a pneumatic cylinder's rod is dragged by its handle along its way, one undo step each", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("2793c01.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  // (All of it on screen, its way out included.)
+  await expect.poll(() => editor(page, `!!e.poseHandle`)).toBe(true);
+  await editor(page, `e.viewer.frameModel()`);
+  // One handle, on the rod; its way drawn from the rod in to the rod out.
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(0)`)).not.toBeNull();
+  const way = (await editor(page, `e.poseHandle.points.map((p) => [p.x, p.y, p.z])`)) as number[][];
+  const onScreen = (p: number[]) =>
+    editor(page, `e.viewer.modelPointOnScreen(${p.join(", ")})`) as Promise<{ clientX: number; clientY: number }>;
+  const drag = async (to: { clientX: number; clientY: number }) => {
+    const from = (await editor(page, `e.viewer.pathHandleOnScreen(0)`)) as { clientX: number; clientY: number };
+    await page.mouse.move(from.clientX, from.clientY);
+    await page.mouse.down();
+    await page.mouse.move(to.clientX, to.clientY, { steps: 8 });
+    await page.mouse.up();
+  };
+
+  // To the far end of its way: the library's extended shape.
+  await drag(await onScreen(way[way.length - 1]));
+  await expect.poll(() => selectedFile(page)).toBe("2793c01-f2.dat");
+  expect(await undoLabel(page)).toBe("Move Pieces");
+  expect(await editor(page, `e.selection.size`)).toBe(1);
+
+  // Half way back: a pose, in whole LDU, near the middle.
+  await drag(await onScreen(way[Math.floor(way.length / 2)]));
+  await expect.poll(() => poseValue(page)).not.toBeNull();
+  const value = (await poseValue(page)) as number;
+  expect(Math.abs(value - 34)).toBeLessThanOrEqual(2);
+  expect(Number.isInteger(value)).toBe(true);
+
+  // One step each.
+  await editor(page, `e.undo()`);
+  await expect.poll(() => selectedFile(page)).toBe("2793c01-f2.dat");
+  await editor(page, `e.undo()`);
+  await expect.poll(() => selectedFile(page)).toBe("2793c01.dat");
+  expect(errors).toEqual([]);
+});
+
+test("a part that doesn't move shows no Movement", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("3001.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect(page.locator(".properties")).toContainText("3001.dat");
+  // (Given time to read the library.)
+  await page.waitForTimeout(300);
+  await expect(page.locator(".properties").getByTestId("movement")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

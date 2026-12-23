@@ -52,6 +52,12 @@ const where = computed(() => {
 });
 
 const flex = computed(() => sel.value?.flex ?? null);
+const movement = computed(() => sel.value?.movement ?? null);
+/** A shape's button: what its description says it is ("Extended"; "Up Position" from "Complete - Up Position"), else its part number. */
+function shapeLabel(part: string): string {
+  const said = /\(([^()]+)\)\s*$/.exec(library.describe(part) ?? "");
+  return said ? said[1].replace(/^.*\s-\s/, "") : part.replace(/\.dat$/i, "");
+}
 /** The shortest part of the family long enough for the path, offered when it is too short (found by the Editor). */
 const longer = ref<Candidate | null>(null);
 watch(
@@ -230,6 +236,45 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
             </div>
           </template>
         </div>
+        <div v-if="movement" class="movement" data-testid="movement">
+          <h3 :title="`How far its pieces have moved from its first shape (${movement.unit === 'deg' ? 'a turn' : 'a slide'})`">
+            Movement <span class="unit">{{ movement.unit === "deg" ? "degrees" : "LDU" }}</span>
+          </h3>
+          <div class="row">
+            <input
+              class="slider"
+              type="range"
+              aria-label="Movement"
+              data-testid="movement-slider"
+              :min="movement.min"
+              :max="movement.max"
+              :step="0.5"
+              :value="movement.value"
+              @input="store.editor?.previewPose(Number(($event.target as HTMLInputElement).value))"
+              @change="store.editor?.endPose(true)"
+            />
+            <NumberField
+              class="amount"
+              :value="movement.value"
+              :step="1"
+              label="Movement"
+              data-testid="movement-value"
+              @commit="(v) => store.editor?.setPose(v)"
+            />
+          </div>
+          <div class="shapes">
+            <button
+              v-for="s in movement.shapes"
+              :key="s.part"
+              :class="{ on: Math.abs(s.value - movement.value) < 0.005 }"
+              :data-testid="`movement-shape-${s.value}`"
+              :title="`As the library has it: ${s.part} (${s.value} ${movement.unit === 'deg' ? 'degrees' : 'LDU'})`"
+              @click="store.editor?.setPose(s.value)"
+            >
+              {{ shapeLabel(s.part) }}
+            </button>
+          </div>
+        </div>
         <p class="same muted">
           Select all of the same
           <button
@@ -363,6 +408,17 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
   flex-wrap: wrap;
   gap: 4px;
   margin: 0 0 8px;
+}
+.slider {
+  flex: 1;
+  min-width: 0;
+}
+.amount {
+  flex: none;
+  width: 64px;
+}
+.shapes .on {
+  font-weight: 600;
 }
 .same {
   margin: 2px 0 0;

@@ -8,6 +8,7 @@ import {
   findFile,
   indexRefs,
   isFlexibleFile,
+  isPosedFile,
   newRefId,
   refsOf,
   type DocLine,
@@ -118,6 +119,8 @@ import { boxesOf, groundBox, pushedOut, type FreeEnds, type Obb } from "@core/fl
 import { flipped, quickShape, type QuickShape } from "@core/flex/shapes";
 import { getParam, matrixParam, readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
+import { movementOf, posed, valueOfShape, type Movement, type ShapePieces } from "@core/move/joints";
+import { freePoseName, newPoseFile, posedPart, readPose, reposed } from "@core/move/poseFile";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
 import type { ViewState } from "@shared/viewState";
 import { normaliseName } from "@core/ldraw/parse";
@@ -343,6 +346,18 @@ export class Editor {
   partTexts: (names: string[]) => Promise<Map<string, string | null>> = async (names) => new Map(names.map((n) => [n, null]));
   /** Parts read for a layout of links (see core/flex/layout.ts): null for those that aren't. */
   private readonly layouts = new Map<string, LinkLayout | null>();
+  /** Movable parts' movements, by the part number their shapes go by ("2793c01"), once read (null: it doesn't move). */
+  private readonly movements = new Map<string, { movement: Movement; description: string } | null>();
+  /** Library parts read for being a "~Moved to" stub of a movable part's first shape: the part number, else null. */
+  private readonly movedStubs = new Map<string, string | null>();
+  /** Movements and stubs being read. */
+  private readonly readingMovable = new Set<string>();
+  /** The pose being dragged (Properties' slider): its edit so far, made again each step and one undo step at the end. */
+  private poseEdit: { op: Operation | null } | null = null;
+  /** The handle on the one movable part selected: where it is along its way at each value (the context's space); else null. */
+  private poseHandle: { ref: number; values: number[]; points: Vector3[] } | null = null;
+  /** The handle being dragged: its way as it was when the drag started. */
+  private poseDrag: { values: number[]; points: Vector3[] } | null = null;
   /** Something the UI shows changed (document, selection, sync stats, file name). */
   onChange: () => void = () => {};
   /** A move didn't happen: it would have put parts into others (collision detection). */
@@ -382,10 +397,11 @@ export class Editor {
       end: (commit) => this.endGizmo(commit),
     };
     this.viewer.pathHandleListener = {
-      pick: (i) => this.pickPathPoint(i),
-      start: (i, ray) => this.startPointDrag(i, ray),
-      drag: (ray, free) => this.dragPoint(ray, free),
-      end: (commit) => this.endPointDrag(commit),
+      // (A movable part's handle, or else a flexible part's path point.)
+      pick: (i) => (this.poseHandle ? undefined : this.pickPathPoint(i)),
+      start: (i, ray) => (this.poseHandle ? this.startPoseDrag() : this.startPointDrag(i, ray)),
+      drag: (ray, free) => (this.poseDrag ? this.dragPose(ray, free) : this.dragPoint(ray, free)),
+      end: (commit) => (this.poseDrag ? this.endPoseDrag(commit) : this.endPointDrag(commit)),
     };
     this.viewer.partDragListener = {
       grabs: (key) => this.inSelection(key),
@@ -1403,6 +1419,7 @@ export class Editor {
       step: same((r) => this.globalStepOf(r.id)),
       flex: this.flexStatusOfSelection(),
       point: this.pointProperties(),
+      movement: this.movementProperties(),
     };
   }
 
@@ -1541,6 +1558,255 @@ export class Editor {
     void this.afterEdit();
   }
 
+  // ---- Movable parts ------------------------------------------------------------
+  // A part whose pieces move (a pneumatic cylinder's rod, a valve's lever: see
+  // core/move) is posed from Properties: its movement read from its library
+  // shapes (-f1, -f2, …), then the reference shows the shape at that value or,
+  // between them, a pose subfile of its own (see core/move/poseFile.ts).
+
+  /**
+   * The part number a reference's file goes by as a movable part's shape
+   * ("2793c01" for 2793c01-f2.dat, its pose subfile, or a "~Moved to" stub
+   * 2793c01.dat); null if it can't be one; undefined if that isn't read yet.
+   */
+  private movableStem(file: string): string | null | undefined {
+    const f = findFile(this.doc, file);
+    if (f) return isPosedFile(f) ? shapeStem(readPose(f)!.part) : null;
+    const name = normaliseName(file);
+    const stem = shapeStem(name);
+    if (stem || !name.endsWith(".dat")) return stem;
+    if (!this.movedStubs.has(name)) {
+      void this.readMovedStub(name);
+      return undefined;
+    }
+    return this.movedStubs.get(name)!;
+  }
+
+  /** Whether a library part is a "~Moved to" stub of a first shape (2793c01.dat: 2793c01-f1.dat); then changed. */
+  private async readMovedStub(name: string) {
+    if (this.readingMovable.has(name)) return;
+    this.readingMovable.add(name);
+    const text = (await this.partTexts([name])).get(name) ?? null;
+    const moved = text ? /^\s*0\s+~Moved to\s+(\S+)/i.exec(text) : null;
+    const stem = moved ? shapeStem(`${normaliseName(moved[1]).replace(/\.dat$/, "")}.dat`) : null;
+    this.movedStubs.set(name, stem && `${stem}.dat` === name ? stem : null);
+    this.readingMovable.delete(name);
+    this.changed();
+  }
+
+  /**
+   * Reads a movable part's movement from its library shapes (`<stem>-f1.dat`
+   * and on, as long as they go), then changed. Null if they don't make one,
+   * or one draws anything but its pieces (lines of its own a pose subfile
+   * wouldn't have).
+   */
+  private async readMovement(stem: string) {
+    if (this.readingMovable.has(stem)) return;
+    this.readingMovable.add(stem);
+    const names = Array.from({ length: MAX_SHAPES }, (_, k) => `${stem}-f${k + 1}.dat`);
+    const texts = await this.partTexts(names);
+    const shapes: ShapePieces[] = [];
+    let description = "";
+    for (const name of names) {
+      const text = texts.get(name);
+      if (!text) break;
+      const file = parseDocument(text, name).files[0];
+      if (file.lines.some((l) => l.kind === "raw" && /^\s*[2-5]\s/.test(l.text))) {
+        shapes.length = 0;
+        break;
+      }
+      if (shapes.length === 0)
+        description = text
+          .split(/\r?\n/)[0]
+          .replace(/^\s*0\s+/, "")
+          .trim();
+      shapes.push({ part: name, refs: refsOf(file).map((r) => ({ file: r.file, color: r.color, m: r.m })) });
+    }
+    const movement = movementOf(shapes);
+    // Its pieces drawn (not yet placed), for where its handle goes (see poseTip).
+    if (movement) await this.sync.prepare([...new Set(movement.refs.map((r) => normaliseName(r.file)))]).catch(() => undefined);
+    this.movements.set(stem, movement ? { movement, description } : null);
+    this.readingMovable.delete(stem);
+    this.updatePathHandles();
+    this.changed();
+  }
+
+  /**
+   * The one part selected, if it is a movable part whose movement is read:
+   * its movement and value (its pose's, or its shape's). Null otherwise; it
+   * starts reading what isn't read yet (Properties then shows it).
+   */
+  private selectedMovable(): { ref: PartRef; stem: string; movement: Movement; description: string; value: number } | null {
+    const refs = this.selectedRefs();
+    if (refs.length !== 1) return null;
+    const ref = refs[0];
+    const stem = this.movableStem(ref.file);
+    if (!stem) return null;
+    if (!this.movements.has(stem)) {
+      void this.readMovement(stem);
+      return null;
+    }
+    const read = this.movements.get(stem);
+    if (!read) return null;
+    const { movement, description } = read;
+    const f = findFile(this.doc, ref.file);
+    const pose = f ? readPose(f) : null;
+    const name = normaliseName(ref.file);
+    // A stub is the first shape.
+    const value = pose ? pose.value : (valueOfShape(movement, name) ?? (shapeStem(name) ? null : movement.values[0]));
+    return value === null ? null : { ref, stem, movement, description, value };
+  }
+
+  /** The one movable part selected, for the Properties panel, else null. */
+  private movementProperties(): SelectionProperties["movement"] {
+    const m = this.selectedMovable();
+    if (!m) return null;
+    const { unit, min, max, shapes, values } = m.movement;
+    return { unit, min, max, value: m.value, shapes: shapes.map((part, k) => ({ part, value: values[k] })) };
+  }
+
+  /**
+   * The edit that poses `m`'s part at `value` (kept within its range), or
+   * null if it is posed so already: the library's shape at a shape's value
+   * (its pose subfile taken away if nothing else uses it), else its pose
+   * subfile posed again, or a new one.
+   */
+  private poseOp(m: NonNullable<ReturnType<Editor["selectedMovable"]>>, value: number): Operation | null {
+    const label = "Move Pieces";
+    const { shape, value: v } = posedPart(m.movement, value);
+    const own = findFile(this.doc, m.ref.file);
+    const posedFile = own && isPosedFile(own) ? own : null;
+    if (shape) {
+      if (normaliseName(m.ref.file) === shape) return null;
+      const ops: Operation[] = [new RepointRef(label, m.ref.id, shape)];
+      if (posedFile && usesOf(this.doc, posedFile.key).length === 1) ops.push(new RemoveFile(label, posedFile.key));
+      return new Compound(label, ops);
+    }
+    if (posedFile)
+      return readPose(posedFile)!.value === v ? null : new ReplaceFileLines(label, posedFile.key, reposed(posedFile, m.movement, v));
+    const name = freePoseName(m.stem, new Set(this.doc.files.map((f) => f.key)));
+    const file = newPoseFile(m.movement, name, v, m.description);
+    return new Compound(label, [new InsertFiles(label, [file]), new RepointRef(label, m.ref.id, name)]);
+  }
+
+  /**
+   * Poses the one movable part selected at `value` (LDU or degrees, kept
+   * within its range) while its slider is dragged: shown at once, one undo
+   * step when endPose commits it.
+   */
+  previewPose(value: number) {
+    if (!Number.isFinite(value)) return;
+    this.poseEdit ??= { op: null };
+    this.poseEdit.op?.revert(this.doc);
+    this.poseEdit.op = null;
+    const m = this.selectedMovable();
+    const op = m ? this.poseOp(m, value) : null;
+    op?.apply(this.doc);
+    this.poseEdit.op = op;
+    void this.afterEdit();
+  }
+
+  /** Ends dragging a pose: kept as one undo step (`commit`), or put back. */
+  endPose(commit: boolean) {
+    const edit = this.poseEdit;
+    this.poseEdit = null;
+    if (!edit?.op) return;
+    if (commit) this.history.record(edit.op);
+    else edit.op.revert(this.doc);
+    void this.afterEdit();
+  }
+
+  /** Poses the one movable part selected at `value` (LDU or degrees, kept within its range). One undo step. */
+  setPose(value: number) {
+    this.previewPose(value);
+    this.endPose(true);
+  }
+
+  // Its handle: a point on the piece that drives it, at the end that goes
+  // furthest, its way drawn as the curve. Dragging it poses the part at the
+  // value whose place is nearest the pointer (in whole LDU or degrees; ⌥ finer).
+
+  /**
+   * Shows the handle on the one movable part selected (its movement read),
+   * else hides it. Not with a flexible part selected (its path's handles).
+   */
+  private updatePoseHandle() {
+    const m = this.selectedMovable();
+    if (!m) {
+      this.poseHandle = null;
+      return this.viewer.setPathHandles(null, null);
+    }
+    const { movement } = m;
+    const tip = this.poseTip(movement);
+    const toModel = compose(this.resolved().m, m.ref.m);
+    const place = (v: number) => {
+      const at = transformPoint(posed(movement, v)[tip.index].m, tip.local);
+      return new Vector3(...transformPoint(toModel, at));
+    };
+    const values = Array.from({ length: POSE_SAMPLES + 1 }, (_, k) => movement.min + ((movement.max - movement.min) * k) / POSE_SAMPLES);
+    const points = values.map(place);
+    this.poseHandle = { ref: m.ref.id, values, points };
+    this.viewer.setPathHandles([place(m.value)], null, points);
+  }
+
+  /**
+   * Where a movable part's handle is: on the piece that drives it (the first
+   * moving as a whole), the middle of the face of its bounds that goes
+   * furthest from one end of its range to the other (of those, the one
+   * leading: a rod's tip); its origin if it isn't drawn yet.
+   */
+  private poseTip(movement: Movement): { index: number; local: [number, number, number] } {
+    const same = (p: Movement["moving"][number]) => p.files.every((f) => f.toLowerCase() === p.files[0].toLowerCase());
+    const driver = movement.moving.find(same) ?? movement.moving[0];
+    const box = this.viewer.partBounds(normaliseName(driver.files[0]));
+    if (box.isEmpty()) return { index: driver.index, local: [0, 0, 0] };
+    const c = box.getCenter(new Vector3());
+    const faces: [number, number, number][] = [
+      [box.min.x, c.y, c.z],
+      [box.max.x, c.y, c.z],
+      [c.x, box.min.y, c.z],
+      [c.x, box.max.y, c.z],
+      [c.x, c.y, box.min.z],
+      [c.x, c.y, box.max.z],
+    ];
+    const [lo, hi] = [posed(movement, movement.min)[driver.index].m, posed(movement, movement.max)[driver.index].m];
+    const moved = (q: readonly number[]) => new Vector3(...transformPoint(hi, q)).sub(new Vector3(...transformPoint(lo, q)));
+    const centre = moved(c.toArray());
+    const way = centre.clone().normalize();
+    let best = faces[0];
+    let bestScore = -Infinity;
+    for (const f of faces) {
+      // How far it goes; ties (a slide: all alike) to the one leading the way.
+      const lead = new Vector3(...transformPoint(hi, f)).sub(new Vector3(...transformPoint(hi, c.toArray()))).dot(way);
+      const score = Math.round(moved(f).length() * 100) / 100 + lead * 1e-4;
+      if (score > bestScore) {
+        bestScore = score;
+        best = f;
+      }
+    }
+    return { index: driver.index, local: best };
+  }
+
+  private startPoseDrag() {
+    if (!this.poseHandle) return;
+    this.poseDrag = { values: this.poseHandle.values, points: this.poseHandle.points };
+  }
+
+  private dragPose(ray: LdrawRay, free: boolean) {
+    const drag = this.poseDrag;
+    if (!drag) return;
+    const at = nearestAlong(drag.points, ray);
+    const k = Math.min(Math.floor(at), drag.values.length - 2);
+    const v = drag.values[k] + (drag.values[k + 1] - drag.values[k]) * (at - k);
+    const step = free ? 0.01 : 1;
+    this.previewPose(Math.round(v / step) * step);
+  }
+
+  private endPoseDrag(commit: boolean) {
+    this.poseDrag = null;
+    this.endPose(commit);
+  }
+
   // ---- Flexible parts ------------------------------------------------------------
   // With one flexible part selected, its path points show as handles. Click
   // one and the gizmo edits it: its arrows move the point, its rings turn it
@@ -1564,7 +1830,8 @@ export class Editor {
   private updatePathHandles() {
     const flex = this.selectedFlexible();
     if (!flex || (this.pathPoint && this.pathPoint.ref !== flex.ref.id)) this.pathPoint = null;
-    if (!flex) return this.viewer.setPathHandles(null, null);
+    if (!flex) return this.updatePoseHandle();
+    this.poseHandle = null;
     const toModel = compose(this.resolved().m, flex.ref.m);
     const path = readPath(flex.file)!;
     const place = (p: readonly number[]) => new Vector3(...transformPoint(toModel, p));
@@ -3333,6 +3600,55 @@ export interface SelectionProperties {
     clockwise: boolean | null;
     canCircle: boolean;
   } | null;
+  /**
+   * One movable part selected (its movement read): its range and value (LDU
+   * for a slide, degrees for a turn), and its library shapes' values; else null.
+   */
+  movement: {
+    unit: "LDU" | "deg";
+    min: number;
+    max: number;
+    value: number;
+    shapes: { part: string; value: number }[];
+  } | null;
+}
+
+/** The most shapes (-f1, -f2, …) read for a movable part. */
+const MAX_SHAPES = 9;
+/** How many steps a movable part's handle's way is drawn (and dragged) in. */
+const POSE_SAMPLES = 48;
+
+/**
+ * Where along a polyline (by index: 2.5 is half way from its third point to
+ * its fourth) is nearest a ray: the place on it whose distance to the ray is least.
+ */
+function nearestAlong(points: readonly Vector3[], ray: LdrawRay): number {
+  const d = ray.direction.clone().normalize();
+  let best = 0;
+  let bestDist = Infinity;
+  for (let k = 0; k + 1 < points.length; k++) {
+    const a = points[k];
+    const u = points[k + 1].clone().sub(a);
+    // The closest points of the segment's line and the ray's: s along the segment (0 to 1).
+    const w = a.clone().sub(ray.origin);
+    const [uu, ud, ww, uw, dw] = [u.dot(u), u.dot(d), 1, u.dot(w), d.dot(w)];
+    const den = uu * ww - ud * ud;
+    let s = den > 1e-9 ? (ud * dw - ww * uw) / den : 0;
+    s = Math.max(0, Math.min(1, s));
+    const p = a.clone().addScaledVector(u, s);
+    const t = p.clone().sub(ray.origin).dot(d);
+    const dist = p.distanceTo(ray.origin.clone().addScaledVector(d, Math.max(0, t)));
+    if (dist < bestDist - 1e-9) {
+      bestDist = dist;
+      best = k + s;
+    }
+  }
+  return best;
+}
+
+/** The part number a library shape goes by ("2793c01" for 2793c01-f2.dat), or null if the name isn't a shape's. */
+function shapeStem(name: string): string | null {
+  return /^(.*)-f\d+\.dat$/i.exec(normaliseName(name))?.[1] ?? null;
 }
 
 /** An LDraw matrix's rotation as angles in degrees: about X, then Y, then Z (three.js "XYZ" order). */

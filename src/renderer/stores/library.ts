@@ -131,10 +131,15 @@ export const useLibraryStore = defineStore("library", () => {
    */
   const descriptions = computed(() => {
     const m = new Map<string, string>();
+    // An official part's description wins over an unofficial one's of the same name: the library serves the official file.
+    const official = new Set<string>();
     for (const [category, list] of Object.entries(index.value)) {
       for (const p of list) {
+        const key = p.f.toLowerCase().replace(/\.dat$/, "");
+        if (p.iU && official.has(key)) continue;
         const d = p.d.toLowerCase().startsWith(category.toLowerCase()) ? p.d : `${category} ${p.d}`;
-        m.set(p.f.toLowerCase().replace(/\.dat$/, ""), d);
+        m.set(key, d);
+        if (!p.iU) official.add(key);
       }
     }
     return m;
