@@ -68,6 +68,16 @@ describe("a hinge's movement, from the table", () => {
     close(posed(m, -170)[0].m, turn([0, 1, 0], -170, [0, 0, 0]));
   });
 
+  it("one way only (a hinge plate that opens up and over): places that way only", () => {
+    const m = hingeMovement("98286c01.dat", [
+      { file: "98286.dat", color: 16, m: I },
+      { file: "98285.dat", color: 16, m: [...I.slice(0, 9), 0, 16, 0] },
+    ])!;
+    expect(m.values).toEqual([0, -90, -180]);
+    expect([m.min, m.max]).toEqual([-180, 0]);
+    close(posed(m, -120)[0].m, turn([1, 0, 0], -120, [0, 10, 40]));
+  });
+
   it("not a hinge of the table, or without its piece: none", () => {
     expect(hingeMovement("3001.dat", HINGE_REFS)).toBeNull();
     expect(hingeMovement("3937c01.dat", [HINGE_REFS[0]])).toBeNull();

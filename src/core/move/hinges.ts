@@ -40,6 +40,10 @@ const ORIGIN: V3 = [0, 0, 0];
 
 /** A hinge plate 2 x 5 or 2 x 9: its top folds about the pin along X through the origin. */
 const HINGE_PLATE = (piece: string): Hinge => ({ piece, axis: X, pivot: ORIGIN, min: -90, max: 90 });
+/** A turntable: its top turns right round about Y through the origin. */
+const TURNTABLE = (piece: string): Hinge => ({ piece, axis: Y, pivot: ORIGIN, min: -180, max: 180 });
+/** A tipper bucket: tips up (dumping) about its hinge plate's clips, along X. */
+const TIPPER: Hinge = { piece: "18926.dat", axis: X, pivot: [0, 0, -4], min: -90, max: 0 };
 /** A control stick: tilts in its base about X through the origin. */
 const CONTROL_STICK: Hinge = { piece: "4593.dat", axis: X, pivot: ORIGIN, min: -30, max: 30 };
 
@@ -61,8 +65,25 @@ export const HINGES: ReadonlyMap<string, Hinge> = new Map<string, Hinge>([
   ["73587p05.dat", CONTROL_STICK],
   // Hinge brick 1 x 8: the female half turns about the joint along Z, at y −5.
   ["652c01.dat", { piece: "653.dat", axis: Z, pivot: [0, -5, 0], min: -90, max: 90 }],
-  // Turntable 2 x 2 plate: the top turns right round on the base.
-  ["4508c01.dat", { piece: "3679.dat", axis: Y, pivot: ORIGIN, min: -180, max: 180 }],
+  // Turntables: the top turns right round on the base.
+  ["4508c01.dat", TURNTABLE("3679.dat")],
+  ["3680c01.dat", TURNTABLE("3679.dat")],
+  ["3680c02.dat", TURNTABLE("3679.dat")],
+  ["3403c01.dat", TURNTABLE("3404.dat")],
+  ["3404cc01.dat", TURNTABLE("3404bc01.dat")],
+  ["3404cc02.dat", TURNTABLE("3404bc02.dat")],
+  ["3404ec01.dat", TURNTABLE("3404dc01.dat")],
+  ["3404ec02.dat", TURNTABLE("3404dc02.dat")],
+  ["30516c01.dat", TURNTABLE("30658.dat")],
+  ["30516c02.dat", TURNTABLE("30658.dat")],
+  // Hinge plates 2 x 4.5 with a Technic pin: stacked, the top opens up and over about the knuckle (along X) at its end.
+  ["98286c01.dat", { piece: "98286.dat", axis: X, pivot: [0, 10, 40], min: -180, max: 0 }],
+  ["43056c01.dat", { piece: "43045.dat", axis: X, pivot: [0, -6, 40], min: -180, max: 0 }],
+  // Minifig suitcase: the lid opens out about the case's hinge, along X.
+  ["37702c01.dat", { piece: "24093.dat", axis: X, pivot: [0, 42, -6], min: 0, max: 180 }],
+  // Tipper bucket: tips on its hinge plate's clips, along X.
+  ["19001.dat", TIPPER],
+  ["19001p01.dat", TIPPER],
 ]);
 
 /** The largest step between a hinge's places (degrees): a quarter turn. */
