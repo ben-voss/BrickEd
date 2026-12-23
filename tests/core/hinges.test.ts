@@ -1,0 +1,90 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+import { describe, expect, it } from "vitest";
+import { LibraryService } from "../../src/main/library/LibraryService";
+import { parseDocument } from "@core/document/io";
+import { refsOf, type Mat } from "@core/document/Document";
+import { transformPoint } from "@core/ldraw/matrix";
+import { HINGES, hingeMovement, turn } from "@core/move/hinges";
+import { posed, shapeAt } from "@core/move/joints";
+import { posedPart } from "@core/move/poseFile";
+import { testLibraryDir } from "../../build/devPaths.ts";
+
+const I: Mat = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+const close = (a: readonly number[], b: readonly number[]) => a.forEach((v, k) => expect(v).toBeCloseTo(b[k], 6));
+
+describe("a turn about a line", () => {
+  it("a quarter turn about X through (0, 10, 0): the pivot stays, a point above it goes round", () => {
+    const m = turn([1, 0, 0], 90, [0, 10, 0]);
+    close(transformPoint(m, [0, 10, 0]), [0, 10, 0]);
+    // Right-handed about X, −Y turns to −Z: (0, 0, 0), 10 above the pivot (−Y), goes to 10 from it along −Z.
+    close(transformPoint(m, [0, 0, 0]), [0, 10, -10]);
+    close(transformPoint(m, [5, 10, 0]), [5, 10, 0]);
+  });
+
+  it("no turn: none", () => {
+    expect(turn([0, 1, 0], 0, [3, 4, 5])).toEqual(I);
+  });
+});
+
+/** A made-up hinge: a base, and a top that turns about X at y 10 (as 3937c01's table entry says). */
+const HINGE_REFS = [
+  { file: "3937.dat", color: 16, m: I },
+  { file: "3938.dat", color: 16, m: I },
+];
+
+describe("a hinge's movement, from the table", () => {
+  it("the shortcut at 0, then places either way at most a quarter turn apart that aren't library parts", () => {
+    const m = hingeMovement("3937c01.dat", HINGE_REFS)!;
+    expect(m.unit).toBe("deg");
+    expect([m.min, m.max]).toEqual([-90, 90]);
+    expect(m.part).toBe("3937c01.dat");
+    expect(m.values).toEqual([0, 90, -90]);
+    expect(m.shapes).toEqual(["3937c01.dat", null, null]);
+    expect(m.moving.map((p) => p.index)).toEqual([1]);
+    expect(shapeAt(m, 0)).toBe("3937c01.dat");
+    expect(shapeAt(m, 90)).toBeNull();
+    expect(posedPart(m, 90)).toEqual({ shape: null, value: 90 });
+  });
+
+  it("posed: the top turned about its pin, the base where it was", () => {
+    const m = hingeMovement("3937c01.dat", HINGE_REFS)!;
+    for (const deg of [30, 45, -60, 90]) {
+      const [base, top] = posed(m, deg);
+      expect(base.m).toEqual(I);
+      close(top.m, turn([1, 0, 0], deg, [0, 10, 0]));
+    }
+  });
+
+  it("right round (a turntable): in quarter turns, all the way", () => {
+    const m = hingeMovement("4508c01.dat", [
+      { file: "3679.dat", color: 16, m: I },
+      { file: "4508.dat", color: 16, m: I },
+    ])!;
+    expect([...m.values].sort((a, b) => a - b)).toEqual([-180, -90, 0, 90, 180]);
+    close(posed(m, 135)[0].m, turn([0, 1, 0], 135, [0, 0, 0]));
+    close(posed(m, -170)[0].m, turn([0, 1, 0], -170, [0, 0, 0]));
+  });
+
+  it("not a hinge of the table, or without its piece: none", () => {
+    expect(hingeMovement("3001.dat", HINGE_REFS)).toBeNull();
+    expect(hingeMovement("3937c01.dat", [HINGE_REFS[0]])).toBeNull();
+  });
+});
+
+describe("the table's hinges in the library", () => {
+  it("each shortcut has the piece its entry turns", async () => {
+    const s = new LibraryService(testLibraryDir);
+    const names = [...HINGES.keys()];
+    const r = await s.handle("ldraw/batch", new URLSearchParams(), "POST", async () => JSON.stringify({ names }));
+    const got = JSON.parse(r!.body).files as Record<string, { text: string } | null>;
+    for (const name of names) {
+      const text = got[name]?.text;
+      expect(text, name).toBeTruthy();
+      const refs = refsOf(parseDocument(text!, name).files[0]).map((x) => ({ file: x.file, color: x.color, m: x.m }));
+      expect(hingeMovement(name, refs), name).not.toBeNull();
+    }
+  });
+});

@@ -43,8 +43,13 @@ export interface MovingPiece {
 
 /** A part whose pieces move, from its library shapes. */
 export interface Movement {
-  /** Its shapes' part names (`-f1`, `-f2`, …), in order. */
-  shapes: string[];
+  /** The part a pose of it counts as (its first shape; a hinge's shortcut). */
+  part: string;
+  /**
+   * Its shapes' part names (`-f1`, `-f2`, …), in order; null for a place
+   * between that isn't one of the library's parts (a hinge's: see hinges.ts).
+   */
+  shapes: (string | null)[];
   /** Whether the value is a distance (LDU, a slide) or an angle (degrees, a turn). */
   unit: "LDU" | "deg";
   /** The value at each shape (the first's is 0). */
@@ -175,6 +180,7 @@ export function movementOf(shapes: readonly ShapePieces[]): Movement | null {
   // One value for each shape: else its pieces move on their own (a laptop's lid and screen), not as one.
   if (new Set(values).size !== values.length) return null;
   return {
+    part: shapes[0].part,
     shapes: shapes.map((s) => s.part),
     unit: turns ? "deg" : "LDU",
     values,
@@ -243,12 +249,12 @@ export function posed(movement: Movement, value: number, extent?: YExtent): { fi
 
 /** The value a shape has (by part name), or null if it isn't one of the movement's. */
 export function valueOfShape(movement: Movement, part: string): number | null {
-  const i = movement.shapes.findIndex((s) => s.toLowerCase() === part.toLowerCase());
+  const i = movement.shapes.findIndex((s) => s !== null && s.toLowerCase() === part.toLowerCase());
   return i < 0 ? null : movement.values[i];
 }
 
 /** The shape whose value `value` is (within half a hundredth), if any: the part as the library has it. */
 export function shapeAt(movement: Movement, value: number): string | null {
-  const i = movement.values.findIndex((v) => Math.abs(v - value) < 0.005);
+  const i = movement.values.findIndex((v, k) => movement.shapes[k] !== null && Math.abs(v - value) < 0.005);
   return i < 0 ? null : movement.shapes[i];
 }

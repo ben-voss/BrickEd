@@ -119,7 +119,8 @@ import { boxesOf, groundBox, pushedOut, type FreeEnds, type Obb } from "@core/fl
 import { flipped, quickShape, type QuickShape } from "@core/flex/shapes";
 import { getParam, matrixParam, readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
-import { movementOf, posed, valueOfShape, type Movement, type ShapePieces } from "@core/move/joints";
+import { movementOf, posed, valueOfShape, type Movement, type ShapePieces, type YExtent } from "@core/move/joints";
+import { HINGES, hingeMovement } from "@core/move/hinges";
 import { freePoseName, newPoseFile, posedPart, readPose, reposed } from "@core/move/poseFile";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
 import type { ViewState } from "@shared/viewState";
@@ -1561,18 +1562,21 @@ export class Editor {
   // ---- Movable parts ------------------------------------------------------------
   // A part whose pieces move (a pneumatic cylinder's rod, a valve's lever: see
   // core/move) is posed from Properties: its movement read from its library
-  // shapes (-f1, -f2, …), then the reference shows the shape at that value or,
-  // between them, a pose subfile of its own (see core/move/poseFile.ts).
+  // shapes (-f1, -f2, …), or for a hinge from the table (core/move/hinges.ts),
+  // then the reference shows the shape at that value or, between them, a pose
+  // subfile of its own (see core/move/poseFile.ts).
 
   /**
-   * The part number a reference's file goes by as a movable part's shape
+   * What a reference's movable part goes by: the part number of its shapes
    * ("2793c01" for 2793c01-f2.dat, its pose subfile, or a "~Moved to" stub
-   * 2793c01.dat); null if it can't be one; undefined if that isn't read yet.
+   * 2793c01.dat), or a hinge's shortcut ("3937c01.dat"); null if it can't be
+   * one; undefined if that isn't read yet.
    */
   private movableStem(file: string): string | null | undefined {
     const f = findFile(this.doc, file);
-    if (f) return isPosedFile(f) ? shapeStem(readPose(f)!.part) : null;
-    const name = normaliseName(file);
+    const name = f ? (isPosedFile(f) ? normaliseName(readPose(f)!.part) : null) : normaliseName(file);
+    if (!name) return null;
+    if (HINGES.has(name)) return name;
     const stem = shapeStem(name);
     if (stem || !name.endsWith(".dat")) return stem;
     if (!this.movedStubs.has(name)) {
@@ -1603,7 +1607,9 @@ export class Editor {
   private async readMovement(stem: string) {
     if (this.readingMovable.has(stem)) return;
     this.readingMovable.add(stem);
-    const names = Array.from({ length: MAX_SHAPES }, (_, k) => `${stem}-f${k + 1}.dat`);
+    // A hinge: its shortcut's pieces, turned as the table says.
+    const hinge = HINGES.has(stem);
+    const names = hinge ? [stem] : Array.from({ length: MAX_SHAPES }, (_, k) => `${stem}-f${k + 1}.dat`);
     const texts = await this.partTexts(names);
     const shapes: ShapePieces[] = [];
     let description = "";
@@ -1622,9 +1628,10 @@ export class Editor {
           .trim();
       shapes.push({ part: name, refs: refsOf(file).map((r) => ({ file: r.file, color: r.color, m: r.m })) });
     }
-    const movement = movementOf(shapes);
-    // Its pieces drawn (not yet placed), for where its handle goes (see poseTip).
-    if (movement) await this.sync.prepare([...new Set(movement.refs.map((r) => normaliseName(r.file)))]).catch(() => undefined);
+    const movement = hinge ? (shapes[0] ? hingeMovement(stem, shapes[0].refs) : null) : movementOf(shapes);
+    // Its pieces drawn (not yet placed), every shape's: for where its handle goes (see poseTip) and how long a spring is (poseExtent).
+    const pieces = movement ? [...movement.refs.map((r) => r.file), ...movement.moving.flatMap((p) => p.files)] : [];
+    if (movement) await this.sync.prepare([...new Set(pieces.map(normaliseName))]).catch(() => undefined);
     this.movements.set(stem, movement ? { movement, description } : null);
     this.readingMovable.delete(stem);
     this.updatePathHandles();
@@ -1662,7 +1669,13 @@ export class Editor {
     const m = this.selectedMovable();
     if (!m) return null;
     const { unit, min, max, shapes, values } = m.movement;
-    return { unit, min, max, value: m.value, shapes: shapes.map((part, k) => ({ part, value: values[k] })) };
+    return {
+      unit,
+      min,
+      max,
+      value: m.value,
+      shapes: shapes.flatMap((part, k) => (part ? [{ part, value: values[k] }] : [])),
+    };
   }
 
   /**
@@ -1683,11 +1696,19 @@ export class Editor {
       return new Compound(label, ops);
     }
     if (posedFile)
-      return readPose(posedFile)!.value === v ? null : new ReplaceFileLines(label, posedFile.key, reposed(posedFile, m.movement, v));
+      return readPose(posedFile)!.value === v
+        ? null
+        : new ReplaceFileLines(label, posedFile.key, reposed(posedFile, m.movement, v, this.poseExtent));
     const name = freePoseName(m.stem, new Set(this.doc.files.map((f) => f.key)));
-    const file = newPoseFile(m.movement, name, v, m.description);
+    const file = newPoseFile(m.movement, name, v, m.description, this.poseExtent);
     return new Compound(label, [new InsertFiles(label, [file]), new RepointRef(label, m.ref.id, name)]);
   }
+
+  /** How far a piece reaches along its Y, as drawn (for stretching a spring: see joints.ts posed); null if it isn't drawn. */
+  private readonly poseExtent: YExtent = (file) => {
+    const box = this.viewer.partBounds(normaliseName(file));
+    return box.isEmpty() ? null : { minY: box.min.y, maxY: box.max.y };
+  };
 
   /**
    * Poses the one movable part selected at `value` (LDU or degrees, kept

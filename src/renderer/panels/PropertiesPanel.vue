@@ -271,7 +271,7 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
               :title="`As the library has it: ${s.part} (${s.value} ${movement.unit === 'deg' ? 'degrees' : 'LDU'})`"
               @click="store.editor?.setPose(s.value)"
             >
-              {{ shapeLabel(s.part) }}
+              {{ movement.shapes.length === 1 ? "Reset" : shapeLabel(s.part) }}
             </button>
           </div>
         </div>

@@ -111,8 +111,11 @@ test("a pneumatic cylinder's rod is dragged by its handle along its way, one und
   };
 
   // To the far end of its way: the library's extended shape.
-  await drag(await onScreen(way[way.length - 1]));
+  const end = await onScreen(way[way.length - 1]);
+  await drag(end);
   await expect.poll(() => selectedFile(page)).toBe("2793c01-f2.dat");
+  // (The handle goes there once it is drawn.)
+  await expect.poll(async () => Math.round((await editor(page, `e.viewer.pathHandleOnScreen(0)`)).clientY)).toBe(Math.round(end.clientY));
   expect(await undoLabel(page)).toBe("Move Pieces");
   expect(await editor(page, `e.selection.size`)).toBe(1);
 
@@ -128,6 +131,27 @@ test("a pneumatic cylinder's rod is dragged by its handle along its way, one und
   await expect.poll(() => selectedFile(page)).toBe("2793c01-f2.dat");
   await editor(page, `e.undo()`);
   await expect.poll(() => selectedFile(page)).toBe("2793c01.dat");
+  expect(errors).toEqual([]);
+});
+
+test("a hinge turns from Properties, and Reset puts it back as the library has it", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("3937c01.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  const panel = page.locator(".properties");
+  await expect(panel.getByTestId("movement")).toContainText("degrees");
+  const field = panel.getByTestId("movement-value");
+  await field.fill("45");
+  await field.press("Enter");
+  await expect.poll(() => selectedFile(page)).toBe("3937c01-pose-1.ldr");
+  expect(await poseValue(page)).toBe(45);
+  await expect
+    .poll(() => editor(page, `e.partsList("model").filter((p) => p.part.startsWith("393")).map((p) => [p.part, p.count])`))
+    .toEqual([["3937c01.dat", 1]]);
+  await panel.getByTestId("movement-shape-0").click();
+  await expect(panel.getByTestId("movement-shape-0")).toHaveText("Reset");
+  await expect.poll(() => selectedFile(page)).toBe("3937c01.dat");
+  expect(await poseFiles(page)).toEqual([]);
   expect(errors).toEqual([]);
 });
 

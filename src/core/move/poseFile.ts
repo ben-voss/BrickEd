@@ -53,7 +53,7 @@ export function newPoseFile(movement: Movement, name: string, value: number, des
       raw(`0 Name: ${name}`),
       raw("0 Author: BrickEd"),
       raw("0 !KEYWORDS movable"),
-      raw(formatPose({ part: movement.shapes[0], value })),
+      raw(formatPose({ part: movement.part, value })),
     ],
     noFile: null,
   };

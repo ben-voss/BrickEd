@@ -8,6 +8,7 @@ vi.mock("@render/Viewer", () => import("./fakeRender"));
 vi.mock("@render/GeometryClient", () => import("./fakeRender"));
 import { at, ldr, open, type Harness } from "./harness";
 import { readPose } from "@core/move/poseFile";
+import { turn } from "@core/move/hinges";
 
 /**
  * A made-up cylinder: its shapes x-f1 (retracted) and x-f2 (extended: the
@@ -17,6 +18,14 @@ const LIBRARY = new Map<string, string>([
   ["x.dat", ldr("0 ~Moved to x-f1", "0 Name: x.dat", "1 16 0 0 0 1 0 0 0 1 0 0 0 1 x-f1.dat")],
   ["x-f1.dat", ldr("0 Made-up Cylinder (Retracted)", "0 Name: x-f1.dat", at(16, 0, 0, 0, "body.dat"), at(0, 0, -120, 0, "rod.dat"))],
   ["x-f2.dat", ldr("0 Made-up Cylinder (Extended)", "0 Name: x-f2.dat", at(16, 0, 0, 0, "body.dat"), at(0, 0, -188, 0, "rod.dat"))],
+  // A made-up shock absorber: its rod 40 further out, and its spring drawn twice as long (y 0 to 16, not 8).
+  ["y-f1.dat", ldr("0 Made-up Shock (Short)", at(16, 0, 0, 0, "tube.dat"), at(0, 0, -40, 0, "rod.dat"), at(15, 0, 0, 0, "sp-f1.dat"))],
+  [
+    "y-f2.dat",
+    ldr("0 Made-up Shock (Long)", at(16, 0, 0, 0, "tube.dat"), at(0, 0, -80, 0, "rod.dat"), "1 15 0 0 0 1 0 0 0 2 0 0 0 1 sp-f2.dat"),
+  ],
+  // A hinge of the table (built here: a base, and a top that turns about X at y 10).
+  ["3937c01.dat", ldr("0 Hinge 1 x 2", at(16, 0, 0, 0, "3937.dat"), at(16, 0, 0, 0, "3938.dat"))],
 ]);
 
 /** A model with the cylinder (as `file`) and a brick, the cylinder selected and its movement read. */
@@ -109,6 +118,35 @@ describe("posing a movable part", () => {
     expect(h.refs()[0].file).toBe("x.dat");
     expect(poseFiles(h)).toEqual([]);
     expect(h.ed.history.canRedo).toBe(true); // (put back without becoming a step)
+  });
+
+  it("a hinge from the table: turned about its pin, a pose subfile counted as the hinge", async () => {
+    const h = await cylinder("3937c01.dat");
+    const movement = h.ed.selectionProperties()!.movement!;
+    expect([movement.unit, movement.min, movement.max, movement.value]).toEqual(["deg", -90, 90, 0]);
+    expect(movement.shapes).toEqual([{ part: "3937c01.dat", value: 0 }]);
+    h.ed.setPose(45);
+    await h.settle();
+    expect(h.refs()[0].file).toBe("3937c01-pose-1.ldr");
+    expect(h.ed.selectionProperties()!.file).toBe("3937c01.dat");
+    const top = h.refs("3937c01-pose-1.ldr").find((r) => r.file === "3938.dat")!;
+    turn([1, 0, 0], 45, [0, 10, 0]).forEach((v, k) => expect(top.m[k]).toBeCloseTo(v, 5));
+    // Back to 0: the hinge as the library has it.
+    h.ed.setPose(0);
+    await h.settle();
+    expect(h.refs()[0].file).toBe("3937c01.dat");
+    expect(poseFiles(h)).toEqual([]);
+  });
+
+  it("a spring: the first shape's drawing, stretched between where its ends are", async () => {
+    const h = await cylinder("y-f1.dat");
+    h.ed.setPose(20);
+    await h.settle();
+    const spring = h.refs("y-pose-1.ldr").find((r) => r.file.startsWith("sp-"))!;
+    // Half way: from y 0 to 12 (the fake viewer draws every piece 8 high), not either shape's drawing as it is.
+    expect(spring.file).toBe("sp-f1.dat");
+    expect(spring.m[4]).toBeCloseTo(1.5, 6);
+    expect(spring.m[10]).toBeCloseTo(0, 6);
   });
 
   it("a part with no shapes, or several selected: no movement", async () => {
