@@ -1261,3 +1261,37 @@ test("a tube's point made a circle point from Properties: round it, the other wa
   expect(await editor(page, `e.selectionProperties().point.radius`)).toBeNull();
   expect(errors).toEqual([]);
 });
+
+test("a bent tube's pieces are bent in the sun's shadow and the sky's depth too, as they are drawn", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4", "realistic");
+  await editor(page, `e.viewer.setSkySource("atlas")`);
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("14653-f1.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  const radius = page.getByTestId("flex-radius");
+  await radius.fill("25");
+  await radius.press("Enter");
+  await radius.blur();
+  await page.getByTestId("flex-shape-arc").click();
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Shape");
+  await editor(page, `e.select([])`);
+  // The programs drawn with: those for instanced copies, by kind, and whether they bend.
+  const bending = () =>
+    page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const r = (window as any).brickedStore.editor.viewer.renderer;
+      const gl = r.getContext() as WebGL2RenderingContext;
+      const out: Record<string, boolean> = {};
+      for (const p of r.info.programs as { program: WebGLProgram }[]) {
+        const vs = gl.getAttachedShaders(p.program)!.find((s) => gl.getShaderParameter(s, gl.SHADER_TYPE) === gl.VERTEX_SHADER)!;
+        const src = gl.getShaderSource(vs)!;
+        if (!src.includes("#define USE_INSTANCING")) continue;
+        const kind = (src.match(/#define SHADER_TYPE (\w+)/) ?? [])[1];
+        out[kind] = (out[kind] ?? false) || (src.includes("#define BEND") && src.includes("bentMatrix(instanceMatrix"));
+      }
+      return out;
+    });
+  // The parts themselves, their depth for the sun's shadow map, and for the sky (drawn with a plain material).
+  await expect.poll(bending).toMatchObject({ MeshPhysicalMaterial: true, MeshDepthMaterial: true, MeshBasicMaterial: true });
+  expect(errors).toEqual([]);
+});

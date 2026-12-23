@@ -19,7 +19,7 @@ import {
   Vector3,
 } from "three";
 import { finishOf } from "@core/ldraw/colors";
-import { GHOST, GHOST_FINISH, GHOST_MIX, LEVEL_STEP, lineUniforms } from "./materials";
+import { GHOST, GHOST_FINISH, GHOST_MIX, LEVEL_STEP, lineUniforms, shadowDepthMaterial } from "./materials";
 import { SKY_LAYER } from "./SkyOcclusion";
 import { TriangleOrder, eyeIn } from "./triangleOrder";
 import { SUN_FILTER_LAYER } from "./volume/sunShadow";
@@ -681,6 +681,8 @@ export class PartBatch {
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      // (Its shadow as it is drawn: bent, see bend.ts.)
+      mesh.customDepthMaterial = shadowDepthMaterial;
       mesh.layers.enable(SKY_LAYER);
       mesh.userData.batch = this;
       mesh.count = 0;

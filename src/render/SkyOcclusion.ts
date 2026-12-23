@@ -17,6 +17,7 @@ import {
   type Scene,
   type WebGLRenderer,
 } from "three";
+import { bendingPass } from "./materials";
 
 /**
  * Sky occlusion: how much of the sky the model leaves each point.
@@ -46,7 +47,8 @@ export class SkyOcclusion {
   private readonly atlas: WebGLRenderTarget;
   private readonly data: DataTexture;
   private readonly camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private readonly material = new MeshBasicMaterial({ side: DoubleSide, colorWrite: false });
+  // (Bent as the parts are drawn, see bend.ts.)
+  private readonly material = bendingPass(new MeshBasicMaterial({ side: DoubleSide, colorWrite: false }));
   /** The full sky's directions, and the rough sky's. */
   private readonly directions = { full: skyDirections(SKY_DIRECTIONS), rough: skyDirections(SKY_ROUGH) };
 

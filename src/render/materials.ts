@@ -6,6 +6,7 @@ import {
   CustomBlending,
   DoubleSide,
   type Material,
+  MeshDepthMaterial,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
   OneFactor,
@@ -193,6 +194,25 @@ const BEND_MAIN_GLSL = /* glsl */ `
   mat4 bentInstanceMatrix = bentMatrix(instanceMatrix, ifin.z, position);
   #define instanceMatrix bentInstanceMatrix
 #endif`;
+
+/**
+ * A material that draws the parts for something else (their depth for the
+ * sun's shadow map, or for sky occlusion) made to bend them as their own
+ * materials do, so what it sees is what is drawn.
+ */
+export function bendingPass<T extends Material>(m: T): T {
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uBendTable = bendTable.uniform;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>\n#ifdef USE_INSTANCING\nattribute vec3 ifin;\n#endif\n${BEND_GLSL}`)
+      .replace("void main() {", `void main() {${BEND_MAIN_GLSL}`);
+  };
+  m.customProgramCacheKey = () => "bending";
+  return bends(m);
+}
+
+/** The parts' depth for the sun's shadow map (their meshes' customDepthMaterial), bent. */
+export const shadowDepthMaterial = bendingPass(new MeshDepthMaterial());
 
 /**
  * Brick surface material: three.js MeshStandardMaterial (PBR, environment
