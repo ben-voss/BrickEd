@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 import { isPathFile } from "../flex/ldcadPath";
+import { isPoseFile } from "../move/poseLine";
 import { normaliseName } from "../ldraw/parse";
 
 /**
@@ -132,11 +133,30 @@ export function isFlexibleFile(file: ModelFile): boolean {
   return f;
 }
 
+/** Whether each file is a posed part, by its lines (as `flexible`). */
+const posedFiles = new WeakMap<DocLine[], boolean>();
+
+/** Whether a file of the document is a posed part's pose subfile (see core/move/poseFile). */
+export function isPosedFile(file: ModelFile): boolean {
+  let p = posedFiles.get(file.lines);
+  if (p === undefined) posedFiles.set(file.lines, (p = isPoseFile(file)));
+  return p;
+}
+
 /**
  * Whether a file of the document is used as one part, not as a submodel to
- * go into: an embedded part, or a flexible part's path (whose generated
- * pieces are still drawn, see flatten).
+ * go into: an embedded part, a flexible part's path or a posed part's pose
+ * subfile (whose generated pieces are still drawn, see flatten).
  */
 export function actsAsPart(file: ModelFile): boolean {
-  return isEmbeddedPart(file) || isFlexibleFile(file);
+  return isEmbeddedPart(file) || isFlexibleFile(file) || isPosedFile(file);
+}
+
+/**
+ * Whether a file of the document is one part's own subfile, made for the
+ * reference to it (a flexible part's path, a posed part's pose): a copy of
+ * the reference gets a copy of the file, so each is shaped on its own.
+ */
+export function isOwnSubfile(file: ModelFile): boolean {
+  return isFlexibleFile(file) || isPosedFile(file);
 }

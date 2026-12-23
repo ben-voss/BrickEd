@@ -7,9 +7,10 @@
  * library part, and the part a path subfile counts as.
  */
 
-import { findFile, isFlexibleFile, newRefId, type DocLine, type LdrDocument, type ModelFile } from "../document/Document";
+import { findFile, isFlexibleFile, isPosedFile, newRefId, type DocLine, type LdrDocument, type ModelFile } from "../document/Document";
 import { normaliseName } from "../ldraw/parse";
 import type { Mat } from "../document/Document";
+import { readPose } from "../move/poseLine";
 import { PathCurve, frameMat, positionOf, yAxisOf } from "./curve";
 import { fitCurve, kindOfPath, lengthMargin, targetLength } from "./autoCurve";
 import { CONTENT, capsFor, flexKindOf, lengthFor, skinFor, straightPoints, type FlexFamilyId, type FlexKind } from "./families";
@@ -87,10 +88,12 @@ export function countedPart(file: ModelFile): string | null {
 
 /**
  * The part a reference to `file` shows as (in the model tree, Properties):
- * for a flexible part, the library part it counts as; otherwise `file` itself.
+ * for a flexible part, the library part it counts as; for a posed part, the
+ * part it is; otherwise `file` itself.
  */
 export function shownPart(doc: LdrDocument, file: string): string {
   const f = findFile(doc, file);
+  if (f && isPosedFile(f)) return normaliseName(readPose(f)!.part);
   return (f && isFlexibleFile(f) && countedPart(f)) || file;
 }
 

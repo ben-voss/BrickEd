@@ -4,6 +4,7 @@
 
 import { countedPart } from "../flex/pathFile";
 import { isPathFile } from "../flex/ldcadPath";
+import { readPose } from "../move/poseLine";
 import { compose, IDENTITY } from "../ldraw/matrix";
 import { normaliseName } from "../ldraw/parse";
 import { isEmbeddedPart, mainFile, type LdrDocument, type Mat, type ModelFile } from "./Document";
@@ -20,13 +21,13 @@ export interface FlatPlacement {
   color: number;
   m: Mat;
   /**
-   * For a piece of a flexible part (a path subfile, see core/flex): the
-   * part it is a piece of, counted once in a parts list instead of its pieces.
+   * For a piece of a flexible part (a path subfile, see core/flex) or a
+   * posed part (a pose subfile, see core/move): the part it is a piece of, counted once in a parts list instead of its pieces.
    */
   counted?: CountedAs;
 }
 
-/** What a flexible part's pieces count as: one `part` in `color`, per copy `key`. */
+/** What a flexible or posed part's pieces count as: one `part` in `color`, per copy `key`. */
 export interface CountedAs {
   key: string;
   part: string;
@@ -57,11 +58,11 @@ export function flatten(doc: LdrDocument, root: ModelFile = mainFile(doc)): Flat
     return p;
   };
 
-  // What each path subfile counts as (null: its pieces count as they are).
+  // What each path or pose subfile counts as (null: its pieces count as they are).
   const counts = new Map<string, string | null>();
   const countOf = (f: ModelFile) => {
     let c = counts.get(f.key);
-    if (c === undefined) counts.set(f.key, (c = isPathFile(f) ? countedPart(f) : null));
+    if (c === undefined) counts.set(f.key, (c = isPathFile(f) ? countedPart(f) : posedAs(f)));
     return c;
   };
 
@@ -102,4 +103,10 @@ export function flatten(doc: LdrDocument, root: ModelFile = mainFile(doc)): Flat
     placements.push({ key: "root", top: 0, part: root.key, color: DEFAULT_COLOR, m: IDENTITY.slice() });
   } else walk(root, IDENTITY, DEFAULT_COLOR, "", 0, 0, undefined);
   return { placements, embedded };
+}
+
+/** The part a pose subfile counts as (its POSE line's), or null if it isn't one. */
+function posedAs(file: ModelFile): string | null {
+  const pose = readPose(file);
+  return pose ? normaliseName(pose.part) : null;
 }
