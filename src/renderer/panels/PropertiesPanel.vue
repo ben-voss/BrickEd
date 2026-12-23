@@ -220,6 +220,13 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
               >
                 {{ q.label }}
               </button>
+              <button
+                data-testid="flex-flip"
+                title="Bend it the other way: mirrored across its start (its start stays as it is)"
+                @click="store.editor?.flipFlexPart()"
+              >
+                Flip
+              </button>
             </div>
           </template>
         </div>

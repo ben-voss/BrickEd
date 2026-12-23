@@ -6,7 +6,8 @@
  * Quick shapes for a flexible part: straight, an arc of radius R, a U-turn
  * and an S-bend, each as long as the part. Its start stays as it is; the
  * shape is laid out from there, the way it goes (its −Y), bending towards
- * its X (turn the start about the way it goes to bend another way). Stored
+ * its X (turn the start about the way it goes to bend another way, or flip
+ * it: see flipped). Stored
  * as ordinary points (see ldcadPath.ts): where straight runs and arcs meet,
  * and along each arc at most a quarter turn apart; the automatic curve
  * (autoCurve.ts) joins them.
@@ -17,7 +18,7 @@
 
 import type { Mat } from "../document/Document";
 import { frameMat, positionOf, type V3 } from "./curve";
-import type { PathPoint } from "./ldcadPath";
+import { formatMm, setParam, type PathPoint } from "./ldcadPath";
 
 export type QuickShape = "straight" | "arc" | "u-turn" | "s-bend";
 
@@ -118,3 +119,41 @@ const tidy = (v: number) => {
   const r = Math.round(v * 1e4) / 1e4;
   return Object.is(r, -0) ? 0 : r;
 };
+
+/**
+ * The path's points mirrored across its start: across the plane through the
+ * first point that holds the way it goes and its Z, so every bend goes the
+ * other way (an arc to the left one to the right). The first point is as it
+ * was; the others' frames are mirrored (their X kept on the side the
+ * first's is, so it rolls on as before), a circle point's circle mirrored
+ * too. The twist, if any, should be turned the other way
+ * too (see Editor.flipFlexPart).
+ */
+export function flipped(points: readonly PathPoint[]): PathPoint[] {
+  if (points.length < 2) return points.slice();
+  const first = points[0];
+  const o = positionOf(first.m);
+  const n: V3 = [first.m[0], first.m[3], first.m[6]];
+  const l = Math.hypot(...n) || 1;
+  const x0: V3 = [n[0] / l, n[1] / l, n[2] / l];
+  const mirror = (v: V3): V3 => {
+    const d = v[0] * x0[0] + v[1] * x0[1] + v[2] * x0[2];
+    return [v[0] - 2 * d * x0[0], v[1] - 2 * d * x0[1], v[2] - 2 * d * x0[2]];
+  };
+  return points.map((p, i): PathPoint => {
+    if (i === 0) return p;
+    const at = positionOf(p.m);
+    const q = mirror([at[0] - o[0], at[1] - o[1], at[2] - o[2]]);
+    const t = mirror([-p.m[1], -p.m[4], -p.m[7]]);
+    const x = mirror([p.m[0], p.m[3], p.m[6]]).map((v) => -v) as V3;
+    const m = frameMat([o[0] + q[0], o[1] + q[1], o[2] + q[2]], t, x).map(tidy);
+    if (!p.circle) return { ...p, m };
+    // Mirrored, it goes round the other way about the mirrored normal: about its new Z (xy) that is the other
+    // way; its new X (zy: the normal is −X) is against the mirrored normal, so there it is the same way.
+    const circle = { ...p.circle, cw: p.circle.plane === "xy" ? !p.circle.cw : p.circle.cw };
+    const meta = { cmd: p.meta.cmd, params: p.meta.params.map(([k, v]) => [k, v] as [string, string]) };
+    setParam(meta, "cirDir", `${circle.plane}${circle.cw ? "CW" : "CCW"}`);
+    setParam(meta, "cirR", formatMm(circle.r));
+    return { ...p, m, meta, circle };
+  });
+}

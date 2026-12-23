@@ -21,7 +21,7 @@ import {
 } from "@core/flex/attach";
 import { drooped, hang } from "@core/flex/hang";
 import { boxesOf, pushOut, pushedOut } from "@core/flex/avoid";
-import { quickShape } from "@core/flex/shapes";
+import { flipped, quickShape } from "@core/flex/shapes";
 import { flexKindOf, type FlexKind } from "@core/flex/families";
 import { regenerate, withPoint } from "@core/flex/generate";
 import {
@@ -900,4 +900,43 @@ describe("quick shapes", () => {
     const turned = Math.acos(Math.max(-1, Math.min(1, a.t[0] * b.t[0] + a.t[1] * b.t[1] + a.t[2] * b.t[2])));
     expect(turned).toBeCloseTo(2, 1);
   });
+
+  it("flipped: mirrored across its start, so it bends the other way; its start as it was", () => {
+    const arc = quickShape([start, far], "arc", (Math.PI / 2) * 40, 40) as PathPoint[];
+    expect(ends(arc)).toEqual({ p: [40, -40, 0], t: [1, 0, 0] });
+    const flip = flipped(arc);
+    expect(flip[0]).toBe(start);
+    expect(ends(flip)).toEqual({ p: [-40, -40, 0], t: [-1, 0, 0] });
+    // Flipped twice: as it was.
+    flipped(flip).forEach((p, i) => expect(close(p.m, arc[i].m, 1e-3)).toBe(true));
+  });
+
+  for (const plane of ["xy", "zy"] as const)
+    it(`flipped, a circle point (${plane}) is mirrored with the rest: the whole curve is the mirror of the old`, () => {
+      // From the origin going −Y, round a circle point off to the side, on to an end.
+      const centre = {
+        meta: {
+          cmd: "PATH_POINT",
+          params: [
+            ["type", "circle"],
+            ["cirR", "20"],
+            ["cirDir", `${plane}CW`],
+          ] as [string, string][],
+        },
+        m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 30, -60, 10],
+        prev: 0,
+        next: 0,
+        circle: { r: 20, plane, cw: true },
+      };
+      const end = { ...start, m: frameMat([0, -120, 0], [0, -1, 0], [1, 0, 0]), prev: 20 };
+      const pts = [{ ...start, prev: 20, next: 20 }, centre, end];
+      const a = new PathCurve(pts);
+      const b = new PathCurve(flipped(pts));
+      expect(b.length).toBeCloseTo(a.length, 3);
+      for (let k = 0; k <= 20; k++) {
+        const p = a.sample((a.length * k) / 20).p;
+        const q = b.sample((b.length * k) / 20).p;
+        expect(close(q, [-p[0], p[1], p[2]], 1e-2)).toBe(true);
+      }
+    });
 });

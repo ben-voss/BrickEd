@@ -106,7 +106,7 @@ import { asCirclePoint, asPlainPoint, circlePoint, isLooped, PULLEY_RADIUS, with
 const CIRCLE_RADIUS = 20;
 import type { V3 } from "@core/flex/curve";
 import { boxesOf, pushedOut, type Obb } from "@core/flex/avoid";
-import { quickShape, type QuickShape } from "@core/flex/shapes";
+import { flipped, quickShape, type QuickShape } from "@core/flex/shapes";
 import { getParam, matrixParam, readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
@@ -2230,6 +2230,33 @@ export class Editor {
       attachmentsOf(flex.file).filter((a) => a.end === "start"),
     );
     this.apply(new ReplaceFileLines("Shape", flex.file.key, reshape(file, points, {}, this.flexCandidates(), length)));
+    return true;
+  }
+
+  /**
+   * Flips the selected flexible part: mirrored across its start (see
+   * core/flex/shapes.ts flipped), so it bends the other way, its twist the
+   * other way too; as long as it was. Its start stays on what it is on; its
+   * other points come off. One undo step. False, saying why, if it can't be
+   * (a belt: it goes where its pulleys are).
+   */
+  flipFlexPart(): boolean {
+    const flex = this.selectedFlexible();
+    const path = flex ? readPath(flex.file) : null;
+    if (!flex || !path || path.points.length < 2) return false;
+    if (isLooped(path.content)) {
+      this.onBlocked("Not flipped: a belt goes where its pulleys are.");
+      return false;
+    }
+    this.pathPoint = null;
+    const kept = withAttachments(
+      flex.file,
+      attachmentsOf(flex.file).filter((a) => a.end === "start"),
+    );
+    const file = kindOfPath(path) ? withTwist(kept, -twistOf(path)) : kept;
+    const status = flexStatus(flex.file);
+    const length = status ? (status.target ?? status.length) : undefined;
+    this.apply(new ReplaceFileLines("Flip", flex.file.key, reshape(file, flipped(path.points), {}, this.flexCandidates(), length)));
     return true;
   }
 

@@ -638,7 +638,7 @@ test("a cable hung over a brick rests on it, its length kept; Push Out leaves a 
   expect(errors).toEqual([]);
 });
 
-test("a hose laid out with Properties' quick shapes: an arc of the radius given, then an S-bend; its length kept, one undo step each", async ({
+test("a hose laid out with Properties' quick shapes: an arc of the radius given, then an S-bend, then flipped; its length kept, one undo step each", async ({
   page,
 }) => {
   const errors = await openModel(page, "pyramid4");
@@ -678,6 +678,14 @@ test("a hose laid out with Properties' quick shapes: an arc of the radius given,
   await editor(page, `e.undo()`);
   now = await points();
   expect(offset(now.at(-1)!)).toEqual([Math.round(40 * Math.sin(2)), Math.round(40 * (1 - Math.cos(2)))]);
+
+  // Flipped: the arc bends the other way, its start as it was, as long as it was.
+  await page.getByTestId("flex-flip").click();
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Flip");
+  now = await points();
+  expect(now[0]).toEqual(s0);
+  expect(offset(now.at(-1)!)).toEqual([Math.round(40 * Math.sin(2)), -Math.round(40 * (1 - Math.cos(2)))]);
+  await expect(page.getByTestId("flex-status")).toContainText("Path 80 LDU long; the part is 80 LDU.");
   expect(errors).toEqual([]);
 });
 
