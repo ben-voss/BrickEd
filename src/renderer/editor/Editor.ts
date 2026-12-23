@@ -274,14 +274,14 @@ export class Editor {
     /** Where it is shown now (the context's space). */
     shown: Mat;
     op: ReplaceFileLines | null;
-    /** An end onto a connector far off, drooping to it: rested on what's under it when let go. */
+    /** An end onto a connector far off (or a chain's, anywhere), drooping to it: rested on what's under it when let go. */
     droop?: {
       file: ModelFile;
       points: PathPoint[];
       length: number;
       down: V3;
       end: "start" | "end";
-      on: PartRef;
+      on: PartRef | null;
       point: Mat;
       /** The path arching over what is between its ends, before it droops. */
       from: ModelFile;
@@ -1793,10 +1793,11 @@ export class Editor {
       const points = withPoint(edit.points, edit.index, point);
       const end = edit.index === 0 ? "start" : edit.index === edit.points.length - 1 ? "end" : null;
       // Onto a connector far off: drooping to it, not arching (core/flex/hang.ts drooped); on release, resting on what's under it.
-      const droop = on && end ? this.droopOf(file, points) : null;
+      // A chain's end, wherever it goes: a chain hangs.
+      const droop = end && (on || readPath(file)?.turns) ? this.droopOf(file, points) : null;
       // The gentlest curve, arching over what is between: where it drops from when let go.
       const arch = { ...file, lines: reshape(file, points, {}, this.flexCandidates()) };
-      edit.droop = droop && end ? { ...droop, file, end, on: on!, point, from: arch } : null;
+      edit.droop = droop && end ? { ...droop, file, end, on, point, from: arch } : null;
       const fitted = droop ? { ...file, lines: reshape(file, droop.points, {}, this.flexCandidates(), droop.length) } : arch;
       // An end piece set on a stud as a plate is (socketOnStud): the end keeps the roll it was given.
       const shaped = keepRoll && end === "end" ? rolledTo(fitted, point) : fitted;
@@ -1811,8 +1812,10 @@ export class Editor {
   /**
    * A path of the flexible part being edited (`file`, of `points`) drooped
    * between its ends, if they are far apart and come up out of what they are
-   * on (core/flex/hang.ts drooped): its points, the length it is to be, and
-   * which way is down (its own space). Null if it arches as it is.
+   * on (core/flex/hang.ts drooped), or it is a chain (its links turning in
+   * turn: it hangs wherever its ends are, if they are closer than it is
+   * long): its points, the length it is to be, and which way is down (its
+   * own space). Null if it arches as it is.
    */
   private droopOf(file: ModelFile, points: readonly PathPoint[]): { points: PathPoint[]; length: number; down: V3 } | null {
     const ref = this.selectedFlexible()?.ref;
@@ -1820,7 +1823,8 @@ export class Editor {
     if (!ref || !status) return null;
     const toPart = compose(this.resolved().m, ref.m);
     const down: V3 = [toPart[3], toPart[4], toPart[5]];
-    const droop = drooped(points, status.kind.freeLength ? null : status.target, down);
+    const chain = !!readPath(file)?.turns;
+    const droop = drooped(points, status.kind.freeLength ? null : status.target, down, chain);
     return droop ? { ...droop, down } : null;
   }
 
@@ -2991,7 +2995,9 @@ const HOLE_ENDS: ReadonlySet<Connector> = new Set(["pinHole", "axleHole"]);
  *                       motors and battery boxes, end on, which BrickEd
  *                       doesn't know: nothing;
  *   Circuit Cubes       clips that plug into the cubes: nothing;
- *   23221               plain rings: nothing.
+ *   23221               plain rings: nothing;
+ *   minifig chains      end links that clip onto a bar or into a minifig's
+ *                       hand, which BrickEd has no connectors for: nothing.
  */
 const CABLE_ENDS: ReadonlyMap<string, ReadonlySet<Connector>> = new Map([
   ["links:40002k02.dat", new Set<Connector>(["pinHole"])],
@@ -2999,6 +3005,8 @@ const CABLE_ENDS: ReadonlyMap<string, ReadonlySet<Connector>> = new Map([
   ["links:932.dat", NO_CONNECTORS],
   ["links:t1059k02.dat", NO_CONNECTORS],
   ["links:23221k01.dat", NO_CONNECTORS],
+  ["links:30104k02.dat", NO_CONNECTORS],
+  ["links:60169k02.dat", NO_CONNECTORS],
 ]);
 
 /**

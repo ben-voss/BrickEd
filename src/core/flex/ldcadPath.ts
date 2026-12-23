@@ -176,11 +176,21 @@ export interface FlexPath {
    * null if there is none (the points' own rolls are kept).
    */
   twist: number | null;
+  /**
+   * BrickEd's link turns (its `0 !BRICKED LINK_TURNS [ori=…] [ori=…] …`
+   * line), or null: the turns a skin's links take in turn, in place of its
+   * donOri (a minifig chain's links, each a quarter turn from the last).
+   */
+  turns: Mat[] | null;
 }
 
 const BRICKED_FAMILY = /^0\s+!BRICKED\s+FLEX\b.*\[family=([^\]]*)\]/i;
 const BRICKED_FILL = /^0\s+!BRICKED\s+FLEX_FILL\b(.*)$/i;
 const BRICKED_TWIST = /^0\s+!BRICKED\s+TWIST\b.*\[deg=([^\]]*)\]/i;
+const BRICKED_TURNS = /^0\s+!BRICKED\s+LINK_TURNS\b(.*)$/i;
+
+/** A `0 !BRICKED LINK_TURNS` line for links turned in turn. */
+export const formatTurns = (turns: readonly Mat[]) => `0 !BRICKED LINK_TURNS${turns.map((t) => ` [ori=${formatOri(t)}]`).join("")}`;
 
 /** The twist as a path's curve takes it (radians), or undefined if the path has none. */
 export const twistRadians = (path: FlexPath): number | undefined => (path.twist === null ? undefined : (path.twist * Math.PI) / 180);
@@ -233,6 +243,7 @@ export function readPath(file: ModelFile): FlexPath | null {
     family: null,
     fill: null,
     twist: null,
+    turns: null,
   };
   for (let i = 0; i < file.lines.length; i++) {
     const line = file.lines[i];
@@ -245,6 +256,12 @@ export function readPath(file: ModelFile): FlexPath | null {
       if (fill) out.fill = { cmd: "FLEX_FILL", params: [...fill[1].matchAll(PARAM)].map((p) => [p[1].trim(), p[2].trim()]) };
       const twist = BRICKED_TWIST.exec(line.text.trim());
       if (twist && Number.isFinite(Number(twist[1]))) out.twist = Number(twist[1]);
+      const turns = BRICKED_TURNS.exec(line.text.trim());
+      if (turns) {
+        const meta: PathMeta = { cmd: "LINK_TURNS", params: [...turns[1].matchAll(PARAM)].map((p) => [p[1].trim(), p[2].trim()]) };
+        const oris = meta.params.map((_, k) => matrixParam({ cmd: meta.cmd, params: [meta.params[k]] }, "ori"));
+        if (oris.length && oris.every((o) => o)) out.turns = oris as Mat[];
+      }
       continue;
     }
     if (meta.cmd === "GENERATED") {

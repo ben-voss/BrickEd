@@ -998,3 +998,57 @@ test("an electric cable's plug doesn't go on a stud (its pins go into a socket, 
   }
   expect(errors).toEqual([]);
 });
+
+test("a minifig chain is a flexible part, its links turning in turn; it hangs between its ends when one is moved", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("30104.dat", 0, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.selectionProperties().file`)).toBe("30104.dat");
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  expect(await editor(page, `e.selectionProperties().flex.kind.family`)).toBe("links:30104k02.dat");
+  const length = (await editor(page, `e.selectionProperties().flex.length`)) as number;
+  const file = `e.doc.files.find((f) => f.name === "30104-flex-1.ldr")`;
+  const lines = (pick: string) => editor(page, `${file}.lines.filter((l) => ${pick})`);
+  expect(await lines(`l.kind === "raw" && l.text.startsWith("0 !BRICKED LINK_TURNS")`)).toHaveLength(1);
+  expect(await lines(`l.kind === "ref" && l.file.toLowerCase() === "30104k02.dat"`)).toHaveLength(21);
+
+  // Seen from above (so an end slides level), its first end dragged to its middle: it hangs between its ends,
+  // points put between, its links below them.
+  await editor(page, `e.viewer.lookFrom(e.viewer.active.id, "top")`);
+  // (The view turns there over a moment: until its handle stays put.)
+  let was = "";
+  await expect
+    .poll(async () => {
+      const now = JSON.stringify(await editor(page, `e.viewer.pathHandleOnScreen(0)`));
+      const still = now === was && now !== "null";
+      was = now;
+      return still;
+    })
+    .toBe(true);
+  const middle = await editor(
+    page,
+    `(() => {
+      const r = e.doc.files[0].lines.find((l) => l.kind === "ref" && l.file === "30104-flex-1.ldr").m;
+      const p = [0, 1.5, 150];
+      const q = [0, 1, 2].map((i) => r[3 * i] * p[0] + r[3 * i + 1] * p[1] + r[3 * i + 2] * p[2] + r[9 + i]);
+      return e.viewer.modelPointOnScreen(q[0], q[1], q[2]);
+    })()`,
+  );
+  await drag(page, await editor(page, `e.viewer.pathHandleOnScreen(0)`), middle);
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  const got = await editor(
+    page,
+    `(() => {
+      const f = ${file};
+      const points = f.lines.filter((l) => l.kind === "raw" && l.text.includes("PATH_POINT"));
+      const links = f.lines.filter((l) => l.kind === "ref" && l.file.toLowerCase() === "30104k02.dat").map((l) => l.m[10]);
+      const ends = f.lines.filter((l) => l.kind === "ref" && l.file.toLowerCase() === "30104k01.dat").map((l) => l.m[10]);
+      return { points: points.length, low: Math.max(...links), ends };
+    })()`,
+  );
+  expect(got.points).toBeGreaterThan(2);
+  expect(got.low).toBeGreaterThan(Math.max(...got.ends) + 10);
+  expect(await editor(page, `e.selectionProperties().flex.length`)).toBeCloseTo(length, 0);
+  expect(await lines(`l.kind === "ref" && l.file.toLowerCase() === "30104k02.dat"`)).toHaveLength(21);
+  expect(errors).toEqual([]);
+});

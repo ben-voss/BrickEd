@@ -18,7 +18,9 @@
  *            none        at its own size (a ribbed hose's rings, a chain's
  *                        links), at the segment's start (refsStat) or its
  *                        middle (refsDyn; deform is drawn so too).
- *          donOri turns the donor so its Y runs along the path; donYSize is
+ *          donOri turns the donor so its Y runs along the path (BrickEd's
+ *          LINK_TURNS, if there is one, turns each rigid link in turn
+ *          instead: a chain's links); donYSize is
  *          its length along Y (a percentage of its own size, given by
  *          `donorSize`, or 1 LDU, as for the library's unit segments).
  *
@@ -126,7 +128,9 @@ export function generate(path: FlexPath, options: GenerateOptions = {}): { refs:
       continue;
     }
     const color = numberParam(skin, "donCol", 16);
-    const ori = matrixParam(skin, "donOri") ?? IDENTITY;
+    const donOri = matrixParam(skin, "donOri") ?? IDENTITY;
+    // Links turned in turn (a chain): each its turn, in place of donOri.
+    const turns = !path.turns || (getParam(skin, "donFinScale") ?? "fitDon2Seg").toLowerCase() === "fitdon2seg" ? null : path.turns;
     const { own, donY } = sizeOf(skin);
     const stretch = (getParam(skin, "donFinScale") ?? "fitDon2Seg").toLowerCase() === "fitdon2seg";
     const place = (getParam(skin, "donPlace") ?? "refsDyn").toLowerCase();
@@ -155,6 +159,7 @@ export function generate(path: FlexPath, options: GenerateOptions = {}): { refs:
         yScale = donY / own;
       }
       // Donor space -> centred -> turned (donOri) -> stretched -> offset -> the path's frame.
+      const ori = turns ? turns[k % turns.length] : donOri;
       let m = compose(ori, translateY(-centreY));
       m = compose(stretchY(yScale), m);
       m = compose(translateY(yOfs), m);

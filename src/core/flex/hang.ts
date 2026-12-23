@@ -125,8 +125,20 @@ const SLACK_MIN = 40;
  * (see hang), `length` long (a fixed-length part's), or for tubing cut to
  * length (null) a little longer than the distance between its ends; and
  * that length. Null if it isn't such a path, or it can't droop (taut).
+ * `always` (a chain, which can't hold an arch): hung however near its ends
+ * are and however they face, and with points between them too (they are
+ * replaced).
  */
-export function drooped(points: readonly PathPoint[], length: number | null, down: V3): { points: PathPoint[]; length: number } | null {
+export function drooped(
+  points: readonly PathPoint[],
+  length: number | null,
+  down: V3,
+  always = false,
+): { points: PathPoint[]; length: number } | null {
+  if (always && length !== null) {
+    const hung = hang(points, length, down);
+    return hung ? { points: hung, length } : null;
+  }
   if (points.length !== 2) return null;
   const g = unit(down);
   const up = scale(g, -1);

@@ -715,6 +715,17 @@ describe("hanging", () => {
     expect(drooped([up, end([100, 0, 0]), into(200)], null, DOWN)).toBeNull();
   });
 
+  it("a chain (always) droops however near its ends are and however they face, points between replaced; not taut", () => {
+    const side = { meta: { cmd: "PATH_POINT", params: [] }, m: frameMat([0, 0, 0], [1, 0, 0], [0, 0, 1]), prev: 10, next: 10 };
+    const at = (x: number) => ({ ...side, m: frameMat([x, 0, 0], [1, 0, 0], [0, 0, 1]) });
+    const d = drooped([side, end([20, 0, 0]), at(60)], 120, DOWN, true)!;
+    expect(d.length).toBe(120);
+    expect(d.points[0]).toBe(side);
+    expect(d.points.length).toBeGreaterThan(3);
+    expect(Math.max(...d.points.map((p) => p.m[10]))).toBeGreaterThan(20);
+    expect(drooped([side, at(120)], 120, DOWN, true)).toBeNull();
+  });
+
   it("can't when its ends are as far apart as it is long", () => {
     expect(hang([end([0, 0, 0]), end([100, 0, 0])], 100, DOWN)).toBeNull();
   });

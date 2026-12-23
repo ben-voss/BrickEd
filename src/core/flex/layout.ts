@@ -26,7 +26,7 @@ import { compose, inverse } from "../ldraw/matrix";
 import { frameMat, type V3 } from "./curve";
 import { CONTENT, type FlexKind } from "./families";
 import { regenerate, type GenerateOptions } from "./generate";
-import { formatFill, formatMeta, formatMm, formatOri, formatPosOri, num, type PathMeta, type PathPoint } from "./ldcadPath";
+import { formatFill, formatMeta, formatTurns, formatMm, formatOri, formatPosOri, num, type PathMeta, type PathPoint } from "./ldcadPath";
 
 /** How a library part made of links lies, in its own space. */
 export interface LinkLayout {
@@ -64,12 +64,19 @@ export interface LinkLayout {
   /** How far the path goes on past the links at each end, to an end section on its line (a split run only; else 0). */
   startExtra: number;
   endExtra: number;
+  /**
+   * The turns the links take in turn, or null (all as `ori`): a minifig
+   * chain's links each a quarter turn from the last (two or four turns,
+   * repeating), the first `ori`.
+   */
+  turns: Mat[] | null;
 }
 
 /**
  * Library parts that may be made of links (by description): only these are
  * read for a layout, so a plate with a row of studs isn't taken for a hose.
- * Besides the hoses, strings, flexible axles and cables: electric cables
+ * Besides the hoses, strings, flexible axles and cables: the minifig chains
+ * ("Minifig Chain 17L …", their links turning in turn); electric cables
  * with a plug at each end (9V, 12V/4.5V, NXT: "Electric Cable White with
  * Plugs …", "… NXT Cable Black with RJ12 Style Plugs"), the thick fibre
  * optics cables, Circuit Cubes cables and the hose 23221 ("Hose 3 x 32 x
@@ -78,7 +85,7 @@ export interface LinkLayout {
  * shapes; nor a plug on its own ("Electric Plug … with Cable End").
  */
 export const LINK_PART_NAMES =
-  /ribbed hose|string braided|hose flexible|axle flexible|cable flexible|cable \w+ with (rj12 style )?plugs|fiber optics cable thick|circuit cubes cable|\bhose\s+\d+\s+x\s+\d+\s+x/i;
+  /ribbed hose|string braided|hose flexible|axle flexible|cable flexible|minifig chain\s+\d+l\b|cable \w+ with (rj12 style )?plugs|fiber optics cable thick|circuit cubes cable|\bhose\s+\d+\s+x\s+\d+\s+x/i;
 
 /** The path's length: from end to end (the run's, and for a split run its end sections' too). */
 export const layoutLength = (l: LinkLayout) => Math.round(len(sub(pos(l.end), pos(l.start))) * 1e6) / 1e6;
@@ -107,10 +114,56 @@ const TILE_STEP = 4;
  * long stretched piece (a cable) between its ends.
  */
 export function analyseLinks(part: string, description: string, refs: readonly Ref[]): LinkLayout | null {
-  return runLayout(part, description, refs) ?? stretchedLayout(part, description, refs);
+  return turningLayout(part, description, refs) ?? runLayout(part, description, refs) ?? stretchedLayout(part, description, refs);
 }
 
-/** A run of identical links evenly spaced in a line, and a filler between them if there is one. */
+/** A link's turn, to 4 decimals, as a key. */
+const turnKey = (m: Mat) =>
+  m
+    .slice(0, 9)
+    .map((v) => Math.round(v * 1e4) || 0)
+    .join(" ");
+/** The most turns a run's links take in turn. */
+const MAX_TURNS = 4;
+
+/**
+ * A run whose links turn in turn (a minifig chain: each a quarter turn from
+ * the last), or null: a part's links of one part and colour, evenly spaced
+ * in a line, their turns repeating every two to four links (at least once
+ * round). Read as a run of links all turned as the first (runLayout), then
+ * given their turns.
+ */
+function turningLayout(part: string, description: string, refs: readonly Ref[]): LinkLayout | null {
+  const groups = new Map<string, Ref[]>();
+  for (const r of refs) {
+    const key = `${normaliseName(r.file)} ${r.color}`;
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  let best: { run: Ref[]; period: number } | null = null;
+  for (const group of groups.values()) {
+    if (group.length <= MIN_LINKS || (best && group.length <= best.run.length)) continue;
+    const even = evenRun(group);
+    if (!even) continue;
+    const run = group.slice().sort((a, b) => dot(pos(a.m), even.u) - dot(pos(b.m), even.u));
+    const keys = run.map((r) => turnKey(r.m));
+    if (new Set(keys).size < 2) continue;
+    let period = 0;
+    for (let p = 2; p <= MAX_TURNS && p < keys.length && !period; p++) if (keys.every((k, i) => k === keys[i % p])) period = p;
+    if (period) best = { run, period };
+  }
+  if (!best) return null;
+  const { run, period } = best;
+  const first = run[0].m;
+  const inRun = new Set<Ref>(run);
+  const same = refs.map((r) => (inRun.has(r) ? { ...r, m: [...first.slice(0, 9), ...r.m.slice(9)] } : r));
+  const l = runLayout(part, description, same);
+  if (!l || l.tile || l.split || l.fill || l.count !== run.length) return null;
+  const rot = (m: Mat) => [...m.slice(0, 9), 0, 0, 0];
+  const from = inverse(rot(l.start));
+  const turns = run.slice(0, period).map((r) => compose(from, rot(r.m)).map((v) => Math.round(v * 1e6) / 1e6 || 0));
+  return { ...l, turns };
+}
+
 /**
  * A part's references with its tube put in place of the reference to it:
  * for a part drawn as ends and a subpart that is the run of links (a hose
@@ -135,6 +188,7 @@ export function withTubeExpanded(refs: readonly Ref[], subRefs: ReadonlyMap<stri
   return refs.flatMap((r) => (r === ref ? placed : [r]));
 }
 
+/** A run of identical links evenly spaced in a line, and a filler between them if there is one. */
 function runLayout(part: string, description: string, refs: readonly Ref[]): LinkLayout | null {
   // Group by part, colour and turn (to 4 decimals).
   const groups = new Map<string, Ref[]>();
@@ -228,6 +282,7 @@ function runLayout(part: string, description: string, refs: readonly Ref[]): Lin
     split,
     startExtra,
     endExtra,
+    turns: null,
   };
 }
 
@@ -290,6 +345,7 @@ function stretchedLayout(part: string, description: string, refs: readonly Ref[]
     split: null,
     startExtra: 0,
     endExtra: 0,
+    turns: null,
   };
 }
 
@@ -439,6 +495,7 @@ export function pathFileFromLayout(l: LinkLayout, name: string, options: Generat
       raw("0 !KEYWORDS flexible"),
       raw(familyLine(kind.family)),
       raw(formatMeta(CONTENT)),
+      ...(l.turns ? [raw(formatTurns(l.turns))] : []),
       ...skinsOf(l).map((s) => raw(formatMeta(s))),
       ...(l.fill
         ? [
