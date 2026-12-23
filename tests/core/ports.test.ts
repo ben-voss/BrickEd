@@ -128,10 +128,36 @@ describe("nozzles from round primitives", () => {
     expect(n.map((p) => [p.m[9], p.m[10], p.m[11], p.m[4]])).toEqual([[0, 0, 0, -1]]);
   });
 
+  it("a cylinder whose lip a torus rounds off: its tip that end (the distribution block's outlets)", () => {
+    // Along +Y: a cylinder of radius 4 from 0 to 13, a torus (major 3, minor 1: as wide as it) at its end.
+    const torus = { name: "t04o3333.dat", m: [3, 0, 0, 0, 3, 0, 0, 0, 3, 0, 13, 0] };
+    const n = nozzlesOf([at("4-4cyli.dat", 0, 4, 13), torus]);
+    expect(n.map((p) => [p.m[9], p.m[10], p.m[11], p.m[4]])).toEqual([[0, 0, 0, -1]]);
+    // The torus at its other end: pointing the other way, from 13.
+    const other = nozzlesOf([at("4-4cyli.dat", 0, 4, 13), { ...torus, m: [3, 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0] }]);
+    expect(other.map((p) => [p.m[9], p.m[10], p.m[11], p.m[4]])).toEqual([[0, 13, 0, 1]]);
+    // A torus narrower than the cylinder (a bead round it, not its lip): none.
+    expect(nozzlesOf([at("4-4cyli.dat", 0, 4, 13), { ...torus, m: [2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 13, 0] }])).toEqual([]);
+  });
+
   it("ignore a cone too big for a nozzle, and a bore inside one", () => {
     expect(nozzlesOf([at("4-4con3.dat", 0, 2, 1)])).toEqual([]);
     const n = nozzlesOf([at("4-4cyli.dat", 0, 2, 10), at("4-4con3.dat", 10, 1, 1)]);
     expect(n[0].m[10]).toBe(10); // the bore (radius 2) isn't the nozzle's outside
+  });
+});
+
+describe("a distribution block's outlets", async () => {
+  const ports = await portsOf(["4692c01.dat"]);
+  it("4692c01: its three outlets (cylinders with rounded lips), where a tube pushed on stops, pointing out (-Z)", () => {
+    const nozzles = ports.get("4692c01.dat")!.filter((p) => p.kind === "nozzle");
+    const shown = (p: Port) => [p.m[9], p.m[10], p.m[11]].map((v) => Math.round(v * 100) / 100 + 0);
+    expect(nozzles.map(shown).sort((a, b) => a[0] - b[0])).toEqual([
+      [-20, 10, -18],
+      [0, 10, -18],
+      [20, 10, -18],
+    ]);
+    expect(nozzles.every((p) => p.m[7] > 0.999)).toBe(true); // its -Y is -Z
   });
 });
 

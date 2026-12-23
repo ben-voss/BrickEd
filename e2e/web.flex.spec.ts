@@ -20,6 +20,12 @@ const pointLines = (page: Page) =>
     `e.doc.files.find((f) => f.name.includes("-flex-")).lines.filter((l) => l.kind === "raw" && l.text.includes("PATH_POINT")).map((l) => l.text)`,
   );
 
+/** Whether the page has opened what it was given (its overlay gone) and drawn it. (A function, not a string: the page's CSP refuses eval.) */
+const synced = () => {
+  const w = window as unknown as { brickedStore?: { editor?: { lastSync?: unknown } } };
+  return !document.querySelector(".overlay") && !!w.brickedStore?.editor?.lastSync;
+};
+
 async function drag(page: Page, from: Point, to: Point) {
   await page.mouse.move(from.clientX, from.clientY);
   await page.mouse.down();
@@ -419,7 +425,7 @@ test("a rubber band round two circle points: a pulley moved, the band goes round
   await (await chooser).setFiles({ name: "belt.mpd", mimeType: "text/plain", buffer: Buffer.from(BAND) });
   await expect.poll(() => editor(page, `e.doc.files.map((f) => f.name).join(" ")`)).toBe("main.ldr band-1.ldr");
   // Loaded (its parts' geometry), so it takes the pointer.
-  await page.waitForFunction(`!document.querySelector(".overlay") && !!window.brickedStore.editor.lastSync`);
+  await page.waitForFunction(synced);
   const pieces = () => editor(page, `e.doc.files[1].lines.filter((l) => l.kind === "ref").length`);
   expect(await pieces()).toBe(0); // as written: none generated
 
@@ -440,38 +446,39 @@ test("a rubber band round two circle points: a pulley moved, the band goes round
   expect(errors).toEqual([]);
 });
 
-test("a tube's end dragged over a pneumatic valve goes onto the nozzle nearest the pointer", async ({ page }) => {
-  const errors = await openModel(page, "pyramid4");
-  const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("menuitem", { name: "File" }).click();
-  await page.getByRole("menuitem", { name: "Open…" }).click();
-  const valve = "1 7 0 0 0 1 0 0 0 1 0 0 0 1 4694c01-f1.dat\n";
-  await (await chooser).setFiles({ name: "valve.ldr", mimeType: "text/plain", buffer: Buffer.from(valve) });
-  await expect.poll(() => editor(page, `e.doc.files[0].lines.filter((l) => l.kind === "ref").length`)).toBe(1);
-  await page.waitForFunction(`!document.querySelector(".overlay") && !!window.brickedStore.editor.lastSync`);
-  // The valve's nozzles (part space = model space here: it is at the origin, unturned).
-  const nozzles = (await editor(
-    page,
-    `e.viewer.partPorts("4694c01-f1.dat").filter((p) => p.kind === "nozzle").map((p) => p.m)`,
-  )) as number[][];
-  expect(nozzles.length).toBe(3);
+for (const [part, what] of [
+  ["4694c01-f1.dat", "a pneumatic valve"],
+  ["4692c01.dat", "a distribution block (its outlets' lips rounded off)"],
+])
+  test(`a tube's end dragged over ${what} goes onto the nozzle nearest the pointer`, async ({ page }) => {
+    const errors = await openModel(page, "pyramid4");
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: "File" }).click();
+    await page.getByRole("menuitem", { name: "Open…" }).click();
+    const valve = `1 7 0 0 0 1 0 0 0 1 0 0 0 1 ${part}\n`;
+    await (await chooser).setFiles({ name: "valve.ldr", mimeType: "text/plain", buffer: Buffer.from(valve) });
+    await expect.poll(() => editor(page, `e.doc.files[0].lines.filter((l) => l.kind === "ref").length`)).toBe(1);
+    await page.waitForFunction(synced);
+    // The valve's nozzles (part space = model space here: it is at the origin, unturned).
+    const nozzles = (await editor(page, `e.viewer.partPorts("${part}").filter((p) => p.kind === "nozzle").map((p) => p.m)`)) as number[][];
+    expect(nozzles.length).toBe(3);
 
-  const box = (await page.locator(".viewport canvas").last().boundingBox())!;
-  await editor(page, `e.addPartAt("14653-f1.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.8})`);
-  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
-  const tube = (await editor(page, `e.selectedRefs()[0].m`)) as number[];
+    const box = (await page.locator(".viewport canvas").last().boundingBox())!;
+    await editor(page, `e.addPartAt("14653-f1.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.8})`);
+    await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+    const tube = (await editor(page, `e.selectedRefs()[0].m`)) as number[];
 
-  // Over the middle of the first nozzle (7 LDU out from where a tube stops on it).
-  const n = nozzles[0];
-  const over = (await editor(page, `e.viewer.modelPointOnScreen(${n[9] - n[1] * 7}, ${n[10] - n[4] * 7}, ${n[11] - n[7] * 7})`)) as Point;
-  await drag(page, (await editor(page, `e.viewer.pathHandleOnScreen(1)`)) as Point, over);
-  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
-  const end = placeOf((await pointLines(page))[1])
-    .split(" ")
-    .map(Number);
-  expect(end.slice(0, 3).map((v, k) => Math.round(v + tube[9 + k]))).toEqual([n[9], n[10], n[11]].map((v) => Math.round(v)));
-  expect(errors).toEqual([]);
-});
+    // Over the middle of the first nozzle (7 LDU out from where a tube stops on it).
+    const n = nozzles[0];
+    const over = (await editor(page, `e.viewer.modelPointOnScreen(${n[9] - n[1] * 7}, ${n[10] - n[4] * 7}, ${n[11] - n[7] * 7})`)) as Point;
+    await drag(page, (await editor(page, `e.viewer.pathHandleOnScreen(1)`)) as Point, over);
+    await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+    const end = placeOf((await pointLines(page))[1])
+      .split(" ")
+      .map(Number);
+    expect(end.slice(0, 3).map((v, k) => Math.round(v + tube[9 + k]))).toEqual([n[9], n[10], n[11]].map((v) => Math.round(v)));
+    expect(errors).toEqual([]);
+  });
 
 test("a tube's end put on a brick's stud stays on it when the brick is moved with the arrow keys; undone together", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
@@ -545,7 +552,7 @@ test("an LSynth hose is shown as LSynth made it: its constraints aren't drawn, l
   await page.getByRole("menuitem", { name: "Open…" }).click();
   await (await chooser).setFiles({ name: "hose.ldr", mimeType: "text/plain", buffer: Buffer.from(model) });
   await expect.poll(() => editor(page, `e.doc.files[0].name`)).toBe("hose.ldr");
-  await page.waitForFunction(`!document.querySelector(".overlay") && !!window.brickedStore.editor.lastSync`);
+  await page.waitForFunction(synced);
 
   expect(await editor(page, `e.lastSync.missing`)).toEqual([]);
   expect(await editor(page, `e.sync.placements.map((p) => p.part)`)).toEqual(["3001.dat", "3062b.dat", "3062b.dat", "3001.dat"]);

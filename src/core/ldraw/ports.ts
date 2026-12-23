@@ -18,8 +18,11 @@
  *             with no primitive of its own: a 4-4con3 cone of about a
  *             nozzle's radius (2.3 to 4.6 LDU: stepped outlets narrow) at its tip, behind which
  *             coaxial cylinders and cones of the same radius run back to
- *             the part. The port is where that run starts (a tube pushed
- *             on all the way), pointing out along it. Pneumatic parts only.
+ *             the part; or a cylinder of that radius whose lip is rounded
+ *             off by a torus (the distribution block 4692c01's outlets:
+ *             t04o3333 quarters, as wide as it, round its end). The port is
+ *             where that run starts (a tube pushed on all the way), pointing
+ *             out along it. Pneumatic parts only.
  */
 
 import { compose } from "./matrix";
@@ -43,8 +46,10 @@ const baseName = (name: string) =>
 
 const PIN_HOLE = /^peghole\d*\.dat$/;
 const AXLE_HOLE = /^(axlehole|axlehol4|axlehol5|axl[234]hole)\.dat$/;
-/** Round primitives a nozzle is drawn with. */
-const ROUND = /^4-4(cyli|con\d+)\.dat$/;
+/** Round primitives a nozzle is drawn with: cylinders, cones, and the tori that round off a lip. */
+const ROUND = /^(4-4(cyli|con\d+)|t\d\d[oiq]\d{4})\.dat$/;
+/** A torus primitive's name: its minor radius as a share of its major (tNNoRRRR: RRRR / 10000). */
+const TORUS = /^t\d\d[oiq](\d{4})\.dat$/;
 
 /**
  * The ports a type-1 line (as placed in part space: `m`) is, if any: a pin
@@ -106,24 +111,52 @@ const JOIN = 0.3;
  * space), as ports: see the module comment.
  */
 export function nozzlesOf(rounds: readonly { name: string; m: readonly number[] }[]): Port[] {
-  const shapes = rounds.map((r) => {
-    const n = baseName(r.name);
-    const sx = len(col(r.m, 0));
-    const sz = len(col(r.m, 2));
-    const yv = col(r.m, 1);
-    const cone = /con(\d+)/.exec(n);
-    // A cylinder's radius is its scale; a cone N's runs from N + 1 (at y 0) to N (at y 1), times it.
-    const radii = cone ? [(Number(cone[1]) + 1) * sx, Number(cone[1]) * sx] : [sx, sx];
-    const start: V3 = [r.m[9], r.m[10], r.m[11]];
-    return { tip: cone?.[1] === "3", round: Math.abs(sx - sz) < 0.01, radii, start, end: add(start, yv), axis: unit(yv) };
+  // A torus: its centre, axis (its Y) and outer radius (major plus minor), and how far it reaches along its axis (minor).
+  const tori = rounds.flatMap((r) => {
+    const t = TORUS.exec(baseName(r.name));
+    if (!t) return [];
+    const major = len(col(r.m, 0));
+    const minor = (major * Number(t[1])) / 10000;
+    return [{ c: [r.m[9], r.m[10], r.m[11]] as V3, axis: unit(col(r.m, 1)), outer: major + minor, minor }];
   });
+  const shapes = rounds
+    .filter((r) => !TORUS.test(baseName(r.name)))
+    .map((r) => {
+      const n = baseName(r.name);
+      const sx = len(col(r.m, 0));
+      const sz = len(col(r.m, 2));
+      const yv = col(r.m, 1);
+      const cone = /con(\d+)/.exec(n);
+      // A cylinder's radius is its scale; a cone N's runs from N + 1 (at y 0) to N (at y 1), times it.
+      const radii = cone ? [(Number(cone[1]) + 1) * sx, Number(cone[1]) * sx] : [sx, sx];
+      const start: V3 = [r.m[9], r.m[10], r.m[11]];
+      return { tip: cone?.[1] === "3", round: Math.abs(sx - sz) < 0.01, radii, start, end: add(start, yv), axis: unit(yv) };
+    });
   const fits = (s: (typeof shapes)[number]) => s.round && s.radii.every((r) => r >= NOZZLE_MIN && r <= NOZZLE_MAX);
+  /** Where the tip of a cylinder rounded off by a torus is: the cylinder and its end there, or null. */
+  const roundedEnd = (s: (typeof shapes)[number]) => {
+    if (s.tip || s.radii[0] !== s.radii[1] || !fits(s)) return null;
+    for (const t of tori) {
+      if (Math.abs(Math.abs(dot(t.axis, s.axis)) - 1) > 1e-3 || Math.abs(t.outer - s.radii[0]) > JOIN) continue;
+      for (const [e, other] of [
+        [s.end, s.start],
+        [s.start, s.end],
+      ]) {
+        const d = sub(e, t.c);
+        const along = dot(d, s.axis);
+        if (Math.abs(along) <= t.minor + JOIN && len(sub(d, scale(s.axis, along))) < JOIN) return { e, other };
+      }
+    }
+    return null;
+  };
   const out: Port[] = [];
   for (const tip of shapes) {
-    // The tip: a cone narrowing outwards (4 to 3 at a nozzle's size).
-    if (!tip.tip || !fits(tip)) continue;
-    const a = tip.axis;
-    let base = tip.start;
+    // The tip: a cone narrowing outwards (4 to 3 at a nozzle's size), or a cylinder with a rounded lip.
+    const rounded = roundedEnd(tip);
+    if (!(tip.tip && fits(tip)) && !rounded) continue;
+    // (Pointing out: a cone from its wide end to its narrow; a rounded cylinder towards its lip.)
+    const a = rounded ? unit(sub(rounded.e, rounded.other)) : tip.axis;
+    let base = rounded ? rounded.other : tip.start;
     const used = new Set([tip]);
     for (let step = 0; step < 8; step++) {
       const next = shapes.find((s) => {
