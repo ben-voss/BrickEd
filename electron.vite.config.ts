@@ -26,6 +26,9 @@ export default defineConfig({
     root: "src/renderer",
     resolve: { alias: aliases },
     plugins: [vue(), ldrawLibrary(devLibrary)],
+    // Libraries loaded on first use (glTF export's): bundled up front, so loading them doesn't make the
+    // dev server reload the page, or refuse them as outdated.
+    optimizeDeps: { include: ["three/addons/exporters/GLTFExporter.js"] },
     build: { target: "es2022", rollupOptions: { input: "src/renderer/index.html" } },
     worker: { format: "es" },
   },

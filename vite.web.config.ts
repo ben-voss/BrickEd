@@ -18,9 +18,9 @@ export default defineConfig({
   resolve: { alias: aliases },
   plugins: [vue(), ldrawLibrary(library)],
   server: { port: 5180, strictPort: true },
-  // The reference harness's libraries (dev only, loaded on first use): bundled up front, so loading
-  // them doesn't make the dev server reload the page mid-run.
-  optimizeDeps: { include: ["three/webgpu", "three-gpu-pathtracer/webgpu"] },
+  // Libraries loaded on first use (the reference harness's, glTF export's): bundled up front, so loading
+  // them doesn't make the dev server reload the page, or refuse them as outdated, mid-run.
+  optimizeDeps: { include: ["three/webgpu", "three-gpu-pathtracer/webgpu", "three/addons/exporters/GLTFExporter.js"] },
   build: { target: "es2022", outDir: "../../out/web", emptyOutDir: true },
   worker: { format: "es" },
 });
