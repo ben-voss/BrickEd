@@ -13,7 +13,9 @@
  * (autoCurve.ts) joins them.
  *
  * (The library's "-f" parts of the kinds BrickEd shapes are the straight
- * pneumatic tubes it already uses: there are no pre-bent ones to take shapes from.)
+ * pneumatic tubes it already uses; the one pre-bent hose, the Flex-System
+ * "Curved R30" (76289-f1, unofficial), is a U-turn of radius 30, and is laid
+ * out as one: see FlexKind.shape.)
  */
 
 import type { Mat } from "../document/Document";

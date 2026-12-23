@@ -132,6 +132,38 @@ test("a hose dragged too far is too short: Properties offers the next length tha
   expect(errors).toEqual([]);
 });
 
+test("a pre-curved Flex-System hose (Curved R30) is flexible, laid out as the library part is; its end dragged on, still 140 LDU (within its margin)", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("76289-f1.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.75})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  expect(await editor(page, `e.selectionProperties().flex.kind.family`)).toBe("flexSystem");
+  await expect(page.getByTestId("flex-status")).toContainText("Path 140 LDU long; the part is 140 LDU.");
+  // Its ends where the library part has them: 60 LDU apart along X, side by side.
+  const ends = (await editor(
+    page,
+    `e.doc.files.find((f) => f.name === "76289-f1-flex-1.ldr").lines.filter((l) => l.kind === "ref" && l.file === "u9053.dat").map((l) => [l.m[9], l.m[10], l.m[11]])`,
+  )) as number[][];
+  expect(ends.map((p) => p.map((v) => Math.round(v * 1000) / 1000 + 0))).toEqual([
+    [-30, 0, 0],
+    [30, 0, 0],
+  ]);
+  await drag(page, await editor(page, `e.viewer.pathHandleOnScreen(1)`), {
+    clientX: box.x + box.width * 0.35,
+    clientY: box.y + box.height * 0.65,
+  });
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Move Point");
+  // (Within its length's margin, 2%: as a straight hose.)
+  await expect(page.getByTestId("flex-status")).toContainText("the part is 140 LDU.");
+  await expect(page.getByTestId("flex-too-short")).toHaveCount(0);
+  const length = (await editor(page, `e.selectionProperties().flex.length`)) as number;
+  expect(Math.abs(length - 140)).toBeLessThanOrEqual(140 * 0.02);
+  expect(await editor(page, `e.selectionProperties().file`)).toBe("76289-f1.dat");
+  expect(errors).toEqual([]);
+});
+
 test("double-click a selected tube to add a point; Delete takes it away", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   const box = (await page.locator(".viewport canvas").boundingBox())!;

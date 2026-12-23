@@ -16,6 +16,7 @@ import { CONTENT, capsFor, flexKindOf, lengthFor, skinFor, straightPoints, type 
 import { pathCurve, regenerate, type GenerateOptions } from "./generate";
 import { beltPoints, keptLength } from "./belt";
 import { attachedVias } from "./attach";
+import { quickShape } from "./shapes";
 import { formatMeta, getParam, parseMeta, readPath, unitParam, withTwist, type FlexPath, type PathMeta, type PathPoint } from "./ldcadPath";
 
 /** A new path subfile named `name` for `kind`, straight, as the library's part is. */
@@ -38,9 +39,23 @@ export function newPathFile(kind: FlexKind, name: string, options: GenerateOptio
   };
   // A belt: its loop round one circle point, no end pieces.
   if (kind.loop) return { ...header, lines: regenerate(header, beltPoints(kind.length), [], options) };
-  const points = straightPoints(kind);
+  const points = shapedPoints(kind);
   const caps = capsFor(kind, points[0].m, points[points.length - 1].m);
   return { ...header, lines: regenerate(header, points, caps, options) };
+}
+
+/**
+ * A new path's points: straight, as the library part runs; a pre-curved
+ * part's (FlexKind.shape) laid out as its shape from its first end.
+ */
+function shapedPoints(kind: FlexKind): PathPoint[] {
+  const straight = straightPoints(kind);
+  if (!kind.shape) return straight;
+  const { name, radius, out, toward } = kind.shape;
+  const first = { ...straight[0], m: frameMat(kind.from, out, toward) };
+  const shaped = quickShape([first, straight[1]], name, kind.length, radius);
+  // (Its handles chosen for its length, as a quick shape's are: see Editor.shapeFlexPart.)
+  return typeof shaped === "string" ? straight : fitCurve(shaped, kind.length).points;
 }
 
 /** A belt's content line: looped (its last point joins its first). */
@@ -227,7 +242,8 @@ export function shortestReaching(candidates: readonly Candidate[], family: FlexF
   let best: { c: Candidate; length: number } | null = null;
   for (const c of candidates) {
     const kind = flexKindOf(c.part, c.description);
-    if (!kind || kind.family !== family || kind.freeLength || kind.length < needed) continue;
+    // (Not a pre-curved one: the straight hose of its length is the one to offer.)
+    if (!kind || kind.family !== family || kind.freeLength || kind.shape || kind.length < needed) continue;
     if (!best || kind.length < best.length) best = { c, length: kind.length };
   }
   return best?.c ?? null;

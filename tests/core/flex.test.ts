@@ -216,6 +216,39 @@ describe("flexible parts made straight, as the library's own", () => {
     ).toBe(true);
   });
 
+  // The library's 76289-f1.dat (unofficial): ends at x = -30 and 30, legs of 22.876 going -Z, a half circle of radius 30
+  // round (0, 0, -22.876) between: 140 LDU of the straight 7L hose, bent.
+  it("a pre-curved Flex-System hose (Curved R30): laid out as the library part is, a U-turn, as long as the straight one", () => {
+    const k = kind("76289-f1", "Technic Flex-System Hose  7L (140LDU) - Curved R30");
+    expect(k).toMatchObject({ family: "flexSystem", length: 140, freeLength: false });
+    const f = newPathFile(k, "hose-1.ldr");
+    const ends = refs(f).filter((r) => r.file === "u9053.dat");
+    expect(ends.map((r) => pos(r.m).map((v) => Math.round(v * 1000) / 1000 + 0))).toEqual([
+      [-30, 0, 0],
+      [30, 0, 0],
+    ]);
+    // Both pointing into the hose, -Z.
+    expect(ends.every((r) => close(yAxis(r.m), [0, 0, -1]))).toBe(true);
+    expect(new PathCurve(readPath(f)!.points).length).toBeCloseTo(140, 0);
+    // Every piece of hose on the library part's shape: the legs, or the half circle.
+    const onShape = (p: number[]) => {
+      const [x, , z] = p;
+      if (z >= -22.876 - 1e-3) return Math.abs(Math.abs(x) - 30) < 0.05;
+      return Math.abs(Math.hypot(x, z + 22.876) - 30) < 0.05;
+    };
+    expect(
+      refs(f)
+        .filter((r) => r.file === "77.dat")
+        .every((r) => onShape(pos(r.m)) && Math.abs(pos(r.m)[1]) < 1e-6),
+    ).toBe(true);
+    // Not offered for a hose that is too short: the straight 7L is.
+    const hoses: Candidate[] = [
+      { part: "76289-f1.dat", description: "Technic Flex-System Hose  7L (140LDU) - Curved R30" },
+      { part: "76289.dat", description: "Technic Flex-System Hose  7L (140LDU)" },
+    ];
+    expect(shortestReaching(hoses, "flexSystem", 120)?.part).toBe("76289.dat");
+  });
+
   it("bends: moving an end regenerates the tube along the curve, still joined end to end", () => {
     const f = newPathFile(kind("14653-f1", "Pneumatic Tube 5L"), "tube-1.ldr");
     const path = readPath(f)!;

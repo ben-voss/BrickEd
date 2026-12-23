@@ -29,6 +29,7 @@ import type { Mat } from "../document/Document";
 import { compose } from "../ldraw/matrix";
 import { frameMat, type V3 } from "./curve";
 import { LDU_PER_MM, formatMm, formatOri, formatPosOri, type PathMeta, type PathPoint } from "./ldcadPath";
+import type { QuickShape } from "./shapes";
 
 /** "pneumatic", "flexSystem", "belt", or "links:<link part>" for one made from a part's own links (layout.ts). */
 export type FlexFamilyId = string;
@@ -58,6 +59,12 @@ export interface FlexKind {
   /** The straight part's run, in its own space: from `from` to `to`. */
   from: V3;
   to: V3;
+  /**
+   * A pre-curved part (the Flex-System hose "Curved R30"): laid out as this
+   * quick shape (shapes.ts) of `radius`, from `from`, leaving it along `out`
+   * and bending towards `toward`, rather than straight to `to` (its other end).
+   */
+  shape?: { name: QuickShape; radius: number; out: V3; toward: V3 };
   /** A loop (a rubber belt): its section, square or round, and its thickness (LDU); else none. */
   loop?: { square: boolean; thickness: number };
 }
@@ -88,9 +95,13 @@ export function flexKindOf(part: string, description: string): FlexKind | null {
     };
   }
   const flexSystem = /flex-system hose\s+\d+l\s*\((\d+)\s*ldu\)/i.exec(description);
-  // (Not the pre-curved ones: they aren't straight.)
-  if (flexSystem && !/curved/i.test(description)) {
+  if (flexSystem) {
     const length = Number(flexSystem[1]);
+    // Pre-curved ("Curved R30", 76289-f1): the same hose, bent half round on that radius, its ends side by side, both
+    // pointing +Z, 2R apart along X (as the library part: its ends at x = ±R, its legs going -Z, the bend between).
+    const curved = /curved r(\d+(?:\.\d+)?)/i.exec(description);
+    const r = curved ? Number(curved[1]) : 0;
+    if (curved && !(r > 0 && Math.PI * r <= length)) return null;
     return {
       family: "flexSystem",
       part: file,
@@ -100,8 +111,13 @@ export function flexKindOf(part: string, description: string): FlexKind | null {
       end: { part: "u9053.dat", offset: 0, extra: 1, outward: false },
       middle: "77.dat",
       segment: 4,
-      from: [0, 0, 0],
-      to: [0, length, 0],
+      ...(curved
+        ? {
+            from: [-r, 0, 0] as V3,
+            to: [r, 0, 0] as V3,
+            shape: { name: "u-turn" as const, radius: r, out: [0, 0, -1] as V3, toward: [1, 0, 0] as V3 },
+          }
+        : { from: [0, 0, 0] as V3, to: [0, length, 0] as V3 }),
     };
   }
   const belt = /^rubber belt (round|square)\s+(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*$/i.exec(description.trim());
