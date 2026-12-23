@@ -102,6 +102,34 @@ describe("minifig chains, read from the library part", () => {
     }
   });
 
+  it("bent sharply, each link runs from joint to joint: its ends where its neighbours' are, the joints on the path", async () => {
+    const { layout } = await chain("60169.dat");
+    const f = pathFileFromLayout(layout!, "60169-flex-1.ldr");
+    const path = readPath(f)!;
+    // Its far end brought back beside its start, pointing back: a tight U, sharpest at its turn.
+    const [a, b] = path.points;
+    const s = a.m;
+    const t0: [number, number, number] = [-s[1], -s[4], -s[7]];
+    const x0: [number, number, number] = [s[0], s[3], s[6]];
+    const at: [number, number, number] = [s[9] + x0[0] * 22, s[10] + x0[1] * 22, s[11] + x0[2] * 22];
+    const back: [number, number, number] = [-t0[0], -t0[1], -t0[2]];
+    const bent = { ...path, points: [a, { ...b, m: frameMat(at, back, x0) }] };
+    const links = generate(bent).refs.filter((x) => normaliseName(x.file) === "60169k02.dat");
+    expect(links.length).toBeGreaterThan(8);
+    // Each link's far end (its centre less half a pitch along its Y, which points back) is its neighbour's near end.
+    const half: number[] = [];
+    for (let i = 1; i < links.length; i++) {
+      const [m, n] = [links[i - 1].m, links[i].m];
+      const d = [0, 1, 2].map((k) => m[9 + k] - n[9 + k]);
+      const y = [0, 1, 2].map((k) => m[1 + 3 * k] + n[1 + 3 * k]);
+      const q = (d[0] * y[0] + d[1] * y[1] + d[2] * y[2]) / (y[0] ** 2 + y[1] ** 2 + y[2] ** 2);
+      expect(Math.hypot(...d.map((v, k) => v - q * y[k]))).toBeLessThan(1e-3);
+      half.push(q);
+    }
+    // The same pitch all along.
+    expect(Math.max(...half) - Math.min(...half)).toBeLessThan(1e-3);
+  });
+
   it("isn't read from a chain drawn already bent (92338-f2), nor a plain run of links", async () => {
     const { layout } = await chain("92338-f2.dat");
     expect(layout).toBeNull();

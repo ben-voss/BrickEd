@@ -139,12 +139,24 @@ export function generate(path: FlexPath, options: GenerateOptions = {}): { refs:
     // Where the donor's origin sits along its Y, before scaling: its middle for the centred kinds, if known.
     const centreY = bounds && (cen === "abscen" || cen === "absycen") ? (bounds.minY + bounds.maxY) / 2 : 0;
     const yOfs = numberParam(skin, "donCenYOfs", 0);
+    // A chain's links hang from joint to joint: each lies along its chord, the joints on the path.
+    const joints = turns && !stretch ? chordJoints(curve, s, s + count * size, count) : null;
     for (let k = 0; k < count; k++) {
       const a = s + k * size;
       const b = a + size;
       let frame: Mat;
       let yScale: number;
-      if (stretch) {
+      if (joints) {
+        const pa = curve.sample(joints[k]).p;
+        const pb = curve.sample(joints[k + 1]).p;
+        const chord = sub3(pb, pa);
+        const l = Math.hypot(...chord);
+        const at = (joints[k] + joints[k + 1]) / 2;
+        linkAt.push(at);
+        const t: V3 = l > 1e-9 ? [chord[0] / l, chord[1] / l, chord[2] / l] : curve.sample(at).t;
+        frame = frameMat(place === "refsstat" ? pa : mid(pa, pb), t, curve.sample(at).x);
+        yScale = donY / own;
+      } else if (stretch) {
         // Laid along the chord, from the segment's start to its end, so the copies join.
         const pa = curve.sample(a);
         const pb = curve.sample(b);
@@ -169,6 +181,63 @@ export function generate(path: FlexPath, options: GenerateOptions = {}): { refs:
   }
   if (path.fill) refs.push(...filled(curve, path.fill, linkAt, startExtra, total - endExtra));
   return { refs, length: total };
+}
+
+/**
+ * Where the joints of `n` rigid links go along the path from `from` to `to`
+ * (distances along it, n + 1 of them): the same straight distance apart,
+ * one joint at each end. Straight, that is every (to - from) / n; on a bend
+ * a link's chord is shorter than the path it spans, so the links are a
+ * little further along the path from each other than that. (Round a turn
+ * too tight for any one such distance to fit, every (to - from) / n.)
+ */
+export function chordJoints(curve: PathCurve, from: number, to: number, n: number): number[] {
+  const arc = (to - from) / n;
+  // The joints a straight distance `pitch` apart, from `from` on; the last may fall short of `to` or past it.
+  const walk = (pitch: number): number[] => {
+    const out = [from];
+    let a = from;
+    for (let k = 0; k < n; k++) {
+      const pa = curve.sample(a).p;
+      const reach = (b: number) => Math.hypot(...sub3(curve.sample(b).p, pa));
+      // The first place along from a that is pitch away: in small steps (not to step over a tight turn), then halving.
+      let lo = a;
+      let hi = a + pitch;
+      const far = Math.max(to, curve.length) + pitch;
+      while (reach(hi) < pitch && hi < far) {
+        lo = hi;
+        hi += pitch / 16;
+      }
+      for (let i = 0; i < 24; i++) {
+        const m = (lo + hi) / 2;
+        if (reach(m) < pitch) lo = m;
+        else hi = m;
+      }
+      a = hi;
+      out.push(a);
+    }
+    return out;
+  };
+  const straight = walk(arc);
+  if (Math.abs(straight[n] - to) < 1e-6) return straight;
+  // The pitch that puts the last joint at the end, a little less than arc on a bend.
+  let lo = arc * 0.5;
+  let hi = arc;
+  let best: number[] | null = null;
+  for (let i = 0; i < 24; i++) {
+    const p = (lo + hi) / 2;
+    const got = walk(p);
+    if (got[n] > to) hi = p;
+    else {
+      lo = p;
+      best = got;
+    }
+  }
+  // A turn so tight that a joint jumps across it as the pitch changes can leave none that
+  // does: then joints spaced evenly along the path, each link still along its chord.
+  if (!best || to - best[n] > arc * 0.01) return Array.from({ length: n + 1 }, (_, k) => from + k * arc);
+  best[n] = to;
+  return best;
 }
 
 /** Longest piece of filler laid along a bend (LDU): short enough to follow it. */
