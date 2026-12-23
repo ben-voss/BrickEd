@@ -17,7 +17,7 @@
  */
 
 import type { Mat } from "../document/Document";
-import { PathCurve, positionOf, type V3 } from "./curve";
+import { PathCurve, frameMat, positionOf, type CircleGuide, type V3 } from "./curve";
 import { formatMm, getParam, setParam, type PathPoint } from "./ldcadPath";
 
 /** A pulley's radius when one is added (LDU): a Technic bush's groove, as the formed belt 85543-f4 goes round. */
@@ -49,6 +49,81 @@ export function withRadius(p: PathPoint, r: number): PathPoint {
   return { ...p, meta, circle: { ...p.circle, r } };
 }
 
+/** LDCad's cirDir for a circle: its plane and way round. */
+const cirDir = (c: CircleGuide) => `${c.plane}${c.cw ? "CW" : "CCW"}`;
+
+/** A circle point going round its circle the other way (`cw`); any other point as it is. */
+export function withWrap(p: PathPoint, cw: boolean): PathPoint {
+  if (!p.circle || p.circle.cw === cw) return p;
+  const circle = { ...p.circle, cw };
+  const meta = { cmd: p.meta.cmd, params: p.meta.params.map(([k, v]) => [k, v] as [string, string]) };
+  setParam(meta, "cirDir", cirDir(circle));
+  return { ...p, meta, circle };
+}
+
+/** A path point's handles' default when one is made a plain point again. */
+const PLAIN_HANDLE = 0;
+
+/**
+ * Point `index` of a path (`curve` its curve as it is) made a circle point
+ * of radius `r`: its circle in the plane the path bends in there (its
+ * frame's XY or ZY, whichever the bend lies more in; XY if it runs
+ * straight), its centre `r` in on the inside of the bend, going round the
+ * way the path goes, so the path touches the circle where the point was.
+ */
+export function asCirclePoint(points: readonly PathPoint[], index: number, curve: PathCurve, r: number): PathPoint {
+  const p = points[index];
+  const s = curve.pointAt[index] ?? 0;
+  const h = Math.min(4, curve.length / 8);
+  const a = curve.sample(s - h).p;
+  const b = curve.sample(s + h).p;
+  const here = curve.sample(s);
+  // Towards the inside of the bend: the second difference.
+  const bend = sub(add(a, b), scale(here.p, 2));
+  const x: V3 = [p.m[0], p.m[3], p.m[6]];
+  const z: V3 = [p.m[2], p.m[5], p.m[8]];
+  const plane = Math.abs(dot(bend, z)) > Math.abs(dot(bend, x)) + 1e-9 ? "zy" : "xy";
+  // In the plane: across the path along X (xy) or Z (zy), to the bend's side (else +X or +Z).
+  const side = plane === "xy" ? x : z;
+  const inward = scale(side, dot(bend, side) < 0 ? -1 : 1);
+  const c = add(positionOf(p.m), scale(inward, r));
+  // Its circle's normal (as curve.ts places it), and the way round that passes the point going along t.
+  const n = plane === "xy" ? z : scale(x, -1);
+  const t = here.t;
+  const cross: V3 = [t[1] * n[2] - t[2] * n[1], t[2] * n[0] - t[0] * n[2], t[0] * n[1] - t[1] * n[0]];
+  // The point is c + sense r (t × n): so sense is along -inward·(t × n).
+  const cw = dot(scale(inward, -1), cross) < 0;
+  const meta = { cmd: p.meta.cmd, params: p.meta.params.map(([k, v]) => [k, v] as [string, string]) };
+  const circle: CircleGuide = { r, plane, cw };
+  setParam(meta, "type", "circle");
+  setParam(meta, "cirR", formatMm(r));
+  setParam(meta, "cirDir", cirDir(circle));
+  return { ...p, meta, m: [...p.m.slice(0, 9), ...c].map(tidy), circle };
+}
+
+/**
+ * Point `index` (a circle point) made a plain one: at the middle of the way
+ * the path, as it is (`curve`), goes round its circle, facing along it there.
+ */
+export function asPlainPoint(points: readonly PathPoint[], index: number, curve: PathCurve): PathPoint {
+  const p = points[index];
+  if (!p.circle) return p;
+  const c = positionOf(p.m);
+  // The stretch of the path on its circle (as near its centre as it comes, give or take): its middle.
+  const n = Math.max(2, Math.ceil(curve.length * 2));
+  const at = Array.from({ length: n + 1 }, (_, k) => (curve.length * k) / n);
+  const d = at.map((s) => len(sub(curve.sample(s).p, c)));
+  const least = Math.min(...d);
+  const on = at.filter((_, k) => d[k] <= least + 0.05);
+  const q = curve.sample((on[0] + on[on.length - 1]) / 2);
+  const meta = {
+    cmd: p.meta.cmd,
+    params: p.meta.params.filter(([k]) => !/^cir(R|Dir)$/i.test(k)).map(([k, v]) => [k, v] as [string, string]),
+  };
+  setParam(meta, "type", "bezier");
+  return { meta, m: frameMat(q.p, q.t, q.x).map(tidy), prev: PLAIN_HANDLE, next: PLAIN_HANDLE, circle: null };
+}
+
 /** A belt as it lies on its own, `length` long: once round one circle point at the origin, in the XY plane. */
 export function beltPoints(length: number): PathPoint[] {
   return [circlePoint([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], length / (2 * Math.PI))];
@@ -65,7 +140,8 @@ const len = (a: V3) => Math.hypot(a[0], a[1], a[2]);
 
 /**
  * Which point of `after` was moved from `before`: one put in (the first not
- * where it was), else the one moved farthest or with its radius changed most;
+ * where it was), else the one moved farthest or with its radius changed most
+ * (or turned to go round the other way);
  * if none was, the last.
  */
 function movedIndex(before: readonly PathPoint[], after: readonly PathPoint[]): number {
@@ -78,7 +154,10 @@ function movedIndex(before: readonly PathPoint[], after: readonly PathPoint[]): 
   let best = after.length - 1;
   let most = 1e-6;
   after.forEach((p, i) => {
-    const d = len(sub(positionOf(p.m), positionOf(before[i].m))) + Math.abs((p.circle?.r ?? 0) - (before[i].circle?.r ?? 0));
+    const d =
+      len(sub(positionOf(p.m), positionOf(before[i].m))) +
+      Math.abs((p.circle?.r ?? 0) - (before[i].circle?.r ?? 0)) +
+      (p.circle?.cw !== before[i].circle?.cw ? 1 : 0);
     if (d > most) {
       most = d;
       best = i;

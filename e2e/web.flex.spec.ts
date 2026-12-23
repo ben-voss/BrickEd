@@ -1110,3 +1110,47 @@ test("a rubber belt is a loop round its pulleys, its length kept: double-clicked
   expect(await flexLength()).toBeCloseTo(length, 0);
   expect(errors).toEqual([]);
 });
+
+test("a tube's point made a circle point from Properties: round it, the other way round, then a plain point again", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("14653-f1.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  // An end can't be one: no checkbox for it.
+  await editor(page, `e.pickPathPoint(0)`);
+  await expect(page.getByTestId("point-heading")).toHaveText(/Start/);
+  await expect(page.getByTestId("point-circle")).toHaveCount(0);
+
+  // A point between the ends, moved across so the tube bends through it.
+  const a = (await editor(page, `e.viewer.pathHandleOnScreen(0)`)) as Point;
+  const b = (await editor(page, `e.viewer.pathHandleOnScreen(1)`)) as Point;
+  await page.mouse.dblclick((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);
+  await expect.poll(async () => (await pointLines(page)).length).toBe(3);
+  await editor(page, `e.movePathPointBy(0, 20)`);
+  const length = () => editor(page, `e.selectionProperties().flex.length`) as Promise<number>;
+
+  const circle = page.getByTestId("point-circle");
+  await expect(circle).not.toBeChecked();
+  await circle.check();
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Circle Point");
+  expect((await pointLines(page))[1]).toMatch(/\[type=circle\].*\[cirR=8mm\].*\[cirDir=(xy|zy)C?CW\]/);
+  expect(await editor(page, `e.selectionProperties().point.radius`)).toBe(20);
+  const round = await length();
+
+  // Round the other side: a longer way (round the far side of the circle).
+  const was = await editor(page, `e.selectionProperties().point.clockwise`);
+  await page.getByTestId("point-wrap").click();
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Point Wrap");
+  expect(await editor(page, `e.selectionProperties().point.clockwise`)).toBe(!was);
+  expect(await length()).toBeGreaterThan(round + 20);
+  await editor(page, `e.undo()`);
+
+  // A plain point again.
+  await expect(page.getByTestId("point-circle")).toBeChecked();
+  await page.getByTestId("point-circle").uncheck();
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Plain Point");
+  expect((await pointLines(page))[1]).toMatch(/\[type=bezier\]/);
+  expect((await pointLines(page))[1]).not.toMatch(/cirR|cirDir/);
+  expect(await editor(page, `e.selectionProperties().point.radius`)).toBeNull();
+  expect(errors).toEqual([]);
+});

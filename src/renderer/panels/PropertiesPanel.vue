@@ -133,6 +133,25 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
             />
             <span class="unit">LDU</span>
           </label>
+          <div v-if="sel.point.radius !== null || sel.point.canCircle" class="circle">
+            <label v-if="sel.point.canCircle" title="Round a wheel or pulley: the path touching it where the point was">
+              <input
+                type="checkbox"
+                :checked="sel.point.radius !== null"
+                data-testid="point-circle"
+                @change="store.editor?.setPathPointCircle(($event.target as HTMLInputElement).checked)"
+              />
+              Round a circle
+            </label>
+            <button
+              v-if="sel.point.radius !== null"
+              data-testid="point-wrap"
+              :title="`It goes round ${sel.point.clockwise ? 'clockwise' : 'anticlockwise'} (seen along its Z): round the other side instead`"
+              @click="store.editor?.flipPathPointWrap()"
+            >
+              Other way round
+            </button>
+          </div>
         </div>
 
         <div v-if="flex" class="flex" data-testid="flex-status">
@@ -325,6 +344,12 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
 }
 .point {
   margin: 0 0 10px;
+}
+.circle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0;
 }
 .shapes {
   display: flex;

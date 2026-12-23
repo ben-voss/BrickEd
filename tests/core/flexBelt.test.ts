@@ -5,7 +5,8 @@
 import { describe, expect, it } from "vitest";
 import type { PartRef } from "@core/document/Document";
 import { flexKindOf } from "@core/flex/families";
-import { circlePoint, keptLength, loopLength, PULLEY_RADIUS, withRadius } from "@core/flex/belt";
+import { asCirclePoint, asPlainPoint, circlePoint, keptLength, loopLength, PULLEY_RADIUS, withRadius, withWrap } from "@core/flex/belt";
+import { PathCurve, frameMat } from "@core/flex/curve";
 import { flexStatus, newPathFile, reshape } from "@core/flex/pathFile";
 import { readPath } from "@core/flex/ldcadPath";
 import { pathCurve } from "@core/flex/generate";
@@ -102,5 +103,64 @@ describe("rubber belts", () => {
       ),
     };
     expect(flexStatus(h)!.tooShort).toBe(true);
+  });
+});
+
+describe("circle points made from BrickEd", () => {
+  // A plain path bending down through its middle point (in its frame's XY plane), and one bending sideways (in ZY).
+  const plain = (m: number[], prev = 30, next = 30) => ({
+    meta: { cmd: "PATH_POINT", params: [["type", "bezier"]] as [string, string][] },
+    m,
+    prev,
+    next,
+  });
+  const bent = (side: "y" | "z") => {
+    const off: [number, number, number] = side === "y" ? [50, 30, 0] : [50, 0, 30];
+    return [
+      plain(frameMat([0, 0, 0], [1, 0, 0], [0, 1, 0])),
+      plain(frameMat(off, [1, 0, 0], [0, 1, 0])),
+      plain(frameMat([100, 0, 0], [1, 0, 0], [0, 1, 0])),
+    ];
+  };
+  const nearest = (curve: PathCurve, p: number[]) => {
+    let best = Infinity;
+    for (let k = 0; k <= 400; k++) {
+      const q = curve.sample((curve.length * k) / 400).p;
+      best = Math.min(best, Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]));
+    }
+    return best;
+  };
+
+  for (const side of ["y", "z"] as const)
+    it(`a via point made one: its circle on the inside of the bend (${side === "y" ? "XY" : "ZY"}), the path touching it where the point was`, () => {
+      const points = bent(side);
+      const curve = new PathCurve(points);
+      const c = asCirclePoint(points, 1, curve, 20);
+      expect(c.circle).toMatchObject({ r: 20, plane: side === "y" ? "xy" : "zy" });
+      // The centre 20 in from the point, on the inside of the bend: towards the line through the ends.
+      const centre = [c.m[9], c.m[10], c.m[11]];
+      expect(Math.hypot(centre[0] - 50, centre[1] - points[1].m[10], centre[2] - points[1].m[11])).toBeCloseTo(20, 6);
+      const k = side === "y" ? 10 : 11;
+      expect(centre[k - 9]).toBeLessThan(points[1].m[k]);
+      const round = new PathCurve([points[0], c, points[2]]);
+      expect(nearest(round, [50, points[1].m[10], points[1].m[11]])).toBeLessThan(1);
+      // The other way round: the path goes round the far side, well off where the point was.
+      const other = new PathCurve([points[0], withWrap(c, !c.circle!.cw), points[2]]);
+      expect(nearest(other, [50, points[1].m[10], points[1].m[11]])).toBeGreaterThan(20);
+      // And made a plain point again: on the path, nearest the centre (the middle of the way round), a bezier point.
+      const back = asPlainPoint([points[0], c, points[2]], 1, round);
+      expect(back.circle).toBeNull();
+      expect(back.meta.params.find(([key]) => key === "type")![1]).toBe("bezier");
+      expect(back.meta.params.some(([key]) => /^cir/i.test(key))).toBe(false);
+      expect(Math.hypot(back.m[9] - 50, back.m[10] - points[1].m[10], back.m[11] - points[1].m[11])).toBeLessThan(1);
+    });
+
+  it("a belt's pulley turned to go round the other way: the belt keeps its length", () => {
+    const one = circlePoint(at(0, 0), PULLEY_RADIUS);
+    const two = keptLength([one], [one, circlePoint(at(10, 0), PULLEY_RADIUS)], BELT_LENGTH);
+    const flipped = keptLength(two, [two[0], withWrap(two[1], false)], BELT_LENGTH);
+    expect(flipped[1].circle!.cw).toBe(false);
+    expect(flipped[1].meta.params.find(([k]) => k === "cirDir")![1]).toBe("xyCCW");
+    expect(loopLength(flipped)).toBeCloseTo(BELT_LENGTH, 2);
   });
 });

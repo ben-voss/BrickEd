@@ -91,7 +91,10 @@ import { analyseLinks, kindOfLayout, LINK_PART_NAMES, pathFileFromLayout, withTu
 import { pathCurve, regenerate, withPoint } from "@core/flex/generate";
 import { attach, attachmentsOf, followed, withAttachments } from "@core/flex/attach";
 import { drooped, hang } from "@core/flex/hang";
-import { circlePoint, isLooped, PULLEY_RADIUS, withRadius } from "@core/flex/belt";
+import { asCirclePoint, asPlainPoint, circlePoint, isLooped, PULLEY_RADIUS, withRadius, withWrap } from "@core/flex/belt";
+
+/** A circle point's radius when a point is made one (LDU): a wheel's or pulley's, about a 2 x 2 round's. */
+const CIRCLE_RADIUS = 20;
 import type { V3 } from "@core/flex/curve";
 import { boxesOf, pushedOut, type Obb } from "@core/flex/avoid";
 import { quickShape, type QuickShape } from "@core/flex/shapes";
@@ -1290,6 +1293,8 @@ export class Editor {
       end: endOf(picked.file, picked.index, last + 1),
       position: [clean(p[9]), clean(p[10]), clean(p[11])],
       radius: picked.points[picked.index].circle?.r ?? null,
+      clockwise: picked.points[picked.index].circle?.cw ?? null,
+      canCircle: !isLooped(readPath(picked.file)?.content) && endOf(picked.file, picked.index, last + 1) === null,
     };
   }
 
@@ -1526,6 +1531,49 @@ export class Editor {
     if (!picked || !point?.circle || !Number.isFinite(r) || r <= 0 || Math.abs(r - point.circle.r) < 1e-6) return false;
     const points = picked.points.map((p, i) => (i === picked.index ? withRadius(p, r) : p));
     this.apply(new ReplaceFileLines("Point Radius", picked.file.key, reshape(picked.file, points, {}, this.flexCandidates())));
+    return true;
+  }
+
+  /**
+   * Makes the picked circle point go round its circle the other way (a belt
+   * round the other side of a pulley; a belt keeps its length). One undo
+   * step. False if none is picked, or it isn't one.
+   */
+  flipPathPointWrap(): boolean {
+    const picked = this.pickedPoint();
+    const point = picked?.points[picked.index];
+    if (!picked || !point?.circle) return false;
+    const points = picked.points.map((p, i) => (i === picked.index ? withWrap(p, !point.circle!.cw) : p));
+    this.apply(new ReplaceFileLines("Point Wrap", picked.file.key, reshape(picked.file, points, {}, this.flexCandidates())));
+    return true;
+  }
+
+  /**
+   * Makes the picked path point a circle point (`on`: round a wheel or
+   * pulley, CIRCLE_RADIUS, the path touching it where the point was: see
+   * core/flex/belt.ts asCirclePoint), or a plain one again. Not an end (a
+   * circle point there only starts or ends the path on its circle), nor a
+   * belt's (they all are). One undo step. False, saying why, if it can't.
+   */
+  setPathPointCircle(on: boolean): boolean {
+    const picked = this.pickedPoint();
+    const path = picked ? readPath(picked.file) : null;
+    const point = picked?.points[picked.index];
+    if (!picked || !path || !point || !!point.circle === on) return false;
+    if (isLooped(path.content)) {
+      this.onBlocked("A belt's points are all pulleys.");
+      return false;
+    }
+    if (endOf(picked.file, picked.index, picked.points.length)) {
+      this.onBlocked("An end can't go round a circle: only a point between the ends.");
+      return false;
+    }
+    const curve = pathCurve(path);
+    const next = on ? asCirclePoint(picked.points, picked.index, curve, CIRCLE_RADIUS) : asPlainPoint(picked.points, picked.index, curve);
+    const points = picked.points.map((p, i) => (i === picked.index ? next : p));
+    this.apply(
+      new ReplaceFileLines(on ? "Circle Point" : "Plain Point", picked.file.key, reshape(picked.file, points, {}, this.flexCandidates())),
+    );
     return true;
   }
 
@@ -2922,8 +2970,20 @@ export interface SelectionProperties {
   /** One flexible part selected: how its path stands (length, too short); else null. */
   flex: FlexStatus | null;
   /** Its path point picked: which (from 0, of how many; an end?) and where (LDU, in the context's space); else null. */
-  /** (`radius`: a circle point's, a belt's pulley, LDU; else null.) */
-  point: { index: number; count: number; end: "start" | "end" | null; position: [number, number, number]; radius: number | null } | null;
+  /**
+   * (`radius`, `clockwise`: a circle point's, a belt's pulley's: LDU, and
+   * which way the path goes round it; else null. `canCircle`: it may be made
+   * a circle point or a plain one: not an end, nor a belt's.)
+   */
+  point: {
+    index: number;
+    count: number;
+    end: "start" | "end" | null;
+    position: [number, number, number];
+    radius: number | null;
+    clockwise: boolean | null;
+    canCircle: boolean;
+  } | null;
 }
 
 /** An LDraw matrix's rotation as angles in degrees: about X, then Y, then Z (three.js "XYZ" order). */
