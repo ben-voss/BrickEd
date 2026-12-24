@@ -126,6 +126,7 @@ import { stackedOn, type Stackable, type Vec3 as StackVec } from "@core/connect/
 import { connectorsOf, isPart, placed, turns, type Connector as Joinable, type PartInfo } from "@core/connect/connectors";
 import { barSockets, minifigConnectors } from "@core/connect/minifig";
 import { technicConnectors } from "@core/connect/technic";
+import { gearShape, gearTrain, placeGear, type PlacedGear } from "@core/connect/gears";
 import {
   apart,
   assembly,
@@ -449,6 +450,8 @@ export class Editor {
     link: Link;
     side: "socket" | "peg";
     ids: Set<number>;
+    /** The gears it drives (core/connect/gears): each group's ids, the line it turns about, and by how much of the joint's turn; null if they jam. */
+    driven: { ids: Set<number>; centre: number[]; factor: number }[] | null;
     range: [number, number];
     fits: ((to: number) => number) | null;
     op: Operation | null;
@@ -3741,6 +3744,7 @@ export class Editor {
         link: j.link,
         side: j.side.side,
         ids: this.turnedWith(found.graph, j.link, j.side.nodes),
+        driven: this.drivenBy(found.graph, j.link),
         range: [j.min, j.max],
         fits: null,
         op: null,
@@ -3753,12 +3757,20 @@ export class Editor {
     edit.op?.revert(this.doc);
     edit.op = null;
     const target = Math.min(edit.range[1], Math.max(edit.range[0], angle));
-    const to = edit.fits?.(target) ?? target;
+    // (Gears it drives that jam: it stays.)
+    const to = edit.driven ? (edit.fits?.(target) ?? target) : edit.link.angle;
     edit.stopped = to !== target;
     if (Math.abs(to - edit.link.angle) > 1e-9) {
       const t = turnTo(edit.graph, edit.link, to, edit.side);
       const changes = new Map<number, Mat>();
       for (const n of edit.graph.nodes) if (edit.ids.has(n.id)) changes.set(n.id, compose(t, n.m).map(clean));
+      // The gears it drives: each about its own line, by its share of the turn (the joint's axis, the way the joint's side turns).
+      const s = socketOf(edit.graph, edit.link).m;
+      const by = (edit.side === "peg" ? 1 : -1) * (to - edit.link.angle);
+      for (const d of edit.driven ?? []) {
+        const r = turn([s[1], s[4], s[7]], d.factor * by, d.centre as [number, number, number]);
+        for (const n of edit.graph.nodes) if (d.ids.has(n.id) && !changes.has(n.id)) changes.set(n.id, compose(r, n.m).map(clean));
+      }
       edit.op = this.moveOp("Turn Joint", changes, false);
       edit.op.apply(this.doc);
     }
@@ -3795,7 +3807,9 @@ export class Editor {
    */
   private jointFits(edit: NonNullable<Editor["jointEdit"]>): ((to: number) => number) | null {
     const other = edit.side === "peg" ? edit.link.socket.node : edit.link.peg.node;
-    const blocked = this.movingBlocker(edit.ids, edit.graph.nodes[other].id);
+    // (The gears it drives move too: not in its way. Where they go isn't checked.)
+    const moving = new Set([...edit.ids, ...(edit.driven ?? []).flatMap((d) => [...d.ids])]);
+    const blocked = this.movingBlocker(moving, edit.graph.nodes[other].id);
     if (!blocked) return null;
     const from = edit.link.angle;
     const hits = (a: number) => blocked(turnTo(edit.graph, edit.link, a, edit.side));
@@ -3834,8 +3848,30 @@ export class Editor {
   setJoint(angle: number, joint = 0) {
     this.previewJoint(angle, joint);
     const stopped = this.jointEdit?.stopped;
+    const jammed = this.jointEdit && !this.jointEdit.driven;
     this.endJoint(true);
-    if (stopped) this.onBlocked("Stopped where it would go into another part. (Collision detection is on, in the grid settings.)");
+    if (jammed) this.onBlocked("It can't turn: the gears it turns are held.");
+    else if (stopped) this.onBlocked("Stopped where it would go into another part. (Collision detection is on, in the grid settings.)");
+  }
+
+  /**
+   * The gears turning `link`'s joint drives (core/connect/gears), by id:
+   * each group's, the line it turns about, by how much of the joint's turn;
+   * none if it spins no gear that meshes; null if they jam.
+   */
+  private drivenBy(graph: Graph, link: Link): { ids: Set<number>; centre: number[]; factor: number }[] | null {
+    const files = new Map(refsOf(this.resolved().file).map((r) => [r.id, r.file]));
+    const gears: PlacedGear[] = [];
+    graph.nodes.forEach((n, i) => {
+      const file = files.get(n.id);
+      if (!file || findFile(this.doc, file)) return;
+      const part = normaliseName(file);
+      const shape = gearShape(this.viewer.partDescription(part) ?? "", this.viewer.partPorts(part));
+      if (shape) gears.push(placeGear(i, shape, n.m));
+    });
+    if (gears.length < 2) return [];
+    const train = gearTrain(graph, gears, link);
+    return train && train.map((g) => ({ ids: new Set([...g.nodes].map((n) => graph.nodes[n].id)), centre: g.centre, factor: g.factor }));
   }
 
   /**

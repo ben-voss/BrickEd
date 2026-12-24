@@ -398,3 +398,36 @@ test("gears dragged onto axles go on them: one whose hole is drawn as teeth, one
   expect(after.filter((_, k) => k !== 3)).toEqual(before.filter((_, k) => k !== 3));
   expect(errors).toEqual([]);
 });
+
+test("turning a gear turns the gear it meshes with the other way, and its axle; a gear that doesn't mesh stays", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  // A 7L beam with three axles across it, two 16 tooth gears side by side (1 stud apart: meshing) and a 24 tooth one.
+  const lines = [
+    "1 4 -158 -10 48 1 0 0 0 1 0 0 0 1 3705.dat",
+    "1 4 -162 -10 148 1 0 0 0 1 0 0 0 1 3705.dat",
+    "1 4 -164 -10 108 0 -1 0 1 0 0 0 0 1 32524.dat",
+    "1 4 -134 -10 48 0 0 -1 0 1 0 1 0 0 4019.dat",
+    "1 4 -137.625 -10 148 0 0 -1 0 1 0 1 0 0 3648b.dat",
+    "1 4 -158 -10 88 1 0 0 0 1 0 0 0 1 3705.dat",
+    "1 4 -134 -10 88 0 0 -1 0 1 0 1 0 0 4019.dat",
+  ];
+  await editor(page, `e.paste(${JSON.stringify(lines.join("\n") + "\n")}, null)`);
+  const before = await parts(page);
+  await editor(page, `e.select([${before[3].id}])`);
+  const panel = page.locator(".properties");
+  await expect(panel.getByTestId("joints")).toContainText("Axle");
+  const field = panel.getByTestId("joint-value-0");
+  await field.fill(String(Number(await field.inputValue()) + 30));
+  await field.press("Enter");
+  const after = await parts(page);
+  /** A part's turn about the axles' line (X), degrees. */
+  const about = (m: number[]) => (Math.atan2(m[7], m[4]) * 180) / Math.PI;
+  const turned = (k: number) => Math.round(((about(after[k].m) - about(before[k].m) + 540) % 360) - 180);
+  const t = turned(3);
+  expect(Math.abs(t)).toBe(30);
+  expect([turned(0), turned(5), turned(6)]).toEqual([t, -t, -t]);
+  for (const k of [1, 2, 4]) expect(after[k]).toEqual(before[k]);
+  for (const k of [0, 3, 5, 6]) expect(after[k].m.slice(9)).toEqual(before[k].m.slice(9));
+  expect(errors).toEqual([]);
+});

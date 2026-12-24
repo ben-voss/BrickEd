@@ -149,6 +149,12 @@ export function apart(graph: Graph, node: number, cut: ReadonlySet<Link>): Set<n
  * which side that is. Null if the two sides are joined another way too.
  */
 export function beyond(graph: Graph, link: Link): { side: "socket" | "peg"; nodes: Set<number> } | null {
+  const both = sides(graph, link);
+  return both && { side: both.side, nodes: both.nodes };
+}
+
+/** As beyond, and what stays: the other side, as far as it reaches but through joints on the joint's line. */
+export function sides(graph: Graph, link: Link): { side: "socket" | "peg"; nodes: Set<number>; stays: Set<number> } | null {
   const side = socketOf(graph, link).child ?? "peg";
   const from = side === "peg" ? link.peg.node : link.socket.node;
   // What stays: the other side, as far as it reaches but through joints turning about this one's line (an
@@ -156,7 +162,7 @@ export function beyond(graph: Graph, link: Link): { side: "socket" | "peg"; node
   const stays = reach(graph, side === "peg" ? link.socket.node : link.peg.node, coaxial(graph, link));
   if (stays.has(from)) return null;
   const nodes = reach(graph, from, link, stays);
-  return { side, nodes };
+  return { side, nodes, stays };
 }
 
 /** How far off a line another joint's pivot may be, and still turn about it (LDU). */
@@ -169,21 +175,29 @@ const ON_LINE = 0.5;
  */
 export function coaxial(graph: Graph, link: Link): Set<Link> {
   const s = socketOf(graph, link).m;
-  const axis = [s[1], s[4], s[7]];
   const out = new Set([link]);
   for (const l of graph.links) {
     if (l === link) continue;
-    const o = socketOf(graph, l);
     const same =
       (l.socket.node === link.socket.node && l.peg.node === link.peg.node) ||
       (l.socket.node === link.peg.node && l.peg.node === link.socket.node);
-    if (!turns(o.motion) && !same) continue;
-    if (Math.abs(Math.abs(o.m[1] * axis[0] + o.m[4] * axis[1] + o.m[7] * axis[2]) - 1) > 1e-4) continue;
-    const d = [o.m[9] - s[9], o.m[10] - s[10], o.m[11] - s[11]];
-    const a = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2];
-    if (Math.hypot(d[0] - a * axis[0], d[1] - a * axis[1], d[2] - a * axis[2]) <= ON_LINE) out.add(l);
+    if ((same || turns(socketOf(graph, l).motion)) && pivotsOn(graph, l, [s[9], s[10], s[11]], [s[1], s[4], s[7]])) out.add(l);
   }
   return out;
+}
+
+/** The joints that turn about the line through `at` along `axis` (unit): an axle's bearings, a gear's. */
+export function turningOn(graph: Graph, at: readonly number[], axis: readonly number[]): Set<Link> {
+  return new Set(graph.links.filter((l) => turns(socketOf(graph, l).motion) && pivotsOn(graph, l, at, axis)));
+}
+
+/** Whether `link`'s joint turns about the line through `at` along `axis` (unit). */
+function pivotsOn(graph: Graph, link: Link, at: readonly number[], axis: readonly number[]): boolean {
+  const o = socketOf(graph, link).m;
+  if (Math.abs(Math.abs(o[1] * axis[0] + o[4] * axis[1] + o[7] * axis[2]) - 1) > 1e-4) return false;
+  const d = [o[9] - at[0], o[10] - at[1], o[11] - at[2]];
+  const a = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2];
+  return Math.hypot(d[0] - a * axis[0], d[1] - a * axis[1], d[2] - a * axis[2]) <= ON_LINE;
 }
 
 /** A link's socket, placed (model space). */
