@@ -34,6 +34,9 @@ const WARN = 0xe5484d;
  * with the gizmo, or drag it. The one being edited is highlighted. When the
  * part is too short for its path, the curve and dots are red.
  */
+/** The handles' group's render order: above the transform gizmo's (TransformGizmo: 1000). */
+export const HANDLES_ORDER = 1001;
+
 export class PathHandles {
   readonly root = new Group();
   private points: Vector3[] = [];
@@ -70,6 +73,8 @@ export class PathHandles {
 
   constructor() {
     this.root.visible = false;
+    // Over the transform gizmo (its group's 1000): three sorts by the nearest group's order first, then each object's.
+    this.root.renderOrder = HANDLES_ORDER;
     this.line.renderOrder = 998;
     this.root.add(this.line);
   }
@@ -100,7 +105,7 @@ export class PathHandles {
     while (this.dots.length < next.length) {
       const ring = new Mesh(this.geometry, this.outline);
       const dot = new Mesh(this.geometry, this.fill);
-      // Over the transform gizmo (1000), as they are picked before it (see Viewer).
+      // Over the line, the dot over its ring (all over the gizmo, as they are picked before it: see Viewer).
       ring.renderOrder = 1001;
       dot.renderOrder = 1001.5;
       this.root.add(ring, dot);

@@ -24,10 +24,21 @@ import { compose, inverse } from "../ldraw/matrix";
 
 /**
  * How a joint moves: not at all; turning about its axis (degrees, from
- * `min` to `max`, in `step`s when snapped); or turning about it and sliding
- * along it (a clip on a bar).
+ * `min` to `max`, in `step`s when snapped); turning about it and sliding
+ * along it (a clip on a bar); or only sliding, held at its angle in `step`s
+ * (an axle in an axle hole: quarter turns).
  */
-export type Motion = { kind: "fixed" } | { kind: "turn"; min: number; max: number; step: number } | { kind: "turnSlide"; step: number };
+export type Motion =
+  | { kind: "fixed" }
+  | { kind: "turn"; min: number; max: number; step: number }
+  | { kind: "turnSlide"; step: number }
+  | { kind: "slide"; step: number };
+
+/** Whether a joint turns (else it holds what is in it at its angle). */
+export const turns = (m: Motion) => m.kind === "turn" || m.kind === "turnSlide";
+
+/** Whether a joint lets what is in it sit anywhere along its axis near it (see graph.ts: SLIDE). */
+export const slides = (m: Motion) => m.kind === "turnSlide" || m.kind === "slide";
 
 export interface Connector {
   /** What it joins to: a socket of a kind takes a peg of the same kind. */

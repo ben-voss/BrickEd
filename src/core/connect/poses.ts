@@ -13,7 +13,7 @@
 
 import type { Mat } from "../document/Document";
 import { compose, inverse } from "../ldraw/matrix";
-import { placed } from "./connectors";
+import { placed, turns } from "./connectors";
 import { beyond, turnTo, type Graph, type Link } from "./graph";
 
 export interface Pose {
@@ -87,7 +87,7 @@ export function turnLinks(graph: Graph, targets: readonly { link: Link; angle: n
   const moved = new Set<number>();
   for (const { link, angle: want } of targets) {
     const socket = graph.nodes[link.socket.node].connectors[link.socket.connector];
-    if (socket.motion.kind === "fixed") continue;
+    if (!turns(socket.motion)) continue;
     const side = beyond(graph, link);
     if (!side) continue;
     const angle = socket.motion.kind === "turn" ? Math.min(socket.motion.max, Math.max(socket.motion.min, want)) : want;

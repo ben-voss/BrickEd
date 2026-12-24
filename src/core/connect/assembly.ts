@@ -17,7 +17,7 @@
 import type { Mat } from "../document/Document";
 import { compose } from "../ldraw/matrix";
 import type { Mechanism } from "../move/mechanism";
-import { isPart, mirrors, type Connector } from "./connectors";
+import { isPart, mirrors, turns, type Connector } from "./connectors";
 import { beyond, connect, socketOf, turnTo, type Link } from "./graph";
 import { turnLinks } from "./poses";
 
@@ -39,7 +39,7 @@ export function assemblyMechanism(
   );
   const joints = graph.links
     .map((link) => ({ link, socket: socketOf(graph, link), side: beyond(graph, link) }))
-    .filter((j) => j.socket.motion.kind !== "fixed" && j.side)
+    .filter((j) => turns(j.socket.motion) && j.side)
     .sort((a, b) => (a.socket.name ?? "").localeCompare(b.socket.name ?? ""));
   if (joints.length === 0) return null;
   const drawn = joints.map((j) => Math.round(j.link.angle * 10) / 10 || 0);

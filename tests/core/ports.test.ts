@@ -131,7 +131,13 @@ describe("ports found in library parts", async () => {
 
   it("none on a brick; an axle's tips, pointing out (not its notched middle, drawn with axle hole shapes)", () => {
     expect(ports.get("3001.dat")).toEqual([]);
-    expect(ports.get("32062.dat")!.map(shown).sort()).toEqual(
+    expect(
+      ports
+        .get("32062.dat")!
+        .filter((p) => p.kind === "axle")
+        .map(shown)
+        .sort(),
+    ).toEqual(
       [
         ["axle", [-20, 0, 0], [-1, 0, 0]],
         ["axle", [20, 0, 0], [1, 0, 0]],
@@ -302,5 +308,35 @@ describe("Technic pins in library parts", async () => {
   it("none in a beam: its holes", () => {
     expect(pins("32523.dat")).toEqual([]);
     expect(ports.get("32523.dat")!.filter((p) => p.kind === "pinHole").length).toBe(6);
+  });
+});
+
+describe("Technic axles in library parts", async () => {
+  const ports = await portsOf(["3705.dat", "32062.dat", "99008.dat", "43093.dat", "32064b.dat", "6589.dat", "32523.dat"]);
+  /** Where an axle's points along it are, along X (they all lie on it), and their axes. */
+  const along = (n: string) => {
+    const s = ports.get(n)!.filter((p) => p.kind === "shaft");
+    return { xs: s.map((p) => Math.round(p.m[9])), axes: new Set(s.map((p) => [p.m[1], p.m[4], p.m[7]].map(Math.round).join())) };
+  };
+  const span = (xs: number[]) => [Math.min(...xs), Math.max(...xs)];
+
+  it("an axle: points every 2 LDU from tip to tip, along it", () => {
+    const { xs, axes } = along("3705.dat");
+    expect(xs.length).toBe(41);
+    expect(span(xs)).toEqual([-40, 40]);
+    expect([...axes].every((a) => a === "1,0,0" || a === "-1,0,0")).toBe(true);
+  });
+
+  it("a notched axle runs across its notches; one with a stop is two, either side of it; an axle pin's axle half", () => {
+    expect(span(along("32062.dat").xs)).toEqual([-20, 20]);
+    const stop = along("99008.dat").xs;
+    expect(span(stop)).toEqual([-40, 40]);
+    expect(stop.some((x) => x > 1 && x < 19)).toBe(false);
+    expect(span(along("43093.dat").xs)).toEqual([0, 20]);
+  });
+
+  it("axle holes drawn in pieces (perimeters, teeth): both openings; none along a beam", () => {
+    for (const n of ["32064b.dat", "6589.dat"]) expect(ports.get(n)!.filter((p) => p.kind === "axleHole").length).toBe(2);
+    expect(along("32523.dat").xs).toEqual([]);
   });
 });

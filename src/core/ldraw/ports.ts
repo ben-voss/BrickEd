@@ -12,8 +12,10 @@
  *             primitives, which every hole (beamhole, connhole, …) puts at
  *             each of its faces, origin on the face, +Y into the hole.
  *   axleHole  each opening of a whole axle hole (axlehole, axlehol4/5,
- *             axl2/3/4hole): along its Y from 0 to its length. (The
- *             partial ones, axlehol8 and so on, draw axles too: left out.)
+ *             axl2/3/4hole; the perimeters of holes drawn in pieces,
+ *             axl2/3/5hol8, and a hole's teeth, axlehol6): along its Y from
+ *             0 to its length. (axlehol8 draws an axle's outside: see shaft.
+ *             The other pieces are left out.)
  *   nozzle    a pneumatic part's nozzle, which the library draws plainly,
  *             with no primitive of its own: a 4-4con3 cone of about a
  *             nozzle's radius (2.3 to 4.6 LDU: stepped outlets narrow) at its tip, behind which
@@ -48,14 +50,20 @@
  *             out along it, 20 LDU long or 40), or from a collar at a pin's
  *             tip (connectcollar*: its +Y back along the pin, which is drawn
  *             plainly: 61332), a hole's length back from it.
+ *   shaft     a point along an axle's body, every 2 LDU from tip to tip,
+ *             its Y along the axle, its X along one of its arms: where it
+ *             sits in a hole. From the axle primitive that draws an axle's
+ *             outside (axlehol8, which axleend20 draws too), facing out,
+ *             coaxial stretches a notch apart (32062) as one, out to the
+ *             tips (axle ports) just past their ends.
  */
 
 import { compose } from "./matrix";
 
-export type PortKind = "pinHole" | "axleHole" | "nozzle" | "axle" | "bar" | "barEnd" | "barHole" | "pin";
+export type PortKind = "pinHole" | "axleHole" | "nozzle" | "axle" | "bar" | "barEnd" | "barHole" | "pin" | "shaft";
 
 /** As PartGeometryData.ports stores them: a code, then the 12 numbers of the transform. */
-export const PORT_CODES: readonly PortKind[] = ["pinHole", "axleHole", "nozzle", "axle", "bar", "barEnd", "barHole", "pin"];
+export const PORT_CODES: readonly PortKind[] = ["pinHole", "axleHole", "nozzle", "axle", "bar", "barEnd", "barHole", "pin", "shaft"];
 
 export interface Port {
   kind: PortKind;
@@ -82,9 +90,11 @@ const LONG_PIN = /^confric3\.dat$/;
 const PIN_COLLAR = /^connectcollar\d+\.dat$/;
 /** A pin hole's length (a beam's thickness: LDU). */
 const PIN_LENGTH = 20;
-const AXLE_HOLE = /^(axlehole|axlehol4|axlehol5|axl[234]hole)\.dat$/;
+const AXLE_HOLE = /^(axlehole|axlehol4|axlehol5|axlehol6|axl[234]hole|axl[235]hol8)\.dat$/;
 /** An axle's tip (not axleend20, a stretch of axle with an axleend2 at its far end; not axl2end and the like, axle holes' faces). */
 const AXLE_END = /^axleend(2|2hole)?\.dat$/;
+/** What an axle's body is drawn with (its outside: facing out; a hole's are axlehole and kin). */
+const AXLE_SHAPE = /^axlehol8\.dat$/;
 /** What a bar is drawn with: cylinders, and the discs that cap its ends. */
 const BAR_SHAPE = /^4-4(cyli|cylo|cylc|disc)\.dat$/;
 /** Round primitives a nozzle is drawn with: cylinders, cones, and the tori that round off a lip. */
@@ -114,6 +124,9 @@ export function portsOfPrimitive(name: string, m: readonly number[]): Port[] {
 
 /** Whether a type-1 line names a primitive a bar may be drawn with (see barsOf). */
 export const isBarShape = (name: string) => BAR_SHAPE.test(baseName(name));
+
+/** Whether a type-1 line names the primitive an axle's body is drawn with (see axlesOf). */
+export const isAxleShape = (name: string) => AXLE_SHAPE.test(baseName(name));
 
 /** Whether a type-1 line names a round primitive a nozzle may be made of (see nozzlesOf). */
 export const isRound = (name: string) => ROUND.test(baseName(name));
@@ -299,6 +312,69 @@ export function barsOf(shapes: readonly BarShape[]): Port[] {
         const back = Math.min(BAR_SLEEVE, (t1 - t0) / 2) * way;
         if (caps.some((c) => len(sub(c.c, p)) < JOIN && Math.abs(Math.abs(dot(c.axis, l.axis)) - 1) < 1e-3))
           out.push({ kind: "barEnd", m: portFrame(at(t - back), scale(l.axis, way)), reach: Math.abs(back) });
+      }
+    }
+  }
+  return out;
+}
+
+/** How far apart the points along an axle are, the widest notch it runs across, and how far past its body a tip may be (LDU). */
+const AXLE_STEP = 2;
+const AXLE_NOTCH = 4;
+const AXLE_TIP = 3;
+
+/**
+ * The axles among a part's axle stretches (axlehol8, each as placed in part
+ * space, facing out or in), as shaft ports: see the module comment. `tips`:
+ * the part's axle ports (its axles' tips).
+ */
+export function axlesOf(shapes: readonly BarShape[], tips: readonly Port[]): Port[] {
+  const lines: { o: V3; axis: V3; arm: V3; spans: [number, number][] }[] = [];
+  for (const s of shapes) {
+    const y = col(s.m, 1);
+    if (!s.outward || len(y) < 1e-3) continue;
+    const axis = unit(y);
+    const start: V3 = [s.m[9], s.m[10], s.m[11]];
+    const onLine = (l: (typeof lines)[number]) => {
+      if (Math.abs(Math.abs(dot(l.axis, axis)) - 1) > 1e-3) return false;
+      const d = sub(start, l.o);
+      return len(sub(d, scale(l.axis, dot(d, l.axis)))) < JOIN;
+    };
+    let line = lines.find(onLine);
+    if (!line) {
+      // Its arm: its X, square to the axis.
+      const x = col(s.m, 0);
+      lines.push((line = { o: start, axis, arm: unit(sub(x, scale(axis, dot(x, axis)))), spans: [] }));
+    }
+    const [a, b] = [dot(sub(start, line.o), line.axis), dot(sub(add(start, y), line.o), line.axis)];
+    line.spans.push([Math.min(a, b), Math.max(a, b)]);
+  }
+  const out: Port[] = [];
+  for (const l of lines) {
+    const spans = l.spans.sort((p, q) => p[0] - q[0]);
+    const axles: [number, number][] = [];
+    for (const s of spans) {
+      const last = axles.at(-1);
+      if (last && s[0] <= last[1] + AXLE_NOTCH) last[1] = Math.max(last[1], s[1]);
+      else axles.push([s[0], s[1]]);
+    }
+    // Out to the tips just past either end.
+    const along = tips.flatMap((t) => {
+      const d = sub([t.m[9], t.m[10], t.m[11]], l.o);
+      const a = dot(d, l.axis);
+      return len(sub(d, scale(l.axis, a))) < JOIN ? [a] : [];
+    });
+    const z = cross(l.arm, l.axis);
+    for (const span of axles) {
+      for (const a of along) {
+        if (a < span[0] && a >= span[0] - AXLE_TIP) span[0] = a;
+        if (a > span[1] && a <= span[1] + AXLE_TIP) span[1] = a;
+      }
+      const [t0, t1] = span;
+      const n = Math.max(1, Math.round((t1 - t0) / AXLE_STEP));
+      for (let i = 0; i <= n; i++) {
+        const p = add(l.o, scale(l.axis, t0 + ((t1 - t0) * i) / n));
+        out.push({ kind: "shaft", m: [l.arm[0], l.axis[0], z[0], l.arm[1], l.axis[1], z[1], l.arm[2], l.axis[2], z[2], p[0], p[1], p[2]] });
       }
     }
   }

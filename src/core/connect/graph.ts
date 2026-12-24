@@ -13,13 +13,15 @@
  * the bar's. So turning a shoulder turns the arm and the hand, not the rest
  * of the figure, however much of the figure there is. If the two sides are
  * still joined another way (a figure holding a bar with both hands), the
- * joint can't turn on its own.
+ * joint can't turn on its own; unless that way is through joints that turn
+ * about the same line (an axle through two beams' holes, a pin through
+ * three beams): it turns in those too.
  */
 
 import type { Mat } from "../document/Document";
 import { compose, inverse } from "../ldraw/matrix";
 import { turn } from "../move/hinges";
-import { MEET, placed, type Connector } from "./connectors";
+import { MEET, placed, slides, turns, type Connector } from "./connectors";
 
 /** A part of the model: an id (a reference's), where it is, and its connectors in its own space. */
 export interface Node {
@@ -41,7 +43,7 @@ export interface Graph {
   links: Link[];
 }
 
-/** How far a clip may be from a bar's port along the bar (the ports are 2 LDU apart: anywhere between them). */
+/** How far a clip (or an axle) may be from a bar's port (an axle's) along it (the ports are 2 LDU apart: anywhere between them). */
 const SLIDE = 1 + 1e-6;
 
 /** Spatial hash cells for connectors' origins (LDU). */
@@ -49,8 +51,8 @@ const CELL = 4;
 
 /**
  * The peg's angle in the socket if they meet (see jointAngle), both placed;
- * a clip (turnSlide) may sit anywhere within SLIDE of the socket along its
- * axis. Its distance as a second value (to pick the nearest).
+ * a clip or an axle (turnSlide, slide) may sit anywhere within SLIDE of the
+ * socket along its axis. Its distance as a second value (to pick the nearest).
  */
 function meeting(socket: Connector, peg: Connector): { angle: number; distance: number } | null {
   if (socket.kind !== peg.kind) return null;
@@ -58,8 +60,7 @@ function meeting(socket: Connector, peg: Connector): { angle: number; distance: 
   if (r[4] < 0.9995) return null;
   const across = Math.hypot(r[9], r[11]);
   const along = Math.abs(r[10]);
-  const slides = socket.motion.kind === "turnSlide";
-  if (across > MEET || along > (slides ? SLIDE : MEET)) return null;
+  if (across > MEET || along > (slides(socket.motion) ? SLIDE : MEET)) return null;
   return { angle: (Math.atan2(r[2], r[0]) * 180) / Math.PI, distance: Math.hypot(across, along) };
 }
 
@@ -114,16 +115,17 @@ export function connect(nodes: readonly Node[]): Graph {
   return { nodes, links };
 }
 
-/** The nodes reached from `from` along the links, but `cut`. */
-function reach(graph: Graph, from: number, cut: Link | null): Set<number> {
+/** The nodes reached from `from` along the links, but those `cut`, and not into `walls`. */
+function reach(graph: Graph, from: number, cut: Link | ReadonlySet<Link> | null, walls?: ReadonlySet<number>): Set<number> {
+  const isCut = (l: Link) => (cut instanceof Set ? cut.has(l) : l === cut);
   const seen = new Set([from]);
   const todo = [from];
   while (todo.length > 0) {
     const n = todo.pop()!;
     for (const l of graph.links) {
-      if (l === cut) continue;
+      if (isCut(l)) continue;
       const other = l.socket.node === n ? l.peg.node : l.peg.node === n ? l.socket.node : -1;
-      if (other >= 0 && !seen.has(other)) {
+      if (other >= 0 && !seen.has(other) && !walls?.has(other)) {
         seen.add(other);
         todo.push(other);
       }
@@ -137,8 +139,8 @@ export function assembly(graph: Graph, node: number): Set<number> {
   return reach(graph, node, null);
 }
 
-/** The nodes joined to `node`, it included, but not through `cut`. */
-export function apart(graph: Graph, node: number, cut: Link): Set<number> {
+/** The nodes joined to `node`, it included, but not through the links `cut`. */
+export function apart(graph: Graph, node: number, cut: ReadonlySet<Link>): Set<number> {
   return reach(graph, node, cut);
 }
 
@@ -149,9 +151,32 @@ export function apart(graph: Graph, node: number, cut: Link): Set<number> {
 export function beyond(graph: Graph, link: Link): { side: "socket" | "peg"; nodes: Set<number> } | null {
   const side = socketOf(graph, link).child ?? "peg";
   const from = side === "peg" ? link.peg.node : link.socket.node;
-  const nodes = reach(graph, from, link);
-  if (nodes.has(side === "peg" ? link.socket.node : link.peg.node)) return null;
+  // What stays: the other side, as far as it reaches but through joints turning about this one's line (an
+  // axle's other bearings); then what turns: all the rest this side reaches (a head's hair, on the neck's line too).
+  const stays = reach(graph, side === "peg" ? link.socket.node : link.peg.node, coaxial(graph, link));
+  if (stays.has(from)) return null;
+  const nodes = reach(graph, from, link, stays);
   return { side, nodes };
+}
+
+/** How far off a line another joint's pivot may be, and still turn about it (LDU). */
+const ON_LINE = 0.5;
+
+/** `link` and the other joints that turn about the same line as it (bearings of one axle, or of one pin). */
+export function coaxial(graph: Graph, link: Link): Set<Link> {
+  const s = socketOf(graph, link).m;
+  const axis = [s[1], s[4], s[7]];
+  const out = new Set([link]);
+  for (const l of graph.links) {
+    if (l === link) continue;
+    const o = socketOf(graph, l);
+    if (!turns(o.motion)) continue;
+    if (Math.abs(Math.abs(o.m[1] * axis[0] + o.m[4] * axis[1] + o.m[7] * axis[2]) - 1) > 1e-4) continue;
+    const d = [o.m[9] - s[9], o.m[10] - s[10], o.m[11] - s[11]];
+    const a = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2];
+    if (Math.hypot(d[0] - a * axis[0], d[1] - a * axis[1], d[2] - a * axis[2]) <= ON_LINE) out.add(l);
+  }
+  return out;
 }
 
 /** A link's socket, placed (model space). */

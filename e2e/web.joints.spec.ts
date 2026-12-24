@@ -285,3 +285,44 @@ test("a Technic brick turning on a pin takes the plate on its studs round with i
   expect(after[3].m.slice(9)).not.toEqual(before[3].m.slice(9));
   expect(errors).toEqual([]);
 });
+
+test("an axle dragged into a beam's hole goes along it; a gear held on it turns it, the beam staying", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  const lines = ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 32523.dat", "1 0 0 -30 70 1 0 0 0 1 0 0 0 1 3705.dat"];
+  await editor(page, `e.paste(${JSON.stringify(lines.join("\n") + "\n")}, null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  const [beam, axle] = await parts(page);
+  // The axle, by a point near one end (off its gizmo), to the beam's middle hole: stood up in it.
+  await editor(page, `e.select([${axle.id}])`);
+  await dragBetween(page, [axle.m[9] + 30, axle.m[10], axle.m[11]], [beam.m[9], beam.m[10] - 10, beam.m[11]]);
+  const [, put] = await parts(page);
+  expect([put.m[9], put.m[11]]).toEqual([beam.m[9], beam.m[11]]);
+  expect(Math.abs(put.m[3])).toBe(1); // (its X, along it, upright)
+  await expect(page.locator(".properties").getByTestId("joints")).toContainText("Axle");
+
+  // A gear on an axle through the beam, below it: selected, its axle's joint in the beam turns the axle and it.
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  const built = [
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 32523.dat",
+    "1 0 0 10 0 0 1 0 -1 0 0 0 0 1 3705.dat",
+    "1 14 0 30 0 1 0 0 0 0 -1 0 1 0 3647.dat",
+  ];
+  await editor(page, `e.paste(${JSON.stringify(built.join("\n") + "\n")}, null)`);
+  const before = await parts(page);
+  await editor(page, `e.select([${before[2].id}])`);
+  const panel = page.locator(".properties");
+  await expect(panel.getByTestId("joints")).toContainText("Axle");
+  const field = panel.getByTestId("joint-value-0");
+  await field.fill(String(Number(await field.inputValue()) + 90));
+  await field.press("Enter");
+  const after = await parts(page);
+  expect(after[0]).toEqual(before[0]);
+  for (const k of [1, 2]) {
+    // A quarter turn about the hole's line (the model's Y): where they were, their rows for Y as they were, for X square to before.
+    expect(after[k].m.slice(9)).toEqual(before[k].m.slice(9));
+    expect(after[k].m.slice(3, 6)).toEqual(before[k].m.slice(3, 6));
+    expect(Math.abs(after[k].m[0] * before[k].m[0] + after[k].m[1] * before[k].m[1] + after[k].m[2] * before[k].m[2])).toBe(0);
+  }
+  expect(errors).toEqual([]);
+});

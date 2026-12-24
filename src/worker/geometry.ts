@@ -9,7 +9,9 @@ import { isSnapStud } from "@core/ldraw/studSnap";
 import { isJoint } from "@core/ldraw/collision";
 import { collisionBoxes } from "./collisionShape";
 import {
+  axlesOf,
   barsOf,
+  isAxleShape,
   isBarShape,
   isRound,
   nozzlesOf,
@@ -26,6 +28,8 @@ interface PortsFound {
   rounds: { name: string; m: number[] }[];
   /** Bars' cylinders and caps, drawn in the part or its subparts themselves (not in a primitive), certified (see barsOf). */
   bars: BarShape[];
+  /** Axles' stretches, wherever drawn (axleend20, a primitive, draws one), certified (see axlesOf). */
+  axles: BarShape[];
 }
 
 /**
@@ -253,6 +257,8 @@ function flatten(
             // Which way it faces (a bar out, a hole in): as its triangles will be wound.
             if (cert && !file.primitive && isBarShape(name))
               ports.bars.push({ name, m: placed, outward: det3(placed) < 0 === (invert !== cmd.invert) });
+            // (Facing out unless inverted: flatten keeps a mirrored copy's triangles facing as they did.)
+            if (cert && isAxleShape(name)) ports.axles.push({ name, m: placed, outward: invert === cmd.invert });
           }
           if (studs && INSTANCED_STUDS.has(name) && resolve(name)) {
             studs.push({ kind: name, m: compose(m, cmd.m), color: inheritColor(cmd.color, ctx) });
@@ -406,7 +412,7 @@ export function buildPartGeometry(
 ): PartGeometryData {
   const studRefs: StudRef[] = [];
   const found: number[][] = [];
-  const portsFound: PortsFound = { ports: [], rounds: [], bars: [] };
+  const portsFound: PortsFound = { ports: [], rounds: [], bars: [], axles: [] };
   const f0 = flatten(part, resolve, missing, 0, studRefs, found, portsFound);
   // Nozzles are drawn plainly: looked for only in pneumatic parts, where they are (not in tubes: their bulged ends look alike).
   const pneumatic = /pneumatic/i.test(part.description) && !/pneumatic tube/i.test(part.description);
@@ -442,7 +448,15 @@ export function buildPartGeometry(
     studs,
     connectors: connectorsOf(found),
     ports: packPorts(
-      uniquePorts([...portsFound.ports, ...nozzles, ...(/pneumatic/i.test(part.description) ? [] : barsOf(portsFound.bars))]),
+      uniquePorts([
+        ...portsFound.ports,
+        ...nozzles,
+        ...(/pneumatic/i.test(part.description) ? [] : barsOf(portsFound.bars)),
+        ...axlesOf(
+          portsFound.axles,
+          portsFound.ports.filter((p) => p.kind === "axle"),
+        ),
+      ]),
     ),
     collision: collisionOf(f0),
   };

@@ -123,10 +123,21 @@ import { posed, type Movement, type ShapePieces, type YExtent } from "@core/move
 import { HINGES, hingeMechanism, turn } from "@core/move/hinges";
 import { assemblyMechanism } from "@core/connect/assembly";
 import { stackedOn, type Stackable, type Vec3 as StackVec } from "@core/connect/stacking";
-import { connectorsOf, isPart, placed, type Connector as Joinable, type PartInfo } from "@core/connect/connectors";
+import { connectorsOf, isPart, placed, turns, type Connector as Joinable, type PartInfo } from "@core/connect/connectors";
 import { barSockets, minifigConnectors } from "@core/connect/minifig";
-import { pinConnectors } from "@core/connect/pins";
-import { apart, assembly, beyond, connect, socketOf, turnTo, type Graph, type Link, type Node as JointNode } from "@core/connect/graph";
+import { technicConnectors } from "@core/connect/technic";
+import {
+  apart,
+  assembly,
+  beyond,
+  coaxial,
+  connect,
+  socketOf,
+  turnTo,
+  type Graph,
+  type Link,
+  type Node as JointNode,
+} from "@core/connect/graph";
 import { MINIFIG_POSES, posed as posedFigure } from "@core/connect/poses";
 import { clampValues, mechanismOf, posedMechanism, valuesOfShape, type Mechanism } from "@core/move/mechanism";
 import { freePoseName, newPoseFile, posedPart, readPose, reposed } from "@core/move/poseFile";
@@ -3499,7 +3510,7 @@ export class Editor {
     if (missing.length > 0) void this.readPartInfos(missing);
     if (!findFile(this.doc, file)) {
       const ports = this.viewer.partPorts(normaliseName(file));
-      out.push(...barSockets(ports), ...pinConnectors(ports));
+      out.push(...barSockets(ports), ...technicConnectors(ports));
     }
     return out;
   }
@@ -3623,7 +3634,12 @@ export class Editor {
   // an arm and its hand in a shoulder), one undo step. With collision
   // detection on, it stops where it would go into something.
 
-  /** The one part selected and its joints that turn (the links it is in), by name. Null if none. */
+  /**
+   * The one part selected and its joints that turn, by name: the links it is
+   * in, and those of what it is held on by an axle (a gear's: the axle's in
+   * a beam), one for each two parts joined (an axle through both faces of a
+   * hole: one). Null if none.
+   */
   private selectedJoints(): {
     graph: Graph;
     joints: { link: Link; name: string; min: number; max: number; side: ReturnType<typeof beyond> }[];
@@ -3632,23 +3648,38 @@ export class Editor {
     if (refs.length !== 1) return null;
     const graph = connect(this.jointNodes());
     const i = graph.nodes.findIndex((n) => n.id === refs[0].id);
+    const held = this.heldWith(graph, i);
+    const pairs = new Set<string>();
     const joints = graph.links
-      .filter((l) => l.socket.node === i || l.peg.node === i)
+      .filter((l) => held.has(l.socket.node) !== held.has(l.peg.node))
+      .filter((l) => {
+        const pair = [l.socket.node, l.peg.node].sort((a, b) => a - b).join(":");
+        return !pairs.has(pair) && !!pairs.add(pair);
+      })
       .map((link) => {
         const { name, kind, motion } = socketOf(graph, link);
         const [min, max] = motion.kind === "turn" ? [motion.min, motion.max] : [-180, 180];
-        return {
-          link,
-          name: name ?? kind,
-          min,
-          max,
-          side: motion.kind === "fixed" ? null : beyond(graph, link),
-          fixed: motion.kind === "fixed",
-        };
+        return { link, name: name ?? kind, min, max, side: turns(motion) ? beyond(graph, link) : null, fixed: !turns(motion) };
       })
       .filter((j) => !j.fixed)
       .sort((a, b) => a.name.localeCompare(b.name));
     return i >= 0 && joints.length > 0 ? { graph, joints } : null;
+  }
+
+  /** Node `i` and what is held on the same axle as it, through axle holes (a gear, its axle, the gears beside it): -1, none. */
+  private heldWith(graph: Graph, i: number): Set<number> {
+    const out = new Set<number>(i >= 0 ? [i] : []);
+    const todo = [...out];
+    while (todo.length > 0) {
+      const n = todo.pop()!;
+      for (const l of graph.links) {
+        const other = l.socket.node === n ? l.peg.node : l.peg.node === n ? l.socket.node : -1;
+        if (other < 0 || out.has(other) || socketOf(graph, l).motion.kind !== "slide") continue;
+        out.add(other);
+        todo.push(other);
+      }
+    }
+    return out;
   }
 
   /** The figure the one part selected is in (everything joined to it), if it has joints a pose names; else null. */
@@ -3744,11 +3775,12 @@ export class Editor {
     const ids = new Set([...side].map((n) => graph.nodes[n].id));
     const fixed = side.has(link.peg.node) ? link.socket.node : link.peg.node;
     const index = new Map(graph.nodes.map((n, i) => [n.id, i]));
-    /** Joined to a part, not through the joint; null if the other side is among them. */
+    const cut = coaxial(graph, link);
+    /** Joined to a part, not through the joint (nor others on its line); null if the other side is among them. */
     const beyondIt = (id: number) => {
       const i = index.get(id);
       if (i === undefined) return [id];
-      const reached = apart(graph, i, link);
+      const reached = apart(graph, i, cut);
       return reached.has(fixed) ? null : [...reached].map((n) => graph.nodes[n].id);
     };
     for (const id of stackedOn(this.stackables(), ids, (id) => beyondIt(id) ?? [])) if (beyondIt(id)) ids.add(id);
