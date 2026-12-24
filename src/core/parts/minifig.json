@@ -1,0 +1,184 @@
+{
+  "$comment": [
+    "Copyright (c) 2021-2026 Ben Voß. Licensed under the MIT License. See LICENCE in the project root. SPDX-License-Identifier: MIT",
+    "Minifig joints by part family (see core/connect/minifig.ts and README.md here).",
+    "families: which family a part is in, by its description (a leading ~ dropped): the first whose 'match' (regular expressions) one fits",
+    "and whose 'except' none does; 'parts' and 'notParts' name library parts in or out whatever their descriptions. 'never': no family.",
+    "joints: where a parent family places a child ('place': the child's origin at 'at', turned 'deg' about 'turn', at angle 0),",
+    "and the child's pivot in its own space ('pivot': at 'at', turned likewise, its Y along its 'along' axis: what it turns about).",
+    "motions: how far each kind of joint goes."
+  ],
+  "never": ["\\bGiant\\b"],
+  "families": [
+    { "family": "torso", "match": ["^Minifig Torso\\b"] },
+    { "family": "armRight", "match": ["^Minifig Arm Right\\b"] },
+    { "family": "armLeft", "match": ["^Minifig Arm Left\\b"] },
+    { "family": "armLongRight", "match": ["^Minifig Arm Long Right\\b"] },
+    { "family": "armLongLeft", "match": ["^Minifig Arm Long Left\\b"] },
+    { "family": "hand", "match": ["^Minifig Hand\\b"] },
+    { "family": "hips", "match": ["^Minifig Hips\\b"] },
+    { "family": "legRight", "match": ["^Minifig Leg (Medium |Faun )?Right\\b", "^Minifig Leg Wooden\\b"] },
+    { "family": "legLeft", "match": ["^Minifig Leg (Medium |Faun )?Left\\b"] },
+    { "family": "head", "match": ["^Minifig Head(?=\\s|$)"] },
+    {
+      "family": "headgear",
+      "match": ["^Minifig (Hair|Hat|Helmet|Headdress|Headgear|Cap|Hood|Crown|Tiara|Turban|Bandana|Beanie|Wig|Headband)\\b"],
+      "except": ["\\b(Visor|Plume)\\b"]
+    },
+    {
+      "family": "headgear",
+      "match": [
+        "^Minifig\\b.*\\b(Hair|Hat|Helmet|Cap|Hood|Crown|Bandana|Head Wrap|Mask|Kepi|Shako|Fez|Sombrero|Bicorne|Tricorne|Bonnet|Beret)\\b"
+      ],
+      "except": ["\\b(Plume|Feathers?|Feathered|Visor|Collar|Breathing Hose|Oxygen|Torso|Body)\\b", "\\bHead\\b(?! Wrap)"]
+    },
+    {
+      "family": "neckwear",
+      "match": [
+        "^Minifig (Armour|Airtanks|Backpack|Lifevest|Life Jacket|Vest|Beard|Arrow Quiver|Quiver|Cape|Epaulette|Shoulder|Neck|Scarf|Collar|Bib|Necklace|Breastplate|Jet ?Pack|Jetpack|Scuba Tank|Wings|Bowtie|Bow Tie|Sash|Poncho)\\b"
+      ],
+      "except": ["\\bCloth\\b"],
+      "notParts": ["30158a.dat", "30158b.dat", "30158c.dat", "30158d.dat"]
+    },
+    {
+      "family": "skirt",
+      "match": ["^Minifig Skirt\\b"],
+      "except": ["\\b\\d+(\\.\\d+)?L\\b", "\\bCloth\\b"],
+      "notParts": ["26701.dat", "75674.dat"]
+    }
+  ],
+  "motions": {
+    "turn": { "kind": "turn", "min": -180, "max": 180, "step": 15 },
+    "swing": { "kind": "turn", "min": -90, "max": 90, "step": 15 },
+    "fixed": { "kind": "fixed" },
+    "grip": { "kind": "turnSlide", "step": 15 }
+  },
+  "joints": [
+    {
+      "kind": "shoulderRight",
+      "name": "Right Shoulder",
+      "parent": "torso",
+      "child": ["armRight", "armLongRight"],
+      "place": { "at": [-15.552, 9, 0], "turn": [0, 0, 1], "deg": 9.782 },
+      "pivot": { "along": "x" },
+      "motion": "turn"
+    },
+    {
+      "kind": "shoulderLeft",
+      "name": "Left Shoulder",
+      "parent": "torso",
+      "child": ["armLeft", "armLongLeft"],
+      "place": { "at": [15.552, 9, 0], "turn": [0, 0, 1], "deg": -9.782 },
+      "pivot": { "along": "x" },
+      "motion": "turn"
+    },
+    {
+      "kind": "wrist",
+      "name": "Right Wrist",
+      "parent": "armRight",
+      "child": ["hand"],
+      "place": { "at": [-5, 18.89, -9.898], "turn": [1, 0, 0], "deg": 45 },
+      "pivot": { "along": "z" },
+      "motion": "turn"
+    },
+    {
+      "kind": "wrist",
+      "name": "Left Wrist",
+      "parent": "armLeft",
+      "child": ["hand"],
+      "place": { "at": [5, 18.89, -9.898], "turn": [1, 0, 0], "deg": 45 },
+      "pivot": { "along": "z" },
+      "motion": "turn"
+    },
+    {
+      "kind": "wrist",
+      "name": "Right Wrist",
+      "parent": "armLongRight",
+      "child": ["hand"],
+      "place": { "at": [-6.897, 24.607, -15.896], "turn": [0.9982, 0.0579, 0.0175], "deg": 33.64 },
+      "pivot": { "along": "z" },
+      "motion": "turn"
+    },
+    {
+      "kind": "wrist",
+      "name": "Left Wrist",
+      "parent": "armLongLeft",
+      "child": ["hand"],
+      "place": { "at": [6.897, 24.607, -15.896], "turn": [0.9982, 0.0579, 0.0175], "deg": 33.64 },
+      "pivot": { "along": "z" },
+      "motion": "turn"
+    },
+    {
+      "kind": "waist",
+      "name": "Waist",
+      "parent": "torso",
+      "child": ["hips"],
+      "place": { "at": [0, 32, 0] },
+      "pivot": { "along": "y" },
+      "motion": "fixed"
+    },
+    {
+      "kind": "hipRight",
+      "name": "Right Leg",
+      "parent": "hips",
+      "child": ["legRight"],
+      "place": { "at": [0, 12, 0] },
+      "pivot": { "along": "x" },
+      "motion": "swing"
+    },
+    {
+      "kind": "hipLeft",
+      "name": "Left Leg",
+      "parent": "hips",
+      "child": ["legLeft"],
+      "place": { "at": [0, 12, 0] },
+      "pivot": { "along": "x" },
+      "motion": "swing"
+    },
+    {
+      "kind": "neck",
+      "name": "Neck",
+      "parent": "torso",
+      "child": ["head"],
+      "place": { "at": [0, -24, 0] },
+      "pivot": { "at": [0, 24, 0], "along": "y" },
+      "motion": "turn"
+    },
+    {
+      "kind": "headgear",
+      "name": "Headgear",
+      "parent": "head",
+      "child": ["headgear"],
+      "place": { "at": [0, 0, 0] },
+      "pivot": { "along": "y" },
+      "motion": "turn"
+    },
+    {
+      "kind": "neckwear",
+      "name": "Neckwear",
+      "parent": "torso",
+      "child": ["neckwear"],
+      "place": { "at": [0, 0, 0] },
+      "pivot": { "along": "y" },
+      "motion": "fixed"
+    },
+    {
+      "kind": "skirt",
+      "name": "Skirt",
+      "parent": "hips",
+      "child": ["skirt"],
+      "place": { "at": [0, 0, 0] },
+      "pivot": { "along": "y" },
+      "motion": "fixed"
+    },
+    {
+      "kind": "grip",
+      "name": "Grip",
+      "parent": null,
+      "child": ["hand"],
+      "place": { "at": [0, 0, 0] },
+      "pivot": { "at": [0, -0.8229, -9.8948], "turn": [1, 0, 0], "deg": 14.5, "along": "y" },
+      "motion": "grip"
+    }
+  ]
+}

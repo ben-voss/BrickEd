@@ -34,7 +34,8 @@
  *             origin on the tip, +Y into the axle.
  *   bar       a point along a bar (a 3.2 mm one: a cylinder of radius 4
  *             LDU, which the library draws plainly, as 4-4cyli, -cylo or
- *             -cylc), every 2 LDU from end to end, its Y along the bar:
+ *             -cylc, or as parts of one, 1-4cyli and the like, that go
+ *             right round), every 2 LDU from end to end, its Y along the bar:
  *             where a clip or a ring goes round it. Facing out (a hole of
  *             that size is the same cylinder turned inside out), drawn in
  *             the part or its subparts (the solid tube under a 1 x N plate,
@@ -45,6 +46,12 @@
  *   barEnd    a bar's free tip, capped by a 4-4disc: where a tube pushed
  *             on over it stops (6 LDU back from the tip, as far onto it as
  *             onto a nozzle; less on a short bar), pointing out along it.
+ *   clip      a clip that goes round a bar: a clip primitive's (clip1 to
+ *             clip16, as ports.json places them), or, in a part said to
+ *             have clips, the same cylinders as a bar's facing in, going
+ *             from half to most of the way round (open on one side), at
+ *             least 2 LDU long: its middle, its Y along it, its X out
+ *             through its opening.
  *   barHole   a hole a bar goes through (the same cylinders facing in, as
  *             in a minifig chain's end ring): its middle, its Y along it.
  *   pin       where a Technic pin goes into a hole, every hole's length
@@ -62,12 +69,24 @@
  *             tips (axle ports) just past their ends.
  */
 
+import { primitivePortSpecs, type PortSpec } from "../parts/config";
 import { compose } from "./matrix";
 
-export type PortKind = "pinHole" | "axleHole" | "nozzle" | "axle" | "bar" | "barEnd" | "barHole" | "pin" | "shaft";
+export type PortKind = "pinHole" | "axleHole" | "nozzle" | "axle" | "bar" | "barEnd" | "barHole" | "pin" | "shaft" | "clip";
 
 /** As PartGeometryData.ports stores them: a code, then the 12 numbers of the transform. */
-export const PORT_CODES: readonly PortKind[] = ["pinHole", "axleHole", "nozzle", "axle", "bar", "barEnd", "barHole", "pin", "shaft"];
+export const PORT_CODES: readonly PortKind[] = [
+  "pinHole",
+  "axleHole",
+  "nozzle",
+  "axle",
+  "bar",
+  "barEnd",
+  "barHole",
+  "pin",
+  "shaft",
+  "clip",
+];
 
 export interface Port {
   kind: PortKind;
@@ -99,8 +118,14 @@ const AXLE_HOLE = /^(axlehole|axlehol4|axlehol5|axlehol6|axl[234]hole|axl[235]ho
 const AXLE_END = /^axleend(2|2hole)?\.dat$/;
 /** What an axle's body is drawn with (its outside: facing out; a hole's are axlehole and kin). */
 const AXLE_SHAPE = /^axlehol8\.dat$/;
-/** What a bar is drawn with: cylinders, and the discs that cap its ends. */
-const BAR_SHAPE = /^4-4(cyli|cylo|cylc|disc)\.dat$/;
+/**
+ * What a bar is drawn with: cylinders (whole, or parts of one: n-d, n
+ * d-ths of the way round, that together go right round), and the discs
+ * that cap its ends.
+ */
+const BAR_SHAPE = /^(\d+-\d+(cyli|cylo|cylc)|4-4disc)\.dat$/;
+/** How far round a cylinder primitive goes (4-4: all the way), from its name. */
+const CYLINDER_SHARE = /^(\d+)-(\d+)cyl/;
 /** Round primitives a nozzle is drawn with: cylinders, cones, and the tori that round off a lip. */
 const ROUND = /^(4-4(cyli|con\d+)|t\d\d[oiq]\d{4})\.dat$/;
 /** A torus primitive's name: its minor radius as a share of its major (tNNoRRRR: RRRR / 10000). */
@@ -123,8 +148,40 @@ export function portsOfPrimitive(name: string, m: readonly number[]): Port[] {
   const step = PIN_LENGTH / (len(col(m, 1)) || 1);
   if (PIN.test(n)) return (LONG_PIN.test(n) ? [0, -step] : [0]).map((at) => ({ kind: "pin" as const, m: unitFrame(m, false, at) }));
   if (PIN_COLLAR.test(n)) return [{ kind: "pin", m: unitFrame(m, false, step) }];
-  return [];
+  // A primitive ports.json knows (a clip): its ports there.
+  return specPorts(primitivePortSpecs(n), m);
 }
+
+/**
+ * Ports as a config file gives them (see core/parts/config.ts), placed by
+ * `m`: each at its point, its Y along its way (a clip's X out through its
+ * opening); a bar's points every 2 LDU from end to end, Y from one to the
+ * other.
+ */
+export function specPorts(specs: readonly PortSpec[], m: readonly number[] = IDENTITY): Port[] {
+  const point = (v: V3): V3 => [
+    m[0] * v[0] + m[1] * v[1] + m[2] * v[2] + m[9],
+    m[3] * v[0] + m[4] * v[1] + m[5] * v[2] + m[10],
+    m[6] * v[0] + m[7] * v[1] + m[8] * v[2] + m[11],
+  ];
+  const way = (v: V3): V3 =>
+    unit([m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]]);
+  const out: Port[] = [];
+  for (const s of specs) {
+    if (s.kind === "bar") {
+      const [a, b] = [point(s.from), point(s.to)];
+      const length = len(sub(b, a));
+      if (length < 1e-6) continue;
+      const y = scale(sub(b, a), 1 / length);
+      const n = Math.max(1, Math.round(length / BAR_STEP));
+      for (let i = 0; i <= n; i++) out.push({ kind: "bar", m: portFrame(add(a, scale(y, (length * i) / n)), scale(y, -1)) });
+    } else if (s.kind === "clip") out.push({ kind: "clip", m: clipFrame(point(s.at), way(s.along), way(s.opening)) });
+    else out.push({ kind: s.kind, m: portFrame(point(s.at), scale(way(s.along), -1)) });
+  }
+  return out;
+}
+
+const IDENTITY: readonly number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 
 /** Whether a type-1 line names a primitive a bar may be drawn with (see barsOf). */
 export const isBarShape = (name: string) => BAR_SHAPE.test(baseName(name));
@@ -256,12 +313,14 @@ export interface BarShape {
 const BAR_RADIUS = 4;
 const BAR_STEP = 2;
 const BAR_MIN = 4;
+/** The widest groove between a bar's stretches that is still one bar (a ridged grip's, LDU). */
+const BAR_RIDGE = 1;
 /** How far a tube goes on over a bar's tip (LDU). */
 const BAR_SLEEVE = 6;
 
-/** The bars and bar holes among a part's cylinders (each as placed in part space), as ports: see the module comment. */
-export function barsOf(shapes: readonly BarShape[]): Port[] {
-  const cylinders: { start: V3; end: V3; axis: V3; outward: boolean }[] = [];
+/** The bars and bar holes among a part's cylinders (each as placed in part space), and its clips if asked, as ports: see the module comment. */
+export function barsOf(shapes: readonly BarShape[], clips = false): Port[] {
+  const cylinders: { start: V3; end: V3; axis: V3; x: V3; z: V3; share: number; outward: boolean }[] = [];
   const caps: { c: V3; axis: V3 }[] = [];
   for (const s of shapes) {
     const x = col(s.m, 0);
@@ -272,11 +331,25 @@ export function barsOf(shapes: readonly BarShape[]): Port[] {
     const axis = unit(y);
     if ([dot(unit(x), unit(z)), dot(axis, unit(x)), dot(axis, unit(z))].some((d) => Math.abs(d) > 1e-3)) continue;
     const start: V3 = [s.m[9], s.m[10], s.m[11]];
-    if (baseName(s.name) === "4-4disc.dat") caps.push({ c: start, axis });
-    else cylinders.push({ start, end: add(start, y), axis, outward: s.outward });
+    const name = baseName(s.name);
+    if (name === "4-4disc.dat") {
+      caps.push({ c: start, axis });
+      continue;
+    }
+    const share = CYLINDER_SHARE.exec(name);
+    if (!share) continue;
+    cylinders.push({
+      start,
+      end: add(start, y),
+      axis,
+      x: unit(x),
+      z: unit(z),
+      share: Number(share[1]) / Number(share[2]),
+      outward: s.outward,
+    });
   }
-  // Coaxial cylinders, as stretches along a line through the first's start.
-  const lines: { o: V3; axis: V3; outward: boolean; spans: [number, number][] }[] = [];
+  // Coaxial cylinders, as pieces along a line through the first's start, each going some way round it.
+  const lines: { o: V3; axis: V3; u: V3; w: V3; outward: boolean; pieces: { t0: number; t1: number; round: Set<number> }[] }[] = [];
   for (const c of cylinders) {
     const onLine = (l: (typeof lines)[number]) => {
       if (l.outward !== c.outward || Math.abs(Math.abs(dot(l.axis, c.axis)) - 1) > 1e-3) return false;
@@ -284,21 +357,22 @@ export function barsOf(shapes: readonly BarShape[]): Port[] {
       return len(sub(d, scale(l.axis, dot(d, l.axis)))) < JOIN;
     };
     let line = lines.find(onLine);
-    if (!line) lines.push((line = { o: c.start, axis: c.axis, outward: c.outward, spans: [] }));
+    if (!line) lines.push((line = { o: c.start, axis: c.axis, u: c.x, w: cross(c.axis, c.x), outward: c.outward, pieces: [] }));
     const [a, b] = [dot(sub(c.start, line.o), line.axis), dot(sub(c.end, line.o), line.axis)];
-    line.spans.push([Math.min(a, b), Math.max(a, b)]);
+    line.pieces.push({ t0: Math.min(a, b), t1: Math.max(a, b), round: arcOf(c.x, c.z, c.share, line.u, line.w) });
   }
   const out: Port[] = [];
   for (const l of lines) {
-    // Stretches end to end (or overlapping) are one bar (or hole).
-    const spans = l.spans.sort((p, q) => p[0] - q[0]);
-    const bars: [number, number][] = [];
-    for (const s of spans) {
-      const last = bars.at(-1);
-      if (last && s[0] <= last[1] + JOIN) last[1] = Math.max(last[1], s[1]);
-      else bars.push([s[0], s[1]]);
-    }
+    // Stretches end to end (or overlapping), where its pieces go right round, are one bar (or hole).
+    const bars = roundSpans(l.pieces, l.outward ? BAR_RIDGE : JOIN);
     const at = (t: number) => add(l.o, scale(l.axis, t));
+    // A clip: facing in, part of the way round, where no hole goes right round.
+    if (clips && !l.outward)
+      for (const [t0, t1] of roundSpans(l.pieces, JOIN, CLIP_ROUND)) {
+        if (t1 - t0 < CLIP_MIN || bars.some(([a, b]) => a < t1 && t0 < b)) continue;
+        const opening = openingOf(l.pieces, (t0 + t1) / 2, l.u, l.w);
+        if (opening) out.push({ kind: "clip", m: clipFrame(at((t0 + t1) / 2), scale(l.axis, -1), opening) });
+      }
     for (const [t0, t1] of bars) {
       if (!l.outward) {
         out.push({ kind: "barHole", m: portFrame(at((t0 + t1) / 2), scale(l.axis, -1)) });
@@ -318,6 +392,81 @@ export function barsOf(shapes: readonly BarShape[]): Port[] {
           out.push({ kind: "barEnd", m: portFrame(at(t - back), scale(l.axis, way)), reach: Math.abs(back) });
       }
     }
+  }
+  return out;
+}
+
+/** How finely the way round a line is told apart: in 48ths (the finest the library divides a circle). */
+const ROUND_STEPS = 48;
+
+/**
+ * The 48ths of the way round a line (from `u` towards `w`, square to it)
+ * that a cylinder primitive goes: from its X towards its Z, `share` of the
+ * way round. (Each 48th of it falls in one of the line's: pieces that meet
+ * leave no gap.)
+ */
+function arcOf(x: V3, z: V3, share: number, u: V3, w: V3): Set<number> {
+  const out = new Set<number>();
+  const n = Math.round(share * ROUND_STEPS);
+  for (let k = 0; k < n; k++) {
+    const t = ((k + 0.5) * 2 * Math.PI) / ROUND_STEPS;
+    const p = add(scale(x, Math.cos(t)), scale(z, Math.sin(t)));
+    const a = Math.atan2(dot(p, w), dot(p, u));
+    out.add(((Math.floor((a / (2 * Math.PI)) * ROUND_STEPS) % ROUND_STEPS) + ROUND_STEPS) % ROUND_STEPS);
+  }
+  return out;
+}
+
+/** How far round a clip goes at least (48ths: half), and how long it is at least (LDU). */
+const CLIP_ROUND = 24;
+const CLIP_MIN = 2;
+
+/** The way out through a clip's opening at `t` along its line: the middle of the widest gap in its pieces' way round; null if none. */
+function openingOf(pieces: readonly { t0: number; t1: number; round: Set<number> }[], t: number, u: V3, w: V3): V3 | null {
+  const round = new Set<number>();
+  for (const p of pieces) if (p.t0 <= t && t <= p.t1) p.round.forEach((k) => round.add(k));
+  if (round.size >= ROUND_STEPS || round.size === 0) return null;
+  // The longest run of 48ths it doesn't go round (going on past the end, round to the start).
+  let best = { start: 0, n: 0 };
+  for (let k = 0; k < ROUND_STEPS; k++) {
+    if (round.has(k) || !round.has((k + ROUND_STEPS - 1) % ROUND_STEPS)) continue;
+    let n = 0;
+    while (n < ROUND_STEPS && !round.has((k + n) % ROUND_STEPS)) n++;
+    if (n > best.n) best = { start: k, n };
+  }
+  const a = ((best.start + best.n / 2) * 2 * Math.PI) / ROUND_STEPS;
+  return add(scale(u, Math.cos(a)), scale(w, Math.sin(a)));
+}
+
+/** A clip's frame: at `p`, its Y along `y`, its X out through its opening (made square to Y). */
+function clipFrame(p: V3, y: V3, opening: V3): number[] {
+  const x = unit(sub(opening, scale(y, dot(opening, y))));
+  const z = cross(x, y);
+  return [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2], p[0], p[1], p[2]];
+}
+
+/**
+ * The stretches along a line where its pieces, together, go at least
+ * `need` 48ths of the way round it (right round, unless given), joined end
+ * to end (across `gap` LDU or less).
+ */
+function roundSpans(
+  pieces: readonly { t0: number; t1: number; round: Set<number> }[],
+  gap: number,
+  need = ROUND_STEPS,
+): [number, number][] {
+  const cuts = [...new Set(pieces.flatMap((p) => [p.t0, p.t1]))].sort((a, b) => a - b);
+  const out: [number, number][] = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const [a, b] = [cuts[i], cuts[i + 1]];
+    if (b - a < 1e-6) continue;
+    const mid = (a + b) / 2;
+    const round = new Set<number>();
+    for (const p of pieces) if (p.t0 <= mid && mid <= p.t1) p.round.forEach((k) => round.add(k));
+    if (round.size < need) continue;
+    const last = out.at(-1);
+    if (last && a <= last[1] + gap) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
   }
   return out;
 }

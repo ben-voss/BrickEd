@@ -1,0 +1,50 @@
+{
+  "$comment": [
+    "Copyright (c) 2021-2026 Ben Voß. Licensed under the MIT License. See LICENCE in the project root. SPDX-License-Identifier: MIT",
+    "Ports BrickEd can't find from a part's geometry alone (see core/ldraw/ports.ts and README.md here).",
+    "primitives: ports every use of a library primitive gives, in the primitive's own space (scaled with it).",
+    "parts: ports one library part has, in its own space, on top of those its geometry gives.",
+    "A port is a kind and where it is: 'at' (a point) and 'along' (the way its Y goes), with 'opening' for a clip (the way out through it);",
+    "or, for a bar, 'from' and 'to' (its ends: points every 2 LDU between them)."
+  ],
+  "primitives": {
+    "clip1.dat": [{ "kind": "clip", "at": [0, 0, 0], "along": [0, 1, 0], "opening": [0, 0, -1] }],
+    "clip2.dat": [{ "kind": "clip", "at": [0, 0, -10], "along": [0, 1, 0], "opening": [0, 0, -1] }],
+    "clip3.dat": [{ "kind": "clip", "at": [0, 2, 0], "along": [1, 0, 0], "opening": [0, 0, -1] }],
+    "clip4.dat": [{ "kind": "clip", "at": [0, 0, 0], "along": [0, 1, 0], "opening": [0, 0, 1] }],
+    "clip5.dat": [{ "kind": "clip", "at": [0, 0, 0], "along": [0, 1, 0], "opening": [0, 0, -1] }],
+    "clip6.dat": [{ "kind": "clip", "at": [0, 2, 0], "along": [1, 0, 0], "opening": [0, 0, -1] }],
+    "clip7.dat": [{ "kind": "clip", "at": [0, 0, 0], "along": [0, 1, 0], "opening": [0, 0, -1] }],
+    "clip8.dat": [{ "kind": "clip", "at": [0, -6, 0], "along": [0, 0, 1], "opening": [0, -1, 0] }],
+    "clip9.dat": [{ "kind": "clip", "at": [0, 0, -10], "along": [0, 1, 0], "opening": [0, 0, -1] }],
+    "clip10.dat": [{ "kind": "clip", "at": [0, 0, -10], "along": [0, 1, 0], "opening": [0, 0, -1] }],
+    "clip11.dat": [{ "kind": "clip", "at": [0, -6, 0], "along": [0, 0, 1], "opening": [0, -1, 0] }],
+    "clip12.dat": [{ "kind": "clip", "at": [0, 0, 0], "along": [0, 1, 0], "opening": [0, 0, -1] }],
+    "clip13.dat": [{ "kind": "clip", "at": [0, 0, 0], "along": [0, 1, 0], "opening": [0, 0, -1] }],
+    "clip14.dat": [{ "kind": "clip", "at": [0, 0, -10], "along": [0, 1, 0], "opening": [0, 0, -1] }],
+    "clip15.dat": [{ "kind": "clip", "at": [0, 0, 0], "along": [0, 1, 0], "opening": [0, 0, -1] }],
+    "clip16.dat": [{ "kind": "clip", "at": [0, 0, 0], "along": [0, 1, 0], "opening": [0, 0, -1] }]
+  },
+  "parts": {
+    "2586.dat": [{ "kind": "bar", "from": [7.5, 0, 4], "to": [-7.5, 0, 4] }],
+    "48494.dat": [{ "kind": "bar", "from": [7.5, 0, 0], "to": [-7.5, 0, 0] }],
+    "61856.dat": [{ "kind": "bar", "from": [7.5, 0, 0], "to": [-7.5, 0, 0] }],
+    "38014.dat": [{ "kind": "bar", "from": [0, -16, 16], "to": [0, -5.42, 16] }],
+    "68495.dat": [{ "kind": "bar", "from": [16, -28, 0], "to": [16, -16, 0] }],
+    "2674a.dat": [{ "kind": "bar", "from": [0, -5.96, 0], "to": [0, 12.35, 0] }],
+    "2674b.dat": [{ "kind": "bar", "from": [0, -7.4, 0], "to": [0, 8.1, 0] }],
+    "2674c.dat": [{ "kind": "bar", "from": [0, -6.86, 0], "to": [0, 10.5, 0] }],
+    "2674e.dat": [{ "kind": "bar", "from": [0, -5.9, 0], "to": [0, 6.4, 0] }],
+    "2674f.dat": [{ "kind": "bar", "from": [0, -8, 0], "to": [0, 8.1, 0] }],
+    "30173a.dat": [{ "kind": "bar", "from": [0, -14, 0], "to": [0, 14, 0] }],
+    "30173b.dat": [{ "kind": "bar", "from": [0, -14, 0], "to": [0, 14, 0] }],
+    "36017.dat": [{ "kind": "bar", "from": [0, 5.5, 0], "to": [0, 18.7, 0] }],
+    "43887.dat": [{ "kind": "bar", "from": [0, 4.4, 0], "to": [0, 30, 0] }],
+    "55296.dat": [{ "kind": "bar", "from": [0, -7.43, 0], "to": [0, 11.01, 0] }],
+    "66964.dat": [{ "kind": "bar", "from": [0, -20.25, 0], "to": [0, -5, 0] }],
+    "18826.dat": [{ "kind": "bar", "from": [0, -6.75, 0], "to": [0, 10.25, 0] }],
+    "93055.dat": [{ "kind": "bar", "from": [0, -14.75, 0], "to": [0, 16, 0] }],
+    "93220.dat": [{ "kind": "bar", "from": [0, -10, 0], "to": [0, 10, 0] }],
+    "93247.dat": [{ "kind": "bar", "from": [0, 0, 0], "to": [0, 21, 0] }]
+  }
+}

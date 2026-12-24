@@ -1,0 +1,167 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+/**
+ * BrickEd's knowledge of particular library parts, kept as data in the JSON
+ * files beside this one so that it can grow with the library without code
+ * changes (see README.md here for what each holds and how to add to it).
+ * This module reads them, as typed values: what they say is used by
+ * ldraw/ports.ts (ports.json), connect/minifig.ts (minifig.json),
+ * move/hinges.ts (hinges.json) and connect/gears.ts (gears.json).
+ */
+
+import gearsJson from "./gears.json";
+import hingesJson from "./hinges.json";
+import minifigJson from "./minifig.json";
+import portsJson from "./ports.json";
+
+type V3 = [number, number, number];
+
+/** A port a config file gives: at a point, its Y along a way (a clip's X out through its opening); or a bar from end to end. */
+export type PortSpec =
+  | { kind: "clip"; at: V3; along: V3; opening: V3 }
+  | { kind: "bar"; from: V3; to: V3 }
+  | { kind: "pinHole" | "axleHole" | "barHole"; at: V3; along: V3 };
+
+interface PortsFile {
+  primitives: Record<string, PortSpec[]>;
+  parts: Record<string, PortSpec[]>;
+}
+
+const PORTS = portsJson as unknown as PortsFile;
+
+/** A library file's name as the config files key it: lower case, forward slashes, no folder. */
+export const configKey = (name: string) => name.toLowerCase().replace(/\\/g, "/").replace(/^.*\//, "");
+
+/** The ports every use of a primitive gives (ports.json "primitives"), in its own space; none if it isn't listed. */
+export const primitivePortSpecs = (name: string): readonly PortSpec[] => PORTS.primitives[configKey(name)] ?? [];
+
+/** The ports a library part has on top of its geometry's (ports.json "parts"), in its own space; none if it isn't listed. */
+export const partPortSpecs = (name: string): readonly PortSpec[] => PORTS.parts[configKey(name)] ?? [];
+
+/** A family of minifig parts (minifig.json "families"): its name, and which parts are in it. */
+export interface FamilySpec {
+  family: string;
+  match: RegExp[];
+  except: RegExp[];
+  parts: Set<string>;
+  notParts: Set<string>;
+}
+
+/** A turn of `deg` about `turn` (a unit axis), placed at `at`; its Y along `along` (a pivot's). */
+export interface FrameSpec {
+  at?: V3;
+  turn?: V3;
+  deg?: number;
+  along?: "x" | "y" | "z";
+}
+
+export type MotionSpec =
+  | { kind: "fixed" }
+  | { kind: "turn"; min: number; max: number; step: number }
+  | { kind: "slide"; step: number }
+  | { kind: "turnSlide"; step: number };
+
+/** A minifig joint (minifig.json "joints"): see minifig.ts. */
+export interface JointSpec {
+  kind: string;
+  name: string;
+  parent: string | null;
+  child: string[];
+  place: FrameSpec;
+  pivot: FrameSpec;
+  motion: MotionSpec;
+}
+
+interface MinifigFile {
+  never: string[];
+  families: { family: string; match: string[]; except?: string[]; parts?: string[]; notParts?: string[] }[];
+  motions: Record<string, MotionSpec>;
+  joints: (Omit<JointSpec, "motion"> & { motion: string })[];
+}
+
+const MINIFIG = minifigJson as unknown as MinifigFile;
+
+/** Descriptions no minifig family has (minifig.json "never": a giant figure's parts, another size). */
+export const MINIFIG_NEVER: readonly RegExp[] = MINIFIG.never.map((r) => new RegExp(r, "i"));
+
+/** The minifig families, in the order they're tried. */
+export const MINIFIG_FAMILIES: readonly FamilySpec[] = MINIFIG.families.map((f) => ({
+  family: f.family,
+  match: f.match.map((r) => new RegExp(r)),
+  except: (f.except ?? []).map((r) => new RegExp(r)),
+  parts: new Set((f.parts ?? []).map(configKey)),
+  notParts: new Set((f.notParts ?? []).map(configKey)),
+}));
+
+/** The minifig joints, their motions looked up. */
+export const MINIFIG_JOINT_SPECS: readonly JointSpec[] = MINIFIG.joints.map((j) => {
+  const motion = MINIFIG.motions[j.motion];
+  if (!motion) throw new Error(`minifig.json: joint ${j.kind} has an unknown motion ${j.motion}`);
+  return { ...j, motion };
+});
+
+/** A hinge's joint (hinges.json): see move/hinges.ts. */
+export interface HingeSpec {
+  piece: string;
+  copy?: number;
+  name?: string;
+  axis: V3;
+  pivot: V3;
+  min: number;
+  max: number;
+}
+
+/** The hinges, by shortcut (normalised names; notes, keys starting with $, left out). */
+export const HINGE_SPECS: ReadonlyMap<string, HingeSpec | HingeSpec[]> = new Map(
+  Object.entries((hingesJson as unknown as { hinges: Record<string, HingeSpec | HingeSpec[] | string> }).hinges).flatMap(([k, v]) =>
+    k.startsWith("$") || typeof v === "string" ? [] : [[configKey(k), v] as const],
+  ),
+);
+
+/** What kind of gear a part is: see gears.json. */
+export type GearKind = "spur" | "bevel" | "doubleBevel" | "crown" | "worm";
+
+/** A gear as gears.json says: its teeth, pitch (LDU of pitch radius a tooth), kind, and a worm's radius. */
+export interface GearSpec {
+  teeth: number;
+  pitch: number;
+  kind: GearKind;
+  radius?: number;
+}
+
+interface GearsFile {
+  families: { match: string; pitch: number; kind: GearKind; kinds?: [string, GearKind][] }[];
+  parts: Record<string, Partial<GearSpec> | string>;
+  notParts: string[];
+}
+
+const GEARS = gearsJson as unknown as GearsFile;
+const GEAR_FAMILIES = GEARS.families.map((f) => ({
+  match: new RegExp(f.match, "i"),
+  pitch: f.pitch,
+  kind: f.kind,
+  kinds: (f.kinds ?? []).map(([re, kind]) => [new RegExp(re, "i"), kind] as const),
+}));
+const GEAR_PARTS = new Map(
+  Object.entries(GEARS.parts).flatMap(([k, v]) => (k.startsWith("$") || typeof v === "string" ? [] : [[configKey(k), v] as const])),
+);
+const NOT_GEARS = new Set(GEARS.notParts.map(configKey));
+
+/** A part's gear, by its description and name (gears.json), or null if it isn't one. */
+export function gearSpec(description: string, part = ""): GearSpec | null {
+  const name = configKey(part);
+  if (name && NOT_GEARS.has(name)) return null;
+  let found: GearSpec | null = null;
+  for (const f of GEAR_FAMILIES) {
+    const m = f.match.exec(description);
+    if (!m) continue;
+    found = { teeth: Number(m[1]), pitch: f.pitch, kind: f.kinds.find(([re]) => re.test(description))?.[1] ?? f.kind };
+    break;
+  }
+  const own = name ? GEAR_PARTS.get(name) : undefined;
+  if (!own) return found;
+  const spec = { ...(found ?? { teeth: 0, pitch: 1.25, kind: "spur" as const }), ...own };
+  return spec.teeth > 0 ? spec : null;
+}

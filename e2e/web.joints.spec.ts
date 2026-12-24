@@ -41,6 +41,50 @@ test("a minifig's parts dropped by its joints go into them: arm, hand, head, hai
   expect(errors).toEqual([]);
 });
 
+test("what minifig.json adds: a hat, airtanks, a skirt and a long arm's hand go onto a figure; a clip plate goes onto a bar", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("973.dat", 4, ${box.x + box.width / 2}, ${box.y + box.height / 2})`);
+  await editor(page, `e.viewer.frameModel()`);
+  const [tx, ty, tz] = (await selected(page)).slice(9);
+  /** Drops `part` with the pointer at a point of the model; its placement, relative to the torso. */
+  const drop = async (part: string, p: number[]) => {
+    const at = await onScreen(page, p);
+    await editor(page, `e.addPartAt("${part}", 1, ${at.clientX}, ${at.clientY})`);
+    const m = await selected(page);
+    return [...m.slice(0, 9), m[9] - tx, m[10] - ty, m[11] - tz].map((v) => Math.round(v * 100) / 100);
+  };
+  const I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  await drop("3626c.dat", [tx, ty - 1, tz]);
+  // A captain's hat on the head; airtanks over the neck (at the torso's origin, as 979 has them); hips, a skirt over them.
+  expect(await drop("12895.dat", [tx, ty - 23, tz - 4])).toEqual([...I, 0, -24, 0]);
+  expect(await drop("3838.dat", [tx, ty + 4, tz + 10])).toEqual([...I, 0, 0, 0]);
+  await drop("3815b.dat", [tx, ty + 30, tz - 10]);
+  expect(await drop("24782.dat", [tx, ty + 36, tz - 12])).toEqual([...I, 0, 32, 0]);
+  // A long arm at the right shoulder, a hand at its wrist: as the library's torso with long arms (87858) has them.
+  expect((await drop("87774.dat", [tx - 18, ty + 9, tz])).slice(9)).toEqual([-15.55, 9, 0]);
+  expect((await drop("3820.dat", [tx - 26.5, ty + 32, tz - 15.9])).slice(9)).toEqual([-26.53, 32.08, -15.9]);
+  // A bar, and a plate with a clip dropped by it: the clip's middle (the plate's 0, 4, −20) on the bar's line, along it.
+  await drop("30374.dat", [tx + 60, ty, tz]);
+  const bar = await selected(page);
+  for (const [dx, dy, dz] of [
+    [0, 40, -4],
+    [4, 30, 0],
+  ]) {
+    const at = await onScreen(page, [bar[9] + dx, bar[10] + dy, bar[11] + dz]);
+    await editor(page, `e.addPartAt("60897.dat", 1, ${at.clientX}, ${at.clientY})`);
+    const m = await selected(page);
+    const clip = [0, 1, 2].map((i) => Math.round((m[3 * i + 1] * 4 - m[3 * i + 2] * 20 + m[9 + i] - bar[9 + i]) * 100) / 100 + 0);
+    expect(clip).toEqual([0, dy, 0]);
+    expect([m[1], m[4], m[7]].map((v) => Math.round(v))).toEqual([0, 1, 0]);
+    await editor(page, `e.undo()`);
+  }
+  expect(errors).toEqual([]);
+});
+
 test("an arm's shoulder turns from Properties, its hand with it, in one undo step; a pose sets the figure's joints", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   await editor(page, `(e.selectAll(), e.deleteSelection())`);

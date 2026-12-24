@@ -124,7 +124,7 @@ import { HINGES, hingeMechanism, turn } from "@core/move/hinges";
 import { assemblyMechanism } from "@core/connect/assembly";
 import { stackedOn, type Stackable, type Vec3 as StackVec } from "@core/connect/stacking";
 import { connectorsOf, isPart, placed, turns, type Connector as Joinable, type PartInfo } from "@core/connect/connectors";
-import { barSockets, minifigConnectors } from "@core/connect/minifig";
+import { barSockets, clipPegs, minifigConnectors } from "@core/connect/minifig";
 import { technicConnectors } from "@core/connect/technic";
 import { gearShape, gearTrain, placeGear, type PlacedGear } from "@core/connect/gears";
 import {
@@ -451,7 +451,7 @@ export class Editor {
     side: "socket" | "peg";
     ids: Set<number>;
     /** The gears it drives (core/connect/gears): each group's ids, the line it turns about, and by how much of the joint's turn; null if they jam. */
-    driven: { ids: Set<number>; centre: number[]; factor: number }[] | null;
+    driven: { ids: Set<number>; centre: number[]; axis: number[]; factor: number }[] | null;
     range: [number, number];
     fits: ((to: number) => number) | null;
     op: Operation | null;
@@ -3513,7 +3513,7 @@ export class Editor {
     if (missing.length > 0) void this.readPartInfos(missing);
     if (!findFile(this.doc, file)) {
       const ports = this.viewer.partPorts(normaliseName(file));
-      out.push(...barSockets(ports), ...technicConnectors(ports));
+      out.push(...barSockets(ports), ...clipPegs(ports), ...technicConnectors(ports));
     }
     return out;
   }
@@ -3764,11 +3764,10 @@ export class Editor {
       const t = turnTo(edit.graph, edit.link, to, edit.side);
       const changes = new Map<number, Mat>();
       for (const n of edit.graph.nodes) if (edit.ids.has(n.id)) changes.set(n.id, compose(t, n.m).map(clean));
-      // The gears it drives: each about its own line, by its share of the turn (the joint's axis, the way the joint's side turns).
-      const s = socketOf(edit.graph, edit.link).m;
+      // The gears it drives: each about its own line and axis, by its share of the turn (the way the joint's side turns).
       const by = (edit.side === "peg" ? 1 : -1) * (to - edit.link.angle);
       for (const d of edit.driven ?? []) {
-        const r = turn([s[1], s[4], s[7]], d.factor * by, d.centre as [number, number, number]);
+        const r = turn(d.axis as [number, number, number], d.factor * by, d.centre as [number, number, number]);
         for (const n of edit.graph.nodes) if (d.ids.has(n.id) && !changes.has(n.id)) changes.set(n.id, compose(r, n.m).map(clean));
       }
       edit.op = this.moveOp("Turn Joint", changes, false);
@@ -3859,19 +3858,22 @@ export class Editor {
    * each group's, the line it turns about, by how much of the joint's turn;
    * none if it spins no gear that meshes; null if they jam.
    */
-  private drivenBy(graph: Graph, link: Link): { ids: Set<number>; centre: number[]; factor: number }[] | null {
+  private drivenBy(graph: Graph, link: Link): { ids: Set<number>; centre: number[]; axis: number[]; factor: number }[] | null {
     const files = new Map(refsOf(this.resolved().file).map((r) => [r.id, r.file]));
     const gears: PlacedGear[] = [];
     graph.nodes.forEach((n, i) => {
       const file = files.get(n.id);
       if (!file || findFile(this.doc, file)) return;
       const part = normaliseName(file);
-      const shape = gearShape(this.viewer.partDescription(part) ?? "", this.viewer.partPorts(part));
+      const shape = gearShape(this.viewer.partDescription(part) ?? "", this.viewer.partPorts(part), part);
       if (shape) gears.push(placeGear(i, shape, n.m));
     });
     if (gears.length < 2) return [];
     const train = gearTrain(graph, gears, link);
-    return train && train.map((g) => ({ ids: new Set([...g.nodes].map((n) => graph.nodes[n].id)), centre: g.centre, factor: g.factor }));
+    return (
+      train &&
+      train.map((g) => ({ ids: new Set([...g.nodes].map((n) => graph.nodes[n].id)), centre: g.centre, axis: g.axis, factor: g.factor }))
+    );
   }
 
   /**

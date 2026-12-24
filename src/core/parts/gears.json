@@ -1,0 +1,46 @@
+{
+  "$comment": [
+    "Copyright (c) 2021-2026 Ben Voß. Licensed under the MIT License. See LICENCE in the project root. SPDX-License-Identifier: MIT",
+    "Gears (see core/connect/gears.ts and README.md here). A gear spins about the hole through its middle.",
+    "families: gears by description: 'match' (a regular expression; its first group the teeth), 'pitch' (LDU of pitch radius a tooth:",
+    "gears mesh only with gears of the same pitch), and its kind: 'kind', or the first of 'kinds' ([expression, kind]) its description fits.",
+    "Kinds: spur (side by side), bevel (at right angles only), doubleBevel (either), crown (side by side, or at right angles with a spur),",
+    "worm (a screw: it turns a spur gear across it by a tooth a turn; a gear can't turn it).",
+    "parts: by part, what its description doesn't say (or says wrongly): any of teeth, pitch, kind and 'radius' (LDU, a worm's).",
+    "notParts: parts a family's description takes for gears that aren't (the pieces inside a one-way gear)."
+  ],
+  "families": [
+    {
+      "match": "^[=~_]?Technic Gear\\b.*?\\b(\\d+) Tooth\\b",
+      "pitch": 1.25,
+      "kinds": [
+        ["\\bDouble Bevel\\b", "doubleBevel"],
+        ["\\bBevel\\b", "bevel"],
+        ["\\bCrown\\b", "crown"]
+      ],
+      "kind": "spur"
+    },
+    {
+      "match": "^[=~_]?Duplo Gear (\\d+) Tooth\\b",
+      "pitch": 2.5,
+      "kinds": [["\\bCrown\\b", "crown"]],
+      "kind": "spur"
+    }
+  ],
+  "parts": {
+    "$large-tooth": "The old Technic gears with large teeth come in two sizes of tooth, each meshing only with its own.",
+    "569.dat": { "teeth": 9, "pitch": 3.333, "kind": "spur" },
+    "570.dat": { "teeth": 15, "pitch": 3.333, "kind": "spur" },
+    "572.dat": { "teeth": 21, "pitch": 3.333, "kind": "spur" },
+    "642.dat": { "teeth": 21, "pitch": 2.857, "kind": "spur" },
+    "643.dat": { "teeth": 35, "pitch": 2.857, "kind": "spur" },
+    "644.dat": { "teeth": 42, "pitch": 2.857, "kind": "spur" },
+    "$worms": "Worms: one thread; their pitch radii from their outer radii (the teeth's tips 2.7 LDU out), so a worm and a 24 tooth gear are 2 studs apart.",
+    "4716.dat": { "teeth": 1, "pitch": 1.25, "kind": "worm", "radius": 10 },
+    "32905.dat": { "teeth": 1, "pitch": 1.25, "kind": "worm", "radius": 10 },
+    "15457.dat": { "teeth": 1, "pitch": 1.25, "kind": "worm", "radius": 10 },
+    "27938.dat": { "teeth": 1, "pitch": 1.25, "kind": "worm", "radius": 15 },
+    "73763.dat": { "teeth": 1, "pitch": 1.25, "kind": "worm", "radius": 12 }
+  },
+  "notParts": ["7140.dat", "7141.dat"]
+}

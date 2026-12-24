@@ -169,8 +169,8 @@ describe("the library's minifig assemblies, joined by the table", () => {
       ["3818.dat", "3820.dat", "wrist", 0],
       ["3819.dat", "3820.dat", "wrist", 0],
     ]);
-    // As one part: what's left free (its neck, waist and the hands' grips).
-    expect(connectorsOf("76382.dat", read, minifigConnectors).map((c) => c.kind)).toEqual(["waist", "neck", "grip", "grip"]);
+    // As one part: what's left free (its waist, neck and neckwear, and the hands' grips).
+    expect(connectorsOf("76382.dat", read, minifigConnectors).map((c) => c.kind)).toEqual(["waist", "neck", "neckwear", "grip", "grip"]);
   });
 
   it("3815c01 (hips and legs): each leg at its hip", async () => {
@@ -179,7 +179,10 @@ describe("the library's minifig assemblies, joined by the table", () => {
       ["3815.dat", "3816.dat", "hipRight", 0],
       ["3815.dat", "3817.dat", "hipLeft", 0],
     ]);
-    expect(connectorsOf("3815c01.dat", read, minifigConnectors).map((c) => [c.kind, c.role])).toEqual([["waist", "peg"]]);
+    expect(connectorsOf("3815c01.dat", read, minifigConnectors).map((c) => [c.kind, c.role])).toEqual([
+      ["waist", "peg"],
+      ["skirt", "socket"],
+    ]);
   });
 
   it("a rider (15396c02): hips at the waist, head on the neck", async () => {

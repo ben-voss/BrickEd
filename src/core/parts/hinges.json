@@ -1,0 +1,118 @@
+{
+  "$comment": [
+    "Copyright (c) 2021-2026 Ben Voß. Licensed under the MIT License. See LICENCE in the project root. SPDX-License-Identifier: MIT",
+    "Hinges: library shortcuts whose pieces turn, which the library draws in one shape only (see core/move/hinges.ts and README.md here).",
+    "By shortcut: the piece that turns (as the shortcut references it; 'copy': which of its copies, from 0), what Properties calls it",
+    "('name', for a part with several), the axis it turns about (a unit 'axis' through 'pivot', in the shortcut's space, LDU),",
+    "and how far it goes either way ('min' and 'max', degrees, right-handed about the axis). A list: several joints.",
+    "Keys starting with $ are notes."
+  ],
+  "hinges": {
+    "$3937c01": "Hinge 1 x 2: the top tilts about the base's pin, along X at y 10.",
+    "3937c01.dat": { "piece": "3938.dat", "axis": [1, 0, 0], "pivot": [0, 10, 0], "min": 0, "max": 90 },
+    "$3149dc01": "Hinge plates 2 x 5 and 2 x 9: the top folds about the pin along X through the origin.",
+    "3149dc01.dat": { "piece": "314d.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -90, "max": 90 },
+    "3149ec01.dat": { "piece": "314e.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -90, "max": 90 },
+    "3324dc01.dat": { "piece": "314d.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -90, "max": 90 },
+    "3324ec01.dat": { "piece": "314e.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -90, "max": 90 },
+    "$73983": "Hinge plate 1 x 4 swivel: the top turns flat about the round end's axis (Y).",
+    "73983.dat": { "piece": "2430.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -90, "max": 90 },
+    "$73587a": "Control sticks: the stick tilts in its base about X through the origin.",
+    "73587a.dat": { "piece": "4593.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -30, "max": 30 },
+    "73587p01.dat": { "piece": "4593.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -30, "max": 30 },
+    "73587p02.dat": { "piece": "4593.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -30, "max": 30 },
+    "73587p03.dat": { "piece": "4593.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -30, "max": 30 },
+    "73587p04.dat": { "piece": "4593.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -30, "max": 30 },
+    "73587p05.dat": { "piece": "4593.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -30, "max": 30 },
+    "$652c01": "Hinge brick 1 x 8: the female half turns about the joint along Z, at y -5.",
+    "652c01.dat": { "piece": "653.dat", "axis": [0, 0, 1], "pivot": [0, -5, 0], "min": -90, "max": 90 },
+    "$4508c01": "Turntables: the top turns right round on the base, about Y.",
+    "4508c01.dat": { "piece": "3679.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -180, "max": 180 },
+    "3680c01.dat": { "piece": "3679.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -180, "max": 180 },
+    "3680c02.dat": { "piece": "3679.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -180, "max": 180 },
+    "3403c01.dat": { "piece": "3404.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -180, "max": 180 },
+    "3404cc01.dat": { "piece": "3404bc01.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -180, "max": 180 },
+    "3404cc02.dat": { "piece": "3404bc02.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -180, "max": 180 },
+    "3404ec01.dat": { "piece": "3404dc01.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -180, "max": 180 },
+    "3404ec02.dat": { "piece": "3404dc02.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -180, "max": 180 },
+    "30516c01.dat": { "piece": "30658.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -180, "max": 180 },
+    "30516c02.dat": { "piece": "30658.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -180, "max": 180 },
+    "$98286c01": "Hinge plates 2 x 4.5 with a Technic pin: stacked, the top opens up and over about the knuckle (along X) at its end.",
+    "98286c01.dat": { "piece": "98286.dat", "axis": [1, 0, 0], "pivot": [0, 10, 40], "min": -180, "max": 0 },
+    "43056c01.dat": { "piece": "43045.dat", "axis": [1, 0, 0], "pivot": [0, -6, 40], "min": -180, "max": 0 },
+    "$37702c01": "Minifig suitcase: the lid opens out about the case's hinge, along X.",
+    "37702c01.dat": { "piece": "24093.dat", "axis": [1, 0, 0], "pivot": [0, 42, -6], "min": 0, "max": 180 },
+    "$19001": "Tipper bucket: tips up (dumping) on its hinge plate's clips, along X.",
+    "19001.dat": { "piece": "18926.dat", "axis": [1, 0, 0], "pivot": [0, 0, -4], "min": -90, "max": 0 },
+    "19001p01.dat": { "piece": "18926.dat", "axis": [1, 0, 0], "pivot": [0, 0, -4], "min": -90, "max": 0 },
+    "$2042c01": "Several joints, each with a value of its own: doors and windows turning about Y through their hinge edges (their pieces' origins), opening out.",
+    "2042c01.dat": [
+      { "name": "Left Door", "piece": "2043.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [-52, 135, -16], "min": 0, "max": 120 },
+      { "name": "Right Door", "piece": "2043.dat", "copy": 1, "axis": [0, -1, 0], "pivot": [52, 135, -16], "min": 0, "max": 120 }
+    ],
+    "2042c02.dat": [
+      { "name": "Left Door", "piece": "2043.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [-52, 135, -16], "min": 0, "max": 120 },
+      { "name": "Right Door", "piece": "2043.dat", "copy": 1, "axis": [0, -1, 0], "pivot": [52, 135, -16], "min": 0, "max": 120 }
+    ],
+    "2042c03.dat": [
+      { "name": "Left Door", "piece": "2043.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [-52, 135, -16], "min": 0, "max": 120 },
+      { "name": "Right Door", "piece": "2043.dat", "copy": 1, "axis": [0, -1, 0], "pivot": [52, 135, -16], "min": 0, "max": 120 }
+    ],
+    "2207c01.dat": [
+      { "name": "Left Door", "piece": "2208.dat", "copy": 0, "axis": [0, -1, 0], "pivot": [-134.5, 22, 117], "min": 0, "max": 120 },
+      { "name": "Right Door", "piece": "2208.dat", "copy": 1, "axis": [0, 1, 0], "pivot": [134.5, 22, 117], "min": 0, "max": 120 },
+      { "name": "Left Window", "piece": "2206.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [-139.5, 85, -117], "min": 0, "max": 120 },
+      { "name": "Right Window", "piece": "2206.dat", "copy": 1, "axis": [0, -1, 0], "pivot": [139.5, 85, -117], "min": 0, "max": 120 }
+    ],
+    "2207p01c01.dat": [
+      { "name": "Left Door", "piece": "2208.dat", "copy": 0, "axis": [0, -1, 0], "pivot": [-134.5, 22, 117], "min": 0, "max": 120 },
+      { "name": "Right Door", "piece": "2208.dat", "copy": 1, "axis": [0, 1, 0], "pivot": [134.5, 22, 117], "min": 0, "max": 120 },
+      { "name": "Left Window", "piece": "2206.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [-139.5, 85, -117], "min": 0, "max": 120 },
+      { "name": "Right Window", "piece": "2206.dat", "copy": 1, "axis": [0, -1, 0], "pivot": [139.5, 85, -117], "min": 0, "max": 120 }
+    ],
+    "2210c01.dat": [
+      { "name": "Door", "piece": "2205.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [-139.5, 85, -117], "min": 0, "max": 120 },
+      { "name": "Window", "piece": "2206.dat", "copy": 0, "axis": [0, -1, 0], "pivot": [139.5, 85, -117], "min": 0, "max": 120 },
+      { "name": "Right Back Shutter", "piece": "2209.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [157, 22, -102.5], "min": 0, "max": 120 },
+      {
+        "name": "Right Front Shutter",
+        "piece": "2209.dat",
+        "copy": 1,
+        "axis": [0, -1, 0],
+        "pivot": [157, 22, 102.5],
+        "min": 0,
+        "max": 120
+      },
+      {
+        "name": "Left Back Shutter",
+        "piece": "2209.dat",
+        "copy": 2,
+        "axis": [0, -1, 0],
+        "pivot": [-157, 22, -102.5],
+        "min": 0,
+        "max": 120
+      },
+      { "name": "Left Front Shutter", "piece": "2209.dat", "copy": 3, "axis": [0, 1, 0], "pivot": [-157, 22, 102.5], "min": 0, "max": 120 }
+    ],
+    "$61485c01": "New: the round plate turns on the flat turntable base.",
+    "61485c01.dat": { "piece": "60474.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -180, "max": 180 },
+    "$76421": "New: the Technic turntable 5 x 5's top turns on its base.",
+    "76421.dat": { "piece": "32274.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -180, "max": 180 },
+    "$6431c01": "New: Duplo building walls 4 x 8 x 6: the door and window open out, as 2210c01's.",
+    "6431c01.dat": [
+      { "name": "Door", "piece": "2205.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [-139.5, 85, -76], "min": 0, "max": 120 },
+      { "name": "Window", "piece": "2206.dat", "copy": 0, "axis": [0, -1, 0], "pivot": [139.5, 85, -76], "min": 0, "max": 120 }
+    ],
+    "6431c03.dat": [
+      { "name": "Door", "piece": "31023.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [-139.5, 175, -76], "min": 0, "max": 120 },
+      { "name": "Window", "piece": "31022.dat", "copy": 0, "axis": [0, -1, 0], "pivot": [139.5, 145, -76], "min": 0, "max": 120 }
+    ],
+    "$u9370c01": "New: door frames 2 x 6 x 5: the door opens out about its left edge.",
+    "u9370c01.dat": { "name": "Door", "piece": "u9371.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [-45, 8, -13], "min": 0, "max": 110 },
+    "u9370c02.dat": { "name": "Door", "piece": "u9371.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [-45, 8, -13], "min": 0, "max": 110 },
+    "u9370c03.dat": { "name": "Door", "piece": "u9371.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [-45, 8, -13], "min": 0, "max": 110 },
+    "u9370c04.dat": { "name": "Door", "piece": "u9371.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [-45, 8, -13], "min": 0, "max": 110 },
+    "u9370c05.dat": { "name": "Door", "piece": "u9371p01.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [-45, 8, -13], "min": 0, "max": 110 },
+    "u9370c06.dat": { "name": "Door", "piece": "u9371d01.dat", "copy": 0, "axis": [0, 1, 0], "pivot": [-45, 8, -13], "min": 0, "max": 110 }
+  }
+}

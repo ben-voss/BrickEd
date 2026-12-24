@@ -66,8 +66,8 @@ export interface PartInfo {
 /** A part's description and pieces by name (lower case), or null if it isn't known. */
 export type PartReader = (name: string) => PartInfo | null;
 
-/** The connectors a part has of its own kind (its family's, from a table): by its description. */
-export type FamilyConnectors = (description: string) => readonly Connector[];
+/** The connectors a part has of its own kind (its family's, from a table): by its description, or its name (normalised). */
+export type FamilyConnectors = (description: string, part: string) => readonly Connector[];
 
 /** How far apart two frames may be and still meet (LDU). */
 export const MEET = 0.1;
@@ -136,7 +136,7 @@ export function connectorsOf(
   const add = (c: Connector) => {
     if (!all.some((x) => same(x, c))) all.push(c);
   };
-  family(info.description).forEach(add);
+  family(info.description, k).forEach(add);
   for (const ref of info.refs)
     if (isPart(ref.file) && !mirrors(ref.m)) for (const c of connectorsOf(ref.file, read, family, memo)) add(placed(c, ref.m));
   // Joined to each other inside the part: not free to join anything else.

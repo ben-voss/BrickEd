@@ -19,10 +19,12 @@ import {
   nozzlesOf,
   packPorts,
   portsOfPrimitive,
+  specPorts,
   uniquePorts,
   type BarShape,
   type Port,
 } from "@core/ldraw/ports";
+import { partPortSpecs } from "@core/parts/config";
 
 /** What flatten finds for ports (see core/ldraw/ports.ts): the holes and axles, and the round primitives nozzles and bars are made of. */
 interface PortsFound {
@@ -256,10 +258,9 @@ function flatten(
             const placed = compose(m, cmd.m);
             ports.ports.push(...portsOfPrimitive(name, placed));
             if (isRound(name)) ports.rounds.push({ name, m: placed });
-            // Which way it faces (a bar out, a hole in): as its triangles will be wound.
-            if (cert && !file.primitive && isBarShape(name))
-              ports.bars.push({ name, m: placed, outward: det3(placed) < 0 === (invert !== cmd.invert) });
-            // (Facing out unless inverted: flatten keeps a mirrored copy's triangles facing as they did.)
+            // Which way it faces (a bar out, a hole in): out unless inverted (flatten keeps a mirrored copy's
+            // triangles facing as they did, so a mirrored cylinder faces as the cylinder does).
+            if (cert && !file.primitive && isBarShape(name)) ports.bars.push({ name, m: placed, outward: invert === cmd.invert });
             if (cert && isAxleShape(name)) ports.axles.push({ name, m: placed, outward: invert === cmd.invert });
           }
           if (studs && INSTANCED_STUDS.has(name) && resolve(name)) {
@@ -449,18 +450,21 @@ export function buildPartGeometry(
     logo: null,
     studs,
     connectors: connectorsOf(found),
-    ports: packPorts(portsOf(part.description, f0, portsFound, nozzles)),
+    ports: packPorts(portsOf(part.name, part.description, f0, portsFound, nozzles)),
     collision: collisionOf(f0),
   };
 }
 
 /** A part's ports (see core/ldraw/ports.ts), from what flatten found (`f`: its triangles, for a gear's bounds). */
-function portsOf(description: string, f: Flat, portsFound: PortsFound, nozzles: Port[]): Port[] {
+function portsOf(name: string, description: string, f: Flat, portsFound: PortsFound, nozzles: Port[]): Port[] {
   const found = centredHoles(
     uniquePorts([
       ...portsFound.ports,
+      // What ports.json says it has that its geometry doesn't show (a shield's handle).
+      ...specPorts(partPortSpecs(name)),
       ...nozzles,
-      ...(/pneumatic/i.test(description) ? [] : barsOf(portsFound.bars)),
+      // (Clips found from their cylinders only in parts said to have them: others' look alike, a pin's ridges.)
+      ...(/pneumatic/i.test(description) ? [] : barsOf(portsFound.bars, /\bclips?\b/i.test(description))),
       ...axlesOf(
         portsFound.axles,
         portsFound.ports.filter((p) => p.kind === "axle"),
