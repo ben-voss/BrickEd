@@ -13,6 +13,7 @@ describe("Help's key list", () => {
     expect(toOther("⌥← / ⌥→")).toBe("Alt+← / Alt+→");
     expect(toOther("⇧-click or ⌘-click")).toBe("Shift-click or Ctrl-click");
     expect(toOther("⇧⌥-drag or ⇧⌘-drag")).toBe("Shift+Alt-drag or Ctrl+Shift-drag");
+    expect(toOther("⇧ dragging a part")).toBe("Shift dragging a part");
     expect(toOther("F1")).toBe("F1");
   });
 

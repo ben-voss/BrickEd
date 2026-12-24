@@ -23,7 +23,7 @@ type Listeners = {
   partDragListener: {
     grabs(key: string): boolean;
     start(point: Vector3, ray: LdrawRay, key: string): void;
-    drag(ray: LdrawRay, free: boolean): void;
+    drag(ray: LdrawRay, free: boolean, stack?: boolean): void;
     end(commit: boolean): void;
   };
   pathHandleListener: {
@@ -200,6 +200,74 @@ describe("Editor part drags", () => {
     h.viewer.pickResult = { key: String(h.id(1)), point: new Vector3(92, 0, 8) };
     await h.ed.addPartAt("3005.dat", 2, 1, 1);
     expect(h.parts().at(-1)).toBe("2 3005.dat @ 90 -24 10");
+  });
+});
+
+describe("Editor part drags with what is stacked on them", () => {
+  /** A brick, a brick on its studs, one on that one's (a stud along), and one beside them. */
+  const STACK = ldr(at(4, 0, 0, 0, "3001.dat"), at(1, 0, -24, 0, "3001.dat"), at(2, 20, -48, 0, "3001.dat"), at(14, 200, 0, 0, "3001.dat"));
+
+  it("without ⇧, only the selection moves; with it, what stands on it and on that comes too; let go of ⇧, it stays behind", async () => {
+    const h = await open(STACK);
+    h.viewer.studs["3001.dat"] = studs(4, 2);
+    const d = listeners(h).partDragListener;
+    h.ed.select([h.id(0)]);
+    d.start(new Vector3(0, 0, 0), ray([0, -100, 0], [0, 1, 0]), String(h.id(0)));
+    d.drag(ray([0, -100, 40], [0, 1, 0]), false);
+    await h.settle();
+    expect(h.refs().map((r) => pos(r.m))).toEqual([
+      [0, 0, 40],
+      [0, -24, 0],
+      [20, -48, 0],
+      [200, 0, 0],
+    ]);
+    // ⇧ down (the pointer where it was).
+    d.drag(ray([0, -100, 40], [0, 1, 0]), false, true);
+    await h.settle();
+    expect(h.refs().map((r) => pos(r.m))).toEqual([
+      [0, 0, 40],
+      [0, -24, 40],
+      [20, -48, 40],
+      [200, 0, 0],
+    ]);
+    d.drag(ray([0, -100, 60], [0, 1, 0]), false, false);
+    await h.settle();
+    expect(h.refs().map((r) => pos(r.m))).toEqual([
+      [0, 0, 60],
+      [0, -24, 0],
+      [20, -48, 0],
+      [200, 0, 0],
+    ]);
+    d.drag(ray([0, -100, 60], [0, 1, 0]), false, true);
+    d.end(true);
+    await h.settle();
+    expect(h.refs().map((r) => pos(r.m))).toEqual([
+      [0, 0, 60],
+      [0, -24, 60],
+      [20, -48, 60],
+      [200, 0, 0],
+    ]);
+    expect(h.ed.history.undoLabel).toBe("Move");
+    h.ed.undo();
+    await h.settle();
+    expect(h.ed.text).toBe(STACK);
+  });
+
+  it("what it stands on stays, with ⇧ too", async () => {
+    const h = await open(STACK);
+    h.viewer.studs["3001.dat"] = studs(4, 2);
+    const d = listeners(h).partDragListener;
+    h.ed.select([h.id(1)]);
+    d.start(new Vector3(0, -24, 0), ray([0, -100, 0], [0, 1, 0]), String(h.id(1)));
+    d.drag(ray([0, -100, 40], [0, 1, 0]), false, true);
+    d.end(true);
+    await h.settle();
+    expect(h.refs().map((r) => pos(r.m))).toEqual([
+      [0, 0, 0],
+      [0, -24, 40],
+      [20, -48, 40],
+      [200, 0, 0],
+    ]);
   });
 });
 

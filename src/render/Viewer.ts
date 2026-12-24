@@ -74,16 +74,26 @@ import { HANDLE_REACH_PX, PathHandles } from "./PathHandles";
 import type { CameraState } from "@shared/viewState";
 
 /**
- * Whether a selection box takes away from the selection: ⌥ (Alt), or Ctrl or
- * ⌘ for where Alt-drag belongs to the window manager (most Linux desktops).
+ * The pointer's modifiers in the views, one meaning each, at the press and
+ * during a drag alike:
+ *   ⇧  more: a click adds to (or takes from) the selection, a drag elsewhere
+ *      is a box that adds, a drag of a selected part brings what is stacked on it;
+ *   ⌥  less, or free: a box takes away, a drag doesn't snap;
+ *   ⌘, ⌃  the view: a drag pans (⌘-click also adds to the selection; on a Mac
+ *      ⌃-click is the menu).
+ * On Linux the desktop usually takes Alt-drag to move windows, so there
+ * Shift+Ctrl-drag is the box that takes away too.
  */
-const removing = (e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean }) => e.altKey || e.ctrlKey || e.metaKey;
+const linux = typeof navigator !== "undefined" && navigator.platform.startsWith("Linux");
+
+/** Whether a selection box takes away from the selection: ⌥ (Alt), or on Linux Ctrl (see above). */
+const removing = (e: { altKey: boolean; ctrlKey: boolean }) => e.altKey || (linux && e.ctrlKey);
 
 /**
  * A box dragged over a view (⇧-drag), in client pixels. Dragged rightwards
  * it takes what is wholly inside; leftwards, anything it touches (as in CAD
- * tools). With ⌥, ⌃ or ⌘ as well it removes from the selection instead of
- * adding: Ctrl because Linux window managers take Alt-drag to move windows.
+ * tools). With ⌥ as well (on Linux, or Ctrl) it removes from the selection
+ * instead of adding.
  */
 export interface SelectionBox {
   view: string;
@@ -116,8 +126,12 @@ export interface PartDragListener {
   grabs(key: string): boolean;
   /** The drag started, from `point` (LDraw model space) on the grabbed placement `key`. */
   start(point: Vector3, ray: LdrawRay, key: string): void;
-  /** The pointer moved: its ray now. `free`: ⌥ is held (no snapping onto studs). */
-  drag(ray: LdrawRay, free: boolean): void;
+  /**
+   * The pointer moved (or ⌥ or ⇧ went down or up): its ray now. `free`: ⌥ is
+   * held (no snapping onto studs or joints). `stack`: ⇧ is held (what is
+   * stacked on the parts comes too).
+   */
+  drag(ray: LdrawRay, free: boolean, stack: boolean): void;
   /** The drag ended: keep it (pointer released) or undo it (Esc). */
   end(commit: boolean): void;
 }
@@ -2102,8 +2116,7 @@ export class Viewer {
         // Picking a point: the press goes to the canvas (its click picks the point; a drag still orbits).
         if (e.button !== 0 || e.target !== el || this.pointRequest) return;
         // ⌃-click on a Mac is a right-click: the menu, even over the gizmo or a selected part.
-        // (⇧⌃-drag is still a box, one that takes away.)
-        if (e.ctrlKey && !e.shiftKey && navigator.platform.startsWith("Mac")) return;
+        if (e.ctrlKey && navigator.platform.startsWith("Mac")) return;
         const handle = this.gizmoAt(v, e.clientX, e.clientY);
         const point = handle || e.shiftKey ? null : this.pathHandleAt(v, e.clientX, e.clientY);
         if (point !== null && this.pathHandleListener) {
@@ -2115,26 +2128,28 @@ export class Viewer {
           this.startHandleDrag(v, point, e, this.pathHandleListener);
           return;
         }
-        if (!handle && e.shiftKey) {
-          // ⇧-drag: a selection box (instead of the orbit controls' pan, which right-drag also does).
-          e.stopPropagation();
-          e.preventDefault();
-          this.active = v;
-          down.set(e.clientX, e.clientY); // a press that doesn't move is still a ⇧-click
-          this.startBox(v, e);
-          return;
-        }
         if (!handle) {
-          // A press on a selected part drags the selection; anywhere else, the view orbits.
-          if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || !this.partDragListener) return;
-          const hit = this.pick(e.clientX, e.clientY);
-          if (!hit || !this.partDragListener.grabs(hit.key)) return;
-          e.stopPropagation();
-          e.preventDefault();
-          this.active = v;
-          down.set(e.clientX, e.clientY); // a press that doesn't move is still a click
-          this.startPartDrag(v, hit, e);
-          return;
+          // ⌘ or ⌃: the view pans (the orbit controls'). On Linux ⇧⌃ is the box that takes away (see removing).
+          if (e.metaKey || (e.ctrlKey && !(linux && e.shiftKey))) return;
+          // A press on a selected part drags the selection (⇧: with what is stacked on it; ⌥: free).
+          const hit = this.partDragListener ? this.pick(e.clientX, e.clientY) : null;
+          if (hit && this.partDragListener!.grabs(hit.key)) {
+            e.stopPropagation();
+            e.preventDefault();
+            this.active = v;
+            down.set(e.clientX, e.clientY); // a press that doesn't move is still a click (⇧: takes it out of the selection)
+            this.startPartDrag(v, hit, e);
+            return;
+          }
+          // ⇧-drag elsewhere: a selection box (instead of the orbit controls' pan, which right-drag also does).
+          if (e.shiftKey) {
+            e.stopPropagation();
+            e.preventDefault();
+            this.active = v;
+            down.set(e.clientX, e.clientY); // a press that doesn't move is still a ⇧-click
+            this.startBox(v, e);
+          }
+          return; // anywhere else (⌥ too), the view orbits
         }
         e.stopPropagation();
         e.preventDefault();
@@ -2323,7 +2338,12 @@ export class Viewer {
         v.canvas.style.cursor = "grabbing";
         listener.start(hit.point, this.ldrawRay(v, e.clientX, e.clientY), hit.key);
       },
-      move: (ev) => listener.drag(this.ldrawRay(v, ev.clientX, ev.clientY), ev.altKey),
+      move: (ev) => listener.drag(this.ldrawRay(v, ev.clientX, ev.clientY), ev.altKey, ev.shiftKey),
+      key: (ev) => {
+        if (ev.key !== "Shift" && ev.key !== "Alt") return;
+        const at = this.pointer ?? { clientX: e.clientX, clientY: e.clientY };
+        listener.drag(this.ldrawRay(v, at.clientX, at.clientY), ev.altKey, ev.shiftKey);
+      },
       end: (started, commit) => {
         this.partDragging = false;
         v.canvas.style.cursor = "";
@@ -2341,7 +2361,7 @@ export class Viewer {
   private followDrag(
     v: ModelView,
     e: PointerEvent,
-    h: { start(): void; move(ev: PointerEvent): void; end(started: boolean, commit: boolean): void },
+    h: { start(): void; move(ev: PointerEvent): void; key?(ev: KeyboardEvent): void; end(started: boolean, commit: boolean): void },
   ) {
     v.controls.enabled = false;
     let started = false;
@@ -2361,6 +2381,7 @@ export class Viewer {
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", key, true);
+      window.removeEventListener("keyup", key, true);
       v.controls.enabled = true;
       h.end(started, commit);
     };
@@ -2371,7 +2392,12 @@ export class Viewer {
     };
     const cancel = () => finish(false);
     const key = (ev: KeyboardEvent) => {
-      if (ev.key !== "Escape") return;
+      if (ev.key !== "Escape") {
+        // A modifier going down or up, once dragging (the drag may change with it).
+        if (started) h.key?.(ev);
+        return;
+      }
+      if (ev.type !== "keydown") return;
       ev.preventDefault();
       ev.stopPropagation(); // not also "select none"
       finish(false);
@@ -2380,6 +2406,7 @@ export class Viewer {
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", key, true);
+    window.addEventListener("keyup", key, true);
   }
 
   /**

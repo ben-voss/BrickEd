@@ -122,6 +122,7 @@ import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/
 import { posed, type Movement, type ShapePieces, type YExtent } from "@core/move/joints";
 import { HINGES, hingeMechanism, turn } from "@core/move/hinges";
 import { assemblyMechanism } from "@core/connect/assembly";
+import { stackedOn, type Stackable, type Vec3 as StackVec } from "@core/connect/stacking";
 import { connectorsOf, isPart, placed, type Connector as Joinable, type PartInfo } from "@core/connect/connectors";
 import { barSockets, minifigConnectors } from "@core/connect/minifig";
 import { assembly, beyond, connect, socketOf, turnTo, type Graph, type Link, type Node as JointNode } from "@core/connect/graph";
@@ -349,8 +350,13 @@ export class Editor {
     /** Whether a move would run into something (collision detection on), else null. */
     blocked: Blocker | null;
     op: Operation | null;
-    /** The parts moving (ids): the selection and what hangs off it. */
+    /** The parts moving (ids): the selection and what hangs off it (and, with ⇧, what is stacked on them). */
     moving: Set<number>;
+    /** The selection and what hangs off it; what is stacked on them, once asked; whether that comes too (⇧). */
+    base: Set<number>;
+    stacked: Set<number> | null;
+    stack: boolean;
+    graph: Graph;
     /** Their free connectors and those they could join, for joint snapping; null if none. */
     joints: { mine: Joinable[]; theirs: { c: Joinable; id: number }[] } | null;
     /** Blockers that let them into the part they join (by its id), once asked. */
@@ -455,7 +461,7 @@ export class Editor {
     this.viewer.partDragListener = {
       grabs: (key) => this.inSelection(key),
       start: (point, ray, key) => this.startPartDrag(point, ray, key),
-      drag: (ray, free) => this.dragPart(ray, free),
+      drag: (ray, free, stack) => this.dragPart(ray, free, stack),
       end: (commit) => this.endPartDrag(commit),
     };
   }
@@ -3053,7 +3059,9 @@ export class Editor {
   // of the selection with it. Elsewhere the selection slides on a plane
   // through the point grabbed: level with the ground, or, when the view looks
   // nearly level (Front, Side), upright and facing the view, in whole grid
-  // steps. Previewed like a gizmo drag; one undo step when released.
+  // steps. Previewed like a gizmo drag; one undo step when released. What
+  // hangs off the selection by its joints comes too; with ⇧ held (at the
+  // press or at any time during the drag), so does what is stacked on it (its stud children).
 
   /** Whether placement `key` is (in) a selected reference of the file being edited. */
   private inSelection(key: string): boolean {
@@ -3067,7 +3075,6 @@ export class Editor {
     // What hangs off the selection goes with it; joints it could snap to.
     const graph = connect(this.jointNodes());
     const moving = this.withHangers(graph, new Set(refs.map((r) => r.id)));
-    const joints = this.jointCandidates(graph, moving);
     const m = this.resolved().m;
     const grab = new Vector3(...pointInContext(m, [point.x, point.y, point.z]));
     const view = new Vector3(...directionInContext(m, [ray.direction.x, ray.direction.y, ray.direction.z])).normalize();
@@ -3076,21 +3083,85 @@ export class Editor {
     const pivot = this.pivotOf(refs);
     const grabbed = this.sync.placements.find((p) => p.key === key);
     this.partDrag = {
-      refs: refsOf(this.resolved().file)
-        .filter((r) => moving.has(r.id))
-        .map((r) => ({ id: r.id, m: r.m.slice() })),
       grab,
       normal,
       placing: grabbed ? this.placing(grabbed.part, compose(inverse(m), grabbed.m), grab.toArray()) : null,
       pivot,
       shownPivot: pivot.clone(),
       moved: IDENTITY.slice(),
-      blocked: this.movingBlocker(moving),
       op: null,
+      base: moving,
+      stacked: null,
+      stack: false,
+      graph,
+      ...this.dragging(graph, moving),
+    };
+  }
+
+  /** What moves in a part drag of `moving` (ids), as it is now: their placements, and what stops or joins them. */
+  private dragging(graph: Graph, moving: Set<number>) {
+    const joints = this.jointCandidates(graph, moving);
+    return {
+      refs: refsOf(this.resolved().file)
+        .filter((r) => moving.has(r.id))
+        .map((r) => ({ id: r.id, m: r.m.slice() })),
+      blocked: this.movingBlocker(moving),
       moving,
       joints: joints.mine.length > 0 && joints.theirs.length > 0 ? joints : null,
-      joinedBlockers: new Map(),
+      joinedBlockers: new Map<number, Blocker | null>(),
     };
+  }
+
+  /**
+   * ⇧ went down or up during a part drag: what is stacked on the parts
+   * dragged comes too, or is left where it was. Shown again from where they
+   * were (the next preview puts them where the pointer is).
+   */
+  private setStack(edit: NonNullable<Editor["partDrag"]>, stack: boolean) {
+    edit.stack = stack;
+    edit.op?.revert(this.doc);
+    edit.op = null;
+    edit.moved = IDENTITY.slice();
+    edit.shownPivot = edit.pivot.clone();
+    edit.stacked ??= this.stackedOn(edit.graph, edit.base);
+    const moving = stack ? new Set([...edit.base, ...edit.stacked]) : edit.base;
+    Object.assign(edit, this.dragging(edit.graph, moving));
+    void this.afterEdit();
+  }
+
+  /**
+   * What is stacked on the parts `ids` of the edited file (see
+   * core/connect/stacking.ts): standing on their studs, up the stack, with
+   * what is joined to them (a minifig standing on a plate: the whole figure).
+   */
+  private stackedOn(graph: Graph, ids: ReadonlySet<number>): Set<number> {
+    const sockets = new Map<string, { xs: number[]; zs: number[]; y: number } | null>();
+    const socketsOfPart = (part: string) => {
+      if (!sockets.has(part)) {
+        const box = this.viewer.partBounds(part);
+        sockets.set(part, box.isEmpty() ? null : socketsOf(box.min.toArray(), box.max.toArray(), this.viewer.partStuds(part)));
+      }
+      return sockets.get(part)!;
+    };
+    const items: Stackable[] = [];
+    for (const p of flatten(this.doc).placements) {
+      const id = childInContext(p.key, this.context);
+      if (id === null) continue;
+      const lattice = socketsOfPart(p.part);
+      const len = Math.hypot(p.m[1], p.m[4], p.m[7]) || 1;
+      items.push({
+        id,
+        studs: this.viewer.partStuds(p.part).map((st) => compose(p.m, st)),
+        sockets: lattice ? lattice.xs.flatMap((x) => lattice.zs.map((z) => transformPoint(p.m, [x, lattice.y, z]) as StackVec)) : [],
+        up: [-p.m[1] / len, -p.m[4] / len, -p.m[7] / len],
+      });
+    }
+    const index = new Map(graph.nodes.map((n, i) => [n.id, i]));
+    const joined = (id: number) => {
+      const i = index.get(id);
+      return i === undefined ? [] : [...assembly(graph, i)].map((n) => graph.nodes[n].id);
+    };
+    return stackedOn(items, ids, joined);
   }
 
   /** Whether placement `key` is (in) one of the parts being dragged. */
@@ -3099,9 +3170,10 @@ export class Editor {
     return child !== null && !!this.partDrag?.moving.has(child);
   }
 
-  private dragPart(ray: LdrawRay, free: boolean) {
+  private dragPart(ray: LdrawRay, free: boolean, stack = false) {
     const edit = this.partDrag;
     if (!edit) return;
+    if (stack !== edit.stack) this.setStack(edit, stack);
     const pick = free ? null : this.viewer.pickAlong(ray, (key) => this.isDragged(key));
     const moved = this.draggedTo(edit, ray, free, pick);
     // Onto a joint it fits, near it or the pointer: from where it would go, or where it is.

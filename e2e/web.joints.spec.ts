@@ -84,3 +84,47 @@ test("an arm's shoulder turns from Properties, its hand with it, in one undo ste
   expect((await hand())[2]).toBeLessThan(before[2] - 5); // out in front
   expect(errors).toEqual([]);
 });
+
+test("a minifig standing on a plate: a drag of the plate leaves it, unless ⇧ is held (then the whole figure comes)", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("3020.dat", 4, ${box.x + box.width / 2}, ${box.y + box.height / 2})`);
+  await editor(page, `e.viewer.frameModel()`);
+  const [px, py, pz] = (await selected(page)).slice(9);
+  // Hips and legs dropped on its studs, a torso on their waist.
+  let at = await onScreen(page, [px + 10, py - 4, pz]);
+  await editor(page, `e.addPartAt("3815c01.dat", 1, ${at.clientX}, ${at.clientY})`);
+  const hips = await selected(page);
+  at = await onScreen(page, [hips[9], hips[10] - 2, hips[11] - 4]);
+  await editor(page, `e.addPartAt("973.dat", 1, ${at.clientX}, ${at.clientY})`);
+  const torso = await selected(page);
+  expect(torso.slice(9)).toEqual([hips[9], hips[10] - 32, hips[11]]);
+  const ids = (await editor(page, `e.resolved().file.lines.filter((l) => l.kind === "ref").map((l) => l.id)`)) as number[];
+  const places = () =>
+    editor(page, `e.resolved().file.lines.filter((l) => l.kind === "ref").map((l) => l.m.slice(9))`) as Promise<number[][]>;
+  /** Drags the plate by its free end, a little to the right, with or without ⇧ held part way. */
+  const drag = async (shift: boolean) => {
+    await editor(page, `e.select([${ids[0]}])`);
+    const from = await onScreen(page, [px - 30, py, pz]);
+    await page.mouse.move(from.clientX, from.clientY);
+    await page.mouse.down();
+    await page.mouse.move(from.clientX + 100, from.clientY, { steps: 4 });
+    if (shift) await page.keyboard.down("Shift");
+    await page.mouse.move(from.clientX + 300, from.clientY, { steps: 4 });
+    await page.mouse.up();
+    if (shift) await page.keyboard.up("Shift");
+  };
+  const was = await places();
+  await drag(false);
+  let now = await places();
+  expect(now[0]).not.toEqual(was[0]);
+  expect(now.slice(1)).toEqual(was.slice(1));
+  await editor(page, `e.undo()`);
+  await drag(true);
+  now = await places();
+  const d = now[0].map((v, k) => v - was[0][k]);
+  expect(d.some((v) => v !== 0)).toBe(true);
+  now.slice(1).forEach((p, i) => expect(p).toEqual(was[i + 1].map((v, k) => v + d[k])));
+  expect(errors).toEqual([]);
+});

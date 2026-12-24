@@ -25,7 +25,7 @@ async function shiftDrag(
   await page.keyboard.up("Shift");
 }
 
-test("⇧-drag selects with a box: rightwards what's inside, leftwards what it touches, ⌥, Ctrl or ⌘ takes away", async ({ page }) => {
+test("⇧-drag selects with a box: rightwards what's inside, leftwards what it touches, ⌥ takes away; ⇧⌘-drag pans", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   const total = (await state(page)).placements;
   const camera = () =>
@@ -42,14 +42,6 @@ test("⇧-drag selects with a box: rightwards what's inside, leftwards what it t
   await shiftDrag(page, [0.01, 0.06], [0.99, 0.99], { alt: true });
   await expect.poll(async () => (await state(page)).selection).toBe(0);
 
-  // Ctrl or ⌘ takes away too (Linux window managers keep Alt-drag), with no pan and no menu.
-  for (const key of ["Control", "Meta"] as const) {
-    await shiftDrag(page, [0.01, 0.06], [0.99, 0.99]);
-    await expect.poll(async () => (await state(page)).selection).toBe(total);
-    await shiftDrag(page, [0.01, 0.06], [0.99, 0.99], { alt: key });
-    await expect.poll(async () => (await state(page)).selection).toBe(0);
-    await expect(page.getByRole("menu", { name: "Context menu" })).toHaveCount(0);
-  }
   expect(await camera()).toEqual(cameraBefore);
 
   // Rightwards over a small patch in the middle: nothing is wholly inside it.
@@ -80,6 +72,46 @@ test("⇧-drag selects with a box: rightwards what's inside, leftwards what it t
   await page.keyboard.up("Shift");
   await expect.poll(async () => (await state(page)).selection).toBe(1);
 
+  // ⌘ is the view's: ⇧⌘-drag pans, with no box and no menu (and the selection as it was).
+  await shiftDrag(page, [0.01, 0.06], [0.3, 0.3], { alt: "Meta", release: false });
+  await expect(page.locator(".selection-box")).toHaveCount(0);
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  expect((await state(page)).selection).toBe(1);
+  expect(await camera()).not.toEqual(cameraBefore);
+  await expect(page.getByRole("menu", { name: "Context menu" })).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+});
+
+test("⇧-drag on a selected part moves it (no box); a ⇧-click on it takes it out of the selection", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  const part = { x: box.x + box.width * 0.5, y: box.y + box.height * 0.4 };
+  await page.mouse.click(part.x, part.y);
+  await expect.poll(async () => (await state(page)).selection).toBe(1);
+  const picked = await state(page);
+  await page.keyboard.down("Shift");
+  await page.mouse.move(part.x, part.y);
+  await page.mouse.down();
+  await page.mouse.move(part.x + 160, part.y + 40, { steps: 8 });
+  await expect(page.locator(".selection-box")).toHaveCount(0);
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect.poll(async () => (await state(page)).undoLabel).toBe("Move");
+  const moved = await state(page);
+  expect(moved.position).not.toEqual(picked.position);
+  expect(moved.selection).toBe(1);
+  // Where it is now, a ⇧-click: out of the selection.
+  const at = await page.evaluate(([x, y, z]) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    return e.viewer.modelPointOnScreen(x, y, z) as { clientX: number; clientY: number };
+  }, moved.position!);
+  await page.keyboard.down("Shift");
+  await page.mouse.click(at.clientX, at.clientY);
+  await page.keyboard.up("Shift");
+  await expect.poll(async () => (await state(page)).selection).toBe(0);
   expect(errors).toEqual([]);
 });
 

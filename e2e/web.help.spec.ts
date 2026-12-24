@@ -27,7 +27,7 @@ test("Help: F1 opens it; its tabs, the keys for either platform, and About", asy
   await expect(keys.getByRole("row", { name: /Invert the selection/ }).locator("kbd")).toHaveText("Ctrl+I");
   await expect(keys.getByRole("row", { name: /take out of the selection/ }).locator("kbd")).toHaveText([
     "Shift+Alt-drag",
-    "Ctrl+Shift-drag",
+    "Ctrl+Shift-drag (Linux)",
   ]);
   await keys.getByRole("button", { name: "Mac" }).click();
   await expect(keys.getByRole("row", { name: /Invert the selection/ }).locator("kbd")).toHaveText("⌘I");
