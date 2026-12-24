@@ -283,6 +283,11 @@ export class Editor {
     /** Whether a move would run into something (collision detection on), else null. */
     blocked: Blocker | null;
     op: Operation | null;
+    /** The selection and what hangs off it; what is stacked on them, once asked; whether that comes too (⇧). */
+    base: Set<number>;
+    stacked: Set<number> | null;
+    stack: boolean;
+    graph: Graph;
   } | null = null;
   /**
    * The path point being edited (see "Flexible parts"): point `index` of
@@ -448,7 +453,7 @@ export class Editor {
       );
     this.viewer.gizmoListener = {
       start: (h) => this.startGizmo(h),
-      drag: (_handle, value) => this.dragGizmo(value),
+      drag: (_handle, value, stack) => this.dragGizmo(value, stack),
       end: (commit) => this.endGizmo(commit),
     };
     this.viewer.pathHandleListener = {
@@ -1539,22 +1544,49 @@ export class Editor {
     const refs = this.selectedRefs();
     if (refs.length === 0) return;
     const pivot = this.pivotOf(refs);
+    // What hangs off the selection turns or moves with it, as in a part drag (and with ⇧, what is stacked on it).
+    const graph = connect(this.jointNodes());
+    const base = this.withHangers(graph, new Set(refs.map((r) => r.id)));
     this.gizmoEdit = {
       handle,
-      refs: refs.map((r) => ({ id: r.id, m: r.m.slice() })),
       pivot,
       shownPivot: pivot.clone(),
       value: 0,
       anchor: handle.kind === "move" ? [refs[0].m[9], refs[0].m[10], refs[0].m[11]] : null,
-      blocked: this.selectionBlocker(),
       op: null,
+      base,
+      stacked: null,
+      stack: false,
+      graph,
+      ...this.gizmoMoving(base, refs[0].id),
     };
   }
 
-  private dragGizmo(value: number) {
+  /** What a gizmo drag of `moving` (ids) moves, as it is now (the selection's first part first: its frame sets the steps). */
+  private gizmoMoving(moving: ReadonlySet<number>, first: number) {
+    const refs = refsOf(this.resolved().file)
+      .filter((r) => moving.has(r.id))
+      .sort((a, b) => Number(b.id === first) - Number(a.id === first))
+      .map((r) => ({ id: r.id, m: r.m.slice() }));
+    return { refs, blocked: this.movingBlocker(moving) };
+  }
+
+  private dragGizmo(value: number, stack = false) {
     if (this.pointEdit) return this.dragPointEdit(value);
     const edit = this.gizmoEdit;
     if (!edit) return;
+    if (stack !== edit.stack) {
+      // ⇧ went down or up: what is stacked on the selection comes too, or stays (shown again from the start).
+      edit.stack = stack;
+      edit.op?.revert(this.doc);
+      edit.op = null;
+      edit.value = 0;
+      edit.shownPivot = edit.pivot.clone();
+      edit.stacked ??= this.stackedOn(edit.graph, edit.base);
+      const first = edit.refs[0].id;
+      Object.assign(edit, this.gizmoMoving(stack ? new Set([...edit.base, ...edit.stacked]) : edit.base, first));
+      void this.afterEdit();
+    }
     const g = this.grid;
     const axis = new Vector3().setComponent(edit.handle.axis, 1);
     let step: number;

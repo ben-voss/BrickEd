@@ -108,8 +108,12 @@ export interface SelectionBox {
 /** What dragging the transform gizmo does: the Editor turns values into edits. */
 export interface GizmoListener {
   start(handle: GizmoHandle): void;
-  /** Distance moved (LDraw units) or angle turned (degrees) along the handle's axis, since the start. */
-  drag(handle: GizmoHandle, value: number): void;
+  /**
+   * Distance moved (LDraw units) or angle turned (degrees) along the handle's
+   * axis, since the start (sent again when ⇧ goes down or up). `stack`: ⇧ is
+   * held (what is stacked on the selection comes too).
+   */
+  drag(handle: GizmoHandle, value: number, stack: boolean): void;
   /** The drag ended: keep it (pointer released) or undo it (Esc). */
   end(commit: boolean): void;
 }
@@ -2299,7 +2303,13 @@ export class Viewer {
       },
       move: (ev) => {
         const value = drag.value(this.ldrawRay(v, ev.clientX, ev.clientY));
-        if (value !== null) this.gizmoListener?.drag(handle, value);
+        if (value !== null) this.gizmoListener?.drag(handle, value, ev.shiftKey);
+      },
+      key: (ev) => {
+        if (ev.key !== "Shift") return;
+        const at = this.pointer ?? { clientX: e.clientX, clientY: e.clientY };
+        const value = drag.value(this.ldrawRay(v, at.clientX, at.clientY));
+        if (value !== null) this.gizmoListener?.drag(handle, value, ev.shiftKey);
       },
       end: (started, commit) => {
         this.gizmoDrag = null;

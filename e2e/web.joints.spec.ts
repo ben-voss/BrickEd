@@ -85,7 +85,9 @@ test("an arm's shoulder turns from Properties, its hand with it, in one undo ste
   expect(errors).toEqual([]);
 });
 
-test("a minifig standing on a plate: a drag of the plate leaves it, unless ⇧ is held (then the whole figure comes)", async ({ page }) => {
+test("a minifig standing on a plate: a drag of the plate leaves it, unless ⇧ is held (then the whole figure comes); turning it with ⇧ too", async ({
+  page,
+}) => {
   const errors = await openModel(page, "pyramid4");
   await editor(page, `(e.selectAll(), e.deleteSelection())`);
   const box = (await page.locator(".viewport canvas").boundingBox())!;
@@ -126,5 +128,26 @@ test("a minifig standing on a plate: a drag of the plate leaves it, unless ⇧ i
   const d = now[0].map((v, k) => v - was[0][k]);
   expect(d.some((v) => v !== 0)).toBe(true);
   now.slice(1).forEach((p, i) => expect(p).toEqual(was[i + 1].map((v, k) => v + d[k])));
+  // The gizmo's Y ring, a quarter turn with ⇧ held: the figure turns with the plate, still standing where it was on it.
+  await editor(page, `e.undo()`);
+  await editor(page, `e.select([${ids[0]}])`);
+  const ring: { clientX: number; clientY: number }[] = [];
+  for (let a = 45; a <= 135; a += 15)
+    ring.push(await editor(page, `e.viewer.gizmoPointOnScreen(${Math.cos((a * Math.PI) / 180)}, 0, ${Math.sin((a * Math.PI) / 180)})`));
+  await page.keyboard.down("Shift");
+  await page.mouse.move(ring[0].clientX, ring[0].clientY);
+  await page.mouse.down();
+  for (const p of ring.slice(1)) await page.mouse.move(p.clientX, p.clientY, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  const ms = (await editor(page, `e.resolved().file.lines.filter((l) => l.kind === "ref").map((l) => l.m)`)) as number[][];
+  expect(Math.abs(ms[0][0])).toBeLessThan(1e-9); // the plate turned
+  for (const m of ms.slice(1)) {
+    m.slice(0, 9).forEach((v, k) => expect(v).toBeCloseTo(ms[0][k], 9)); // as the plate is
+    // As far from the plate as before.
+    const before = was[ms.indexOf(m)].map((v, k) => v - was[0][k]);
+    const after = m.slice(9).map((v, k) => v - ms[0][9 + k]);
+    expect(Math.hypot(...after)).toBeCloseTo(Math.hypot(...before), 6);
+  }
   expect(errors).toEqual([]);
 });

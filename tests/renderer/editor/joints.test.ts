@@ -146,6 +146,34 @@ const handInArm = (h: Harness) => {
 };
 const ARM_HAND_LOCAL = placeOf("Right Wrist").slice(9);
 
+describe("the gizmo and joints", () => {
+  it("a torso turned with the gizmo takes its arm and hand round with it; the arm turned alone leaves the torso", async () => {
+    const h = await model(line(I, "973.dat"), line(SHOULDER, "3818.dat"), line(ARM_HAND, "3820.dat"));
+    const g = (
+      h.viewer as unknown as { gizmoListener: { start(x: unknown): void; drag(x: unknown, v: number): void; end(c: boolean): void } }
+    ).gizmoListener;
+    const turn = { kind: "rotate", axis: 1 };
+    h.ed.select([h.id(0)]);
+    g.start(turn);
+    g.drag(turn, 90);
+    g.end(true);
+    await h.settle();
+    const R: Mat = [0, 0, 1, 0, 1, 0, -1, 0, 0, 0, 0, 0];
+    expectAt(h.refs()[1].m, compose(R, SHOULDER));
+    expectAt(h.refs()[2].m, compose(R, ARM_HAND));
+    h.ed.undo();
+    await h.settle();
+    h.ed.select([h.id(1)]);
+    g.start(turn);
+    g.drag(turn, 90);
+    g.end(true);
+    await h.settle();
+    expectAt(h.refs()[0].m, I);
+    expect(h.refs()[1].m).not.toEqual(SHOULDER);
+    expectAt(h.refs()[2].m, compose(h.refs()[1].m, placeOf("Right Wrist")));
+  });
+});
+
 describe("turning joints", () => {
   it("Properties shows the selected part's joints that turn, at their angles", async () => {
     const h = await figure();

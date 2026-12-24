@@ -19,7 +19,7 @@ const pos = (m: number[]) => [m[9], m[10], m[11]];
 
 /** The listeners the Editor gives its viewer (what a real viewer calls on pointer events). */
 type Listeners = {
-  gizmoListener: { start(h: GizmoHandle): void; drag(h: GizmoHandle, value: number): void; end(commit: boolean): void };
+  gizmoListener: { start(h: GizmoHandle): void; drag(h: GizmoHandle, value: number, stack?: boolean): void; end(commit: boolean): void };
   partDragListener: {
     grabs(key: string): boolean;
     start(point: Vector3, ray: LdrawRay, key: string): void;
@@ -248,6 +248,35 @@ describe("Editor part drags with what is stacked on them", () => {
       [200, 0, 0],
     ]);
     expect(h.ed.history.undoLabel).toBe("Move");
+    h.ed.undo();
+    await h.settle();
+    expect(h.ed.text).toBe(STACK);
+  });
+
+  it("the gizmo too: turned with ⇧, what stands on it turns with it about the same pivot; let go of ⇧, it stays", async () => {
+    const h = await open(STACK);
+    h.viewer.studs["3001.dat"] = studs(4, 2);
+    const g = listeners(h).gizmoListener;
+    const turn: GizmoHandle = { kind: "rotate", axis: 1 };
+    h.ed.select([h.id(0)]);
+    g.start(turn);
+    g.drag(turn, 90, true);
+    await h.settle();
+    // A quarter turn about the vertical through the bottom brick's middle (0, 0, 0): x, z → -z... as R_y(90).
+    const R = [0, 0, 1, 0, 1, 0, -1, 0, 0];
+    expect(h.refs()[0].m.slice(0, 9)).toEqual(R);
+    expect(h.refs()[1].m.slice(0, 9)).toEqual(R);
+    expect(pos(h.refs()[2].m)).toEqual([0, -48, -20]);
+    expect(h.refs()[3].m.slice(0, 9)).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+    g.drag(turn, 90, false);
+    await h.settle();
+    expect(h.refs()[1].m.slice(0, 9)).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+    expect(pos(h.refs()[2].m)).toEqual([20, -48, 0]);
+    expect(h.refs()[0].m.slice(0, 9)).toEqual(R);
+    g.drag(turn, 90, true);
+    g.end(true);
+    await h.settle();
+    expect(h.ed.history.undoLabel).toBe("Rotate");
     h.ed.undo();
     await h.settle();
     expect(h.ed.text).toBe(STACK);

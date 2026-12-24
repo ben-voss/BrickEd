@@ -57,9 +57,9 @@ export const SHORTCUTS: ShortcutGroup[] = [
       { mac: "⇧⌥-drag", other: "Shift+Alt-drag or Ctrl+Shift-drag (Linux)", action: "Box: take out of the selection" },
       { mac: "Drag a selected part", action: "Move the selection, and what hangs off it by its joints: onto studs or a joint, else level" },
       {
-        mac: "⇧ dragging a part",
-        other: "Shift dragging a part",
-        action: "Bring what is stacked on it too (held at the press or during the drag)",
+        mac: "⇧ dragging a part or the gizmo",
+        other: "Shift dragging a part or the gizmo",
+        action: "Bring what is stacked on the selection too (held at the press or during the drag)",
       },
       { mac: "⌥ dragging a part", other: "Alt dragging a part", action: "Move it without snapping onto studs or joints" },
       { mac: "Double-click", action: "On a submodel: edit it. On a part: orbit about it" },
