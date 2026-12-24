@@ -248,3 +248,26 @@ test("a hinge opens one way, 0 to 90; a brick on its top goes with it (collision
   expect(now.slice(9)).not.toEqual(brick.slice(9));
   expect(errors).toEqual([]);
 });
+
+test("a pose handle over the gizmo (a hinge's, on its up arrow) is the one a press takes", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("3937c01.dat", 4, ${box.x + box.width / 2}, ${box.y + box.height / 2})`);
+  await editor(page, `e.viewer.frameModel()`);
+  const panel = page.locator(".properties");
+  await expect(panel.getByTestId("movement")).toContainText("degrees");
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(0)`)).not.toBeNull();
+  const at = (await editor(page, `e.viewer.pathHandleOnScreen(0)`)) as { clientX: number; clientY: number };
+  // (It is on the gizmo: without the handle, a press there would move the part up.)
+  expect(await editor(page, `e.viewer.gizmoAt(e.viewer.active, ${at.clientX}, ${at.clientY})`)).not.toBeNull();
+  const where = (await editor(page, `e.selectedRefs()[0].m.slice(9)`)) as number[];
+  await page.mouse.move(at.clientX, at.clientY);
+  await page.mouse.down();
+  await page.mouse.move(at.clientX, at.clientY + 60, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => undoLabel(page)).toBe("Move Pieces");
+  expect(await editor(page, `e.selectedRefs()[0].m.slice(9)`)).toEqual(where);
+  expect(await poseValue(page)).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});

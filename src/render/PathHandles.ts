@@ -100,8 +100,9 @@ export class PathHandles {
     while (this.dots.length < next.length) {
       const ring = new Mesh(this.geometry, this.outline);
       const dot = new Mesh(this.geometry, this.fill);
-      ring.renderOrder = 999;
-      dot.renderOrder = 999.5;
+      // Over the transform gizmo (1000), as they are picked before it (see Viewer).
+      ring.renderOrder = 1001;
+      dot.renderOrder = 1001.5;
       this.root.add(ring, dot);
       this.dots.push({ dot, ring });
     }
@@ -120,6 +121,11 @@ export class PathHandles {
 
   get shown(): readonly Vector3[] {
     return this.points;
+  }
+
+  /** The handle highlighted (a path point being edited: the gizmo is on it), or null. */
+  get highlighted(): number | null {
+    return this.selected;
   }
 
   /** Sizes the dots to RADIUS_PX on screen for a camera and a view `heightPx` CSS pixels tall. */

@@ -2121,8 +2121,11 @@ export class Viewer {
         if (e.button !== 0 || e.target !== el || this.pointRequest) return;
         // ⌃-click on a Mac is a right-click: the menu, even over the gizmo or a selected part.
         if (e.ctrlKey && navigator.platform.startsWith("Mac")) return;
-        const handle = this.gizmoAt(v, e.clientX, e.clientY);
-        const point = handle || e.shiftKey ? null : this.pathHandleAt(v, e.clientX, e.clientY);
+        // The path handles first: they are drawn over the gizmo (small, and often inside its rings); then the
+        // gizmo; then the point it is on, if one is being edited.
+        let point = e.shiftKey ? null : this.pathHandleAt(v, e.clientX, e.clientY);
+        const handle = point !== null ? null : this.gizmoAt(v, e.clientX, e.clientY);
+        if (point === null && !handle && !e.shiftKey) point = this.pathHandleAt(v, e.clientX, e.clientY, true);
         if (point !== null && this.pathHandleListener) {
           // A path point: a click picks it, a drag moves it (the click that follows isn't a pick either way).
           e.stopPropagation();
@@ -2229,11 +2232,17 @@ export class Viewer {
     if (this.pathHandles.set(points, selected, curve, warn)) this.invalidate();
   }
 
-  /** The path handle nearest a point of view `v`, within reach, or null. */
-  private pathHandleAt(v: ModelView, clientX: number, clientY: number): number | null {
+  /**
+   * The path handle nearest a point of view `v`, within reach, or null. The
+   * path point being edited while the gizmo is on it (the gizmo's arrows
+   * start there) only with `edited`: it comes after the gizmo.
+   */
+  private pathHandleAt(v: ModelView, clientX: number, clientY: number, edited = false): number | null {
     let best: number | null = null;
     let bestPx = HANDLE_REACH_PX;
+    const editing = this.gizmo.shown ? this.pathHandles.highlighted : null;
     this.pathHandles.shown.forEach((p, i) => {
+      if ((i === editing) !== edited) return;
       const s = this.onScreen(v, p);
       if (!s) return;
       const d = Math.hypot(s.clientX - clientX, s.clientY - clientY);
@@ -2276,8 +2285,10 @@ export class Viewer {
   }
 
   private hoverGizmo(v: ModelView, clientX: number | null, clientY: number | null) {
-    const handle = clientX === null || clientY === null ? null : this.gizmoAt(v, clientX, clientY);
-    v.canvas.style.cursor = this.pointRequest ? "crosshair" : handle ? "pointer" : "";
+    // Over a path handle: that (picked before the gizmo), not the gizmo's handle behind it.
+    const point = clientX === null || clientY === null ? null : this.pathHandleAt(v, clientX, clientY);
+    const handle = clientX === null || clientY === null || point !== null ? null : this.gizmoAt(v, clientX, clientY);
+    v.canvas.style.cursor = this.pointRequest ? "crosshair" : handle || point !== null ? "pointer" : "";
     if (this.gizmo.highlight(handle)) this.invalidate();
   }
 
