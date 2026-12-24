@@ -73,8 +73,25 @@ Kinds: `spur` (meshes side by side), `bevel` (at right angles only),
 `doubleBevel` (either), `crown` (side by side, or across a spur gear), `worm`
 (turns a spur gear across it a tooth a turn, and can't be turned by it).
 
+## motors.json
+
+Motors (see `core/connect/motors.ts`). An axle in a motor's output turns in it
+(a joint named Motor, as in a bearing), and Run in Properties turns it, with
+what it holds and the gears they drive.
+
+- `parts`: each motor by part: `name` (as Properties shows it), `rpm` (its
+  speed with nothing to turn, at 9V, roughly: where each motor's own speed
+  starts) and `output`: the line its output's axle holes lie on, `from` one
+  point `to` another. Holes elsewhere (in its body, for fixing it) hold an
+  axle still, as any part's do.
+
+Only outputs with axle holes are driven: motors with an axle sticking out
+(the 9V mini-motor, the old 4.5V and 12V ones) aren't listed yet.
+
 ## Checking a change
 
 `npx vitest run tests/core/partConfig.test.ts` checks these files against
 the library: that each part and piece they name is there, and that each
 primitive or part they give ports to has them.
+`npx vitest run tests/core/motors.test.ts` checks that each motor has axle
+holes on its output's line.

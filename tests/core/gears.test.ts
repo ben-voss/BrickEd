@@ -7,7 +7,7 @@ import type { Mat } from "@core/document/Document";
 import type { Port } from "@core/ldraw/ports";
 import { technicConnectors } from "@core/connect/technic";
 import { connect, socketOf, type Node } from "@core/connect/graph";
-import { gearShape, gearTeeth, gearTrain, meshes, PITCH, placeGear, type PlacedGear } from "@core/connect/gears";
+import { clashes, gearShape, gearTeeth, gearTrain, meshes, PITCH, placeGear, type PlacedGear } from "@core/connect/gears";
 import { gearSpec, type GearKind } from "@core/parts/config";
 
 const I: Mat = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
@@ -157,5 +157,16 @@ describe("gears", () => {
     const free = placed(nodes.length - 1, 1, [driver.centre[0] + 30, driver.centre[1], 0], [0, 0, 1], "worm", 10);
     expect(meshes(driver, free)).toBe(true);
     expect(gearTrain({ ...graph, nodes }, [driver, free], bearing(1))).toBeNull();
+  });
+
+  it("gears in each other clash: side by side in one plane, nearer than meshing; not meshing, nor a gear's thickness apart along the axle", () => {
+    const big = placed(0, 16, [0, 0, 0], [0, 1, 0]);
+    // (A 12 tooth gear: radius 15; meshing 35 away.)
+    expect(clashes(big, placed(1, 12, [20, 0, 0], [0, 1, 0]))).toBe(true);
+    expect(clashes(big, placed(1, 12, [0, 0, 0], [0, -1, 0]))).toBe(true);
+    expect(clashes(big, placed(1, 12, [35, 0, 0], [0, 1, 0]))).toBe(false);
+    expect(clashes(big, placed(1, 12, [50, 0, 0], [0, 1, 0]))).toBe(false);
+    expect(clashes(big, placed(1, 12, [0, 8, 0], [0, 1, 0]))).toBe(false);
+    expect(clashes(big, placed(1, 12, [20, 0, 0], [1, 0, 0]))).toBe(false);
   });
 });

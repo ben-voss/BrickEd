@@ -475,3 +475,147 @@ test("turning a gear turns the gear it meshes with the other way, and its axle; 
   for (const k of [0, 3, 5, 6]) expect(after[k].m.slice(9)).toEqual(before[k].m.slice(9));
   expect(errors).toEqual([]);
 });
+
+test("an axle with a gear on it, in nothing, spins on its own line, turning the gear it meshes with", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  // An axle along X with a 16 tooth gear on it; another 16 tooth gear on its own axle beside it, the same way, 40 away.
+  const lines = [
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3705.dat",
+    "1 1 20 0 0 0 0 1 0 1 0 -1 0 0 4019.dat",
+    "1 4 0 0 40 1 0 0 0 1 0 0 0 1 3705.dat",
+    "1 1 20 0 40 0 0 1 0 1 0 -1 0 0 4019.dat",
+  ];
+  await editor(page, `e.paste(${JSON.stringify(lines.join("\n") + "\n")}, null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  const start = await parts(page);
+  await editor(page, `e.select([${start[1].id}])`);
+  const panel = page.locator(".properties");
+  await expect(panel.getByTestId("joints")).toContainText("Spin");
+  const field = panel.getByTestId("joint-value-0");
+  await field.fill(String(Number(await field.inputValue()) + 90));
+  await field.press("Enter");
+  const after = await parts(page);
+  // The axle and its gear a quarter turn about X, where they were; the other pair the other way.
+  for (const k of [0, 1]) expect(after[k].m.slice(9)).toEqual(start[k].m.slice(9));
+  expect(after[0].m.slice(0, 9)).not.toEqual(start[0].m.slice(0, 9));
+  expect(Math.abs(after[0].m[4])).toBeCloseTo(0);
+  expect(Math.abs(after[2].m[4])).toBeCloseTo(0);
+  expect(after[2].m[5]).toBeCloseTo(-after[0].m[5]);
+  // One undo step puts both back.
+  await editor(page, `e.undo()`);
+  expect(await parts(page)).toEqual(start);
+  expect(errors).toEqual([]);
+});
+
+test("a motor runs at the speed set for it, turning the axle in it and what that holds; Stop puts them back", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  // A Power Functions M motor (its output along Z), an axle through its output, a gear on the axle.
+  const lines = [
+    "1 71 0 0 0 1 0 0 0 1 0 0 0 1 58120.dat",
+    "1 4 0 0 30 0 0 -1 0 1 0 1 0 0 3705.dat",
+    "1 1 0 0 60 1 0 0 0 1 0 0 0 1 4019.dat",
+  ];
+  await editor(page, `e.paste(${JSON.stringify(lines.join("\n") + "\n")}, null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  const start = await parts(page);
+  await editor(page, `e.select([${start[0].id}])`);
+  const panel = page.locator(".properties");
+  const speed = panel.getByTestId("motor-speed");
+  await expect(speed).toHaveValue("405");
+  await speed.fill("60");
+  await speed.press("Enter");
+  expect(await editor(page, `e.motorSpeed(${start[0].id})`)).toBe(60);
+  await panel.getByTestId("motor-run").click();
+  await expect(panel.getByTestId("motor-run")).toHaveText("Stop");
+  // A turn a second: after a while the gear has turned about the output's line, staying on it; the motor hasn't moved.
+  await expect.poll(async () => (await parts(page))[2].m[0], { timeout: 5000 }).toBeLessThan(0.9);
+  const turning = await parts(page);
+  expect(turning[0]).toEqual(start[0]);
+  expect(turning[2].m.slice(9)).toEqual(start[2].m.slice(9));
+  expect(turning[2].m[8]).toBeCloseTo(1);
+  // Something else selected: still running, a Stop for it; that puts it all back, and nothing to undo.
+  await editor(page, `e.select([])`);
+  await panel.getByTestId("motors-stop").click();
+  expect(await editor(page, `e.motorsRunning`)).toBe(false);
+  expect(await parts(page)).toEqual(start);
+  // (Its one undo step: the paste.)
+  await editor(page, `e.undo()`);
+  expect(await parts(page)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a gear snapping to an axle doesn't go into another gear: further along it, clear", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  // Two axles along X, 20 apart; a 16 tooth gear (radius 20) on the first, at X 20.
+  const lines = ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3705.dat", "1 1 20 0 0 0 0 1 0 1 0 -1 0 0 4019.dat", "1 4 0 0 20 1 0 0 0 1 0 0 0 1 3705.dat"];
+  await editor(page, `e.paste(${JSON.stringify(lines.join("\n") + "\n")}, null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  // Another dropped on the second axle beside the first: onto the axle, but where the two are clear of each other.
+  const [, gear, axle] = await parts(page);
+  const at = await onScreen(page, [gear.m[9], axle.m[10], axle.m[11]]);
+  await editor(page, `e.addPartAt("4019.dat", 2, ${at.clientX}, ${at.clientY})`);
+  const all = await parts(page);
+  expect(all).toHaveLength(4);
+  const dropped = all[3].m;
+  expect(dropped.slice(10, 12)).toEqual(axle.m.slice(10, 12));
+  expect(Math.abs(dropped[9] - gear.m[9])).toBeGreaterThan(6);
+  expect(errors).toEqual([]);
+});
+
+test("a motor turning a gear that turns another at a ratio keeps turning it on, round after round, never back", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  // A motor (its output along Z), an axle in it with a 16 tooth gear; a 24 tooth gear meshing with that, 50 away.
+  const lines = [
+    "1 71 0 0 0 1 0 0 0 1 0 0 0 1 58120.dat",
+    "1 4 0 0 30 0 0 -1 0 1 0 1 0 0 3705.dat",
+    "1 1 0 0 60 1 0 0 0 1 0 0 0 1 4019.dat",
+    "1 14 50 0 60 1 0 0 0 1 0 0 0 1 3648b.dat",
+  ];
+  await editor(page, `e.paste(${JSON.stringify(lines.join("\n") + "\n")}, null)`);
+  const start = await parts(page);
+  await editor(page, `e.select([${start[0].id}])`);
+  // Half a turn a second: the motor's axle round every two seconds, the big gear two thirds as fast (120° a second).
+  await editor(page, `e.setMotorSpeed(30)`);
+  expect(await editor(page, `e.runMotors()`)).toBe(true);
+  const angles: number[] = [];
+  for (let k = 0; k < 60; k++) {
+    const m = await editor(page, `e.doc.files[0].lines.filter((l) => l.kind === "ref")[3].m`);
+    angles.push((Math.atan2(m[3], m[0]) * 180) / Math.PI);
+    await page.waitForTimeout(40);
+  }
+  await editor(page, `e.stopMotors()`);
+  // Each step small, and the way they all go (a jump back of 240° as the motor's turn came round, seen as 120° on, would show), past a turn of the motor.
+  const steps = angles.slice(1).map((a, k) => ((a - angles[k] + 540) % 360) - 180);
+  const total = steps.reduce((s, d) => s + d, 0);
+  expect(steps.every((d) => d * Math.sign(total) >= -1 && Math.abs(d) < 60)).toBe(true);
+  expect(Math.abs(total)).toBeGreaterThan(240);
+  expect(await parts(page)).toEqual(start);
+  expect(errors).toEqual([]);
+});
+
+test("a joint that goes right round: turned to -180 it says -180; typed past 180 it goes on round", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  const lines = ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3705.dat", "1 1 20 0 0 0 0 1 0 1 0 -1 0 0 4019.dat"];
+  await editor(page, `e.paste(${JSON.stringify(lines.join("\n") + "\n")}, null)`);
+  const start = await parts(page);
+  await editor(page, `e.select([${start[1].id}])`);
+  const value = () => editor(page, `e.jointProperties()[0].value`) as Promise<number>;
+  expect(await value()).toBe(0);
+  // Down to -180 by the slider, a step at a time: it says -180 (not 180, at the other end).
+  for (const a of [-60, -120, -179, -180]) await editor(page, `e.previewJoint(${a}, 0)`);
+  await editor(page, `e.endJoint(true)`);
+  expect(await value()).toBe(-180);
+  // Typed 170, then 250: on round by 80, to -110 (not stopped at 180).
+  await editor(page, `e.setJoint(170, 0)`);
+  const at170 = (await parts(page))[1].m;
+  await editor(page, `e.setJoint(250, 0)`);
+  expect(await value()).toBe(-110);
+  const at250 = (await parts(page))[1].m;
+  expect(at250).not.toEqual(at170);
+  expect(errors).toEqual([]);
+});

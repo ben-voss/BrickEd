@@ -8,12 +8,14 @@
  * changes (see README.md here for what each holds and how to add to it).
  * This module reads them, as typed values: what they say is used by
  * ldraw/ports.ts (ports.json), connect/minifig.ts (minifig.json),
- * move/hinges.ts (hinges.json) and connect/gears.ts (gears.json).
+ * move/hinges.ts (hinges.json), connect/gears.ts (gears.json) and
+ * connect/motors.ts (motors.json).
  */
 
 import gearsJson from "./gears.json";
 import hingesJson from "./hinges.json";
 import minifigJson from "./minifig.json";
+import motorsJson from "./motors.json";
 import portsJson from "./ports.json";
 
 type V3 = [number, number, number];
@@ -165,3 +167,19 @@ export function gearSpec(description: string, part = ""): GearSpec | null {
   const spec = { ...(found ?? { teeth: 0, pitch: 1.25, kind: "spur" as const }), ...own };
   return spec.teeth > 0 ? spec : null;
 }
+
+/** A motor as motors.json says: its name, its speed with nothing to turn (rpm), and the line its output's axle holes are on. */
+export interface MotorSpec {
+  name: string;
+  rpm: number;
+  output: { from: V3; to: V3 };
+}
+
+const MOTORS = new Map(
+  Object.entries((motorsJson as unknown as { parts: Record<string, MotorSpec | string> }).parts).flatMap(([k, v]) =>
+    k.startsWith("$") || typeof v === "string" ? [] : [[configKey(k), v] as const],
+  ),
+);
+
+/** A part's motor (motors.json), or null if it isn't one. */
+export const motorSpec = (part: string): MotorSpec | null => MOTORS.get(configKey(part)) ?? null;

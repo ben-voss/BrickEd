@@ -126,7 +126,9 @@ import { stackedOn, type Stackable, type Vec3 as StackVec } from "@core/connect/
 import { connectorsOf, isPart, placed, turns, type Connector as Joinable, type PartInfo } from "@core/connect/connectors";
 import { barSockets, clipPegs, minifigConnectors } from "@core/connect/minifig";
 import { technicConnectors } from "@core/connect/technic";
-import { gearShape, gearTrain, placeGear, type PlacedGear } from "@core/connect/gears";
+import { MOTOR_JOINT, motorConnectors } from "@core/connect/motors";
+import { motorSpec } from "@core/parts/config";
+import { clashes, gearShape, gearTrain, placeGear, type GearShape } from "@core/connect/gears";
 import {
   apart,
   assembly,
@@ -134,6 +136,8 @@ import {
   coaxial,
   connect,
   socketOf,
+  SPIN_JOINT,
+  spinJoint,
   turnTo,
   type Graph,
   type Link,
@@ -401,6 +405,8 @@ export class Editor {
     joints: { mine: Joinable[]; theirs: { c: Joinable; id: number }[] } | null;
     /** Blockers that let them into the part they join (by its id), once asked. */
     joinedBlockers: Map<number, Blocker | null>;
+    /** Whether a move would put a gear dragged into another (always checked when snapping to a joint), if any is dragged. */
+    gearClash: ((moved: Mat) => boolean) | null;
   } | null = null;
 
   /**
@@ -453,9 +459,35 @@ export class Editor {
     /** The gears it drives (core/connect/gears): each group's ids, the line it turns about, and by how much of the joint's turn; null if they jam. */
     driven: { ids: Set<number>; centre: number[]; axis: number[]; factor: number }[] | null;
     range: [number, number];
+    /** Where it was last turned to (degrees): for a joint that goes right round, not kept within ±180, so a turn past 180 goes on. */
+    target: number;
     fits: ((to: number) => number) | null;
     op: Operation | null;
     stopped: boolean;
+  } | null = null;
+  /** The angle a joint was last turned to, as Properties shows it (−180 left at −180, not 180), by its parts' ids ("socket:peg"). */
+  private jointShown: { key: string; value: number } | null = null;
+  /** Each motor's speed (rpm, by its reference's id; the way: its output's), where it isn't its own (motors.json). */
+  private motorSpeeds = new Map<number, number>();
+  /**
+   * The motors running (see runMotors): the graph as it was, each motor's
+   * output joint, what it turns and the gears it drives, how far it has
+   * turned; the edit so far (put back when they stop); the next frame.
+   */
+  private motorRun: {
+    graph: Graph;
+    drives: {
+      id: number;
+      link: Link;
+      side: "socket" | "peg";
+      way: 1 | -1;
+      ids: Set<number>;
+      driven: { ids: Set<number>; centre: number[]; axis: number[]; factor: number }[];
+      angle: number;
+    }[];
+    last: number | null;
+    op: Operation | null;
+    frame: number;
   } | null = null;
   /** Something the UI shows changed (document, selection, sync stats, file name). */
   onChange: () => void = () => {};
@@ -511,6 +543,7 @@ export class Editor {
   }
 
   dispose() {
+    this.stopMotors(false);
     this.viewer.dispose();
     this.geometry.dispose();
   }
@@ -520,7 +553,12 @@ export class Editor {
   }
 
   get text() {
-    return writeDocument(this.doc);
+    // (As it is with the motors stopped: where they have turned things isn't kept.)
+    const run = this.motorRun?.op;
+    run?.revert(this.doc);
+    const text = writeDocument(this.doc);
+    run?.apply(this.doc);
+    return text;
   }
 
   // ---- Documents ----------------------------------------------------------------
@@ -541,6 +579,7 @@ export class Editor {
   }
 
   private async load(doc: LdrDocument, name: string, path: string | null) {
+    this.stopMotors(false);
     this.doc = doc;
     this.docId = crypto.randomUUID();
     this.name = name;
@@ -630,15 +669,18 @@ export class Editor {
   }
 
   apply(op: Operation) {
+    this.stopMotors(false);
     this.history.apply(op);
     void this.afterEdit();
   }
 
   undo() {
+    this.stopMotors(false);
     if (this.history.undo()) void this.afterEdit();
   }
 
   redo() {
+    this.stopMotors(false);
     if (this.history.redo()) void this.afterEdit();
   }
 
@@ -1549,6 +1591,7 @@ export class Editor {
       movement: this.movementProperties(),
       joints: this.jointProperties(),
       poses: this.selectedFigure() ? MINIFIG_POSES.map(({ name, title }) => ({ name, title })) : null,
+      motor: this.motorProperties(),
     };
   }
 
@@ -3238,6 +3281,7 @@ export class Editor {
   }
 
   private startPartDrag(point: Vector3, ray: LdrawRay, key: string) {
+    this.stopMotors();
     const refs = this.selectedRefs();
     if (refs.length === 0) return;
     // What hangs off the selection goes with it; joints it could snap to.
@@ -3277,6 +3321,7 @@ export class Editor {
       moving,
       joints: joints.mine.length > 0 && joints.theirs.length > 0 ? joints : null,
       joinedBlockers: new Map<number, Blocker | null>(),
+      gearClash: joints.mine.length > 0 ? this.gearClash(graph, moving) : null,
     };
   }
 
@@ -3371,6 +3416,8 @@ export class Editor {
     if (!free && edit.joints) {
       const near = pick ? transformPoint(inverse(this.resolved().m), pick.point.toArray()) : null;
       const accept = (m: Mat, joined: number) => {
+        // (Not into a gear: with collision detection off too.)
+        if (edit.gearClash?.(m)) return false;
         if (!edit.joinedBlockers.has(joined)) edit.joinedBlockers.set(joined, this.movingBlocker(edit.moving, joined));
         return !edit.joinedBlockers.get(joined)?.(m);
       };
@@ -3513,7 +3560,7 @@ export class Editor {
     if (missing.length > 0) void this.readPartInfos(missing);
     if (!findFile(this.doc, file)) {
       const ports = this.viewer.partPorts(normaliseName(file));
-      out.push(...barSockets(ports), ...clipPegs(ports), ...technicConnectors(ports));
+      out.push(...barSockets(ports), ...clipPegs(ports), ...motorConnectors(normaliseName(file), technicConnectors(ports)));
     }
     return out;
   }
@@ -3641,7 +3688,8 @@ export class Editor {
    * The one part selected and its joints that turn, by name: the links it is
    * in, and those of what it is held on by an axle (a gear's: the axle's in
    * a beam), one for each two parts joined (an axle through both faces of a
-   * hole: one). Null if none.
+   * hole: one). An axle and what it holds, joined to nothing else: it
+   * spinning on its own line (SPIN_JOINT). Null if none.
    */
   private selectedJoints(): {
     graph: Graph;
@@ -3652,9 +3700,14 @@ export class Editor {
     const graph = connect(this.jointNodes());
     const i = graph.nodes.findIndex((n) => n.id === refs[0].id);
     const held = this.heldWith(graph, i);
+    const crossing = graph.links.filter((l) => held.has(l.socket.node) !== held.has(l.peg.node));
+    if (i >= 0 && crossing.length === 0) {
+      const spin = spinJoint(graph, held);
+      const side = spin && beyond(spin.graph, spin.link);
+      return spin && side ? { graph: spin.graph, joints: [{ link: spin.link, name: SPIN_JOINT, min: -180, max: 180, side }] } : null;
+    }
     const pairs = new Set<string>();
-    const joints = graph.links
-      .filter((l) => held.has(l.socket.node) !== held.has(l.peg.node))
+    const joints = crossing
       .filter((l) => {
         const pair = [l.socket.node, l.peg.node].sort((a, b) => a - b).join(":");
         return !pairs.has(pair) && !!pairs.add(pair);
@@ -3720,10 +3773,19 @@ export class Editor {
           name,
           min,
           max,
-          value: Math.round(link.angle * 100) / 100 || 0,
+          value: Math.round(this.shownJointAngle(j.graph, link) * 100) / 100 || 0,
           turns: side !== null,
         }))
       : null;
+  }
+
+  /** A joint's angle as Properties shows it: as it was last turned to (−180, not 180, turned there from below), else as it is. */
+  private shownJointAngle(graph: Graph, link: Link): number {
+    const shown = this.jointShown;
+    const key = `${graph.nodes[link.socket.node].id}:${graph.nodes[link.peg.node].id}`;
+    if (!shown || shown.key !== key) return link.angle;
+    const off = Math.abs(shown.value - link.angle) % 360;
+    return Math.min(off, 360 - off) < 0.005 ? shown.value : link.angle;
   }
 
   /**
@@ -3733,6 +3795,7 @@ export class Editor {
    */
   previewJoint(angle: number, joint = 0) {
     if (!Number.isFinite(angle)) return;
+    this.stopMotors();
     if (this.jointEdit && this.jointEdit.joint !== joint) this.endJoint(true);
     if (!this.jointEdit) {
       const found = this.selectedJoints();
@@ -3746,6 +3809,7 @@ export class Editor {
         ids: this.turnedWith(found.graph, j.link, j.side.nodes),
         driven: this.drivenBy(found.graph, j.link),
         range: [j.min, j.max],
+        target: j.link.angle,
         fits: null,
         op: null,
         stopped: false,
@@ -3756,7 +3820,10 @@ export class Editor {
     const edit = this.jointEdit;
     edit.op?.revert(this.doc);
     edit.op = null;
-    const target = Math.min(edit.range[1], Math.max(edit.range[0], angle));
+    // Right round: the way nearest where it was (179 to -179 is on by 2, not back by 358: what it drives would jump); else within its range.
+    const round = edit.range[1] - edit.range[0] >= 360;
+    const target = round ? angle + 360 * Math.round((edit.target - angle) / 360) : Math.min(edit.range[1], Math.max(edit.range[0], angle));
+    edit.target = target;
     // (Gears it drives that jam: it stays.)
     const to = edit.driven ? (edit.fits?.(target) ?? target) : edit.link.angle;
     edit.stopped = to !== target;
@@ -3837,6 +3904,10 @@ export class Editor {
   endJoint(commit: boolean) {
     const edit = this.jointEdit;
     this.jointEdit = null;
+    if (edit && commit) {
+      const { socket, peg } = edit.link;
+      this.jointShown = { key: `${edit.graph.nodes[socket.node].id}:${edit.graph.nodes[peg.node].id}`, value: shownAngle(edit.target) };
+    }
     if (!edit?.op) return;
     if (commit) this.history.record(this.restAfterDrag(edit.op));
     else edit.op.revert(this.doc);
@@ -3853,27 +3924,162 @@ export class Editor {
     else if (stopped) this.onBlocked("Stopped where it would go into another part. (Collision detection is on, in the grid settings.)");
   }
 
+  // ---- Motors ---------------------------------------------------------------------
+
+  /** A motor's speed (rpm): as set, else its own (motors.json); 0 if it isn't one. */
+  motorSpeed(id: number): number {
+    const ref = refsOf(this.resolved().file).find((r) => r.id === id);
+    const spec = ref && !findFile(this.doc, ref.file) ? motorSpec(normaliseName(ref.file)) : null;
+    return this.motorSpeeds.get(id) ?? spec?.rpm ?? 0;
+  }
+
+  /** The selected motor, for the Properties panel, else null. */
+  private motorProperties(): SelectionProperties["motor"] {
+    const refs = this.selectedRefs();
+    const spec = refs.length === 1 && !findFile(this.doc, refs[0].file) ? motorSpec(normaliseName(refs[0].file)) : null;
+    return spec && { name: spec.name, rpm: this.motorSpeed(refs[0].id) };
+  }
+
+  /** Sets the selected motor's speed (rpm; negative: the other way). Running, it changes at once. Not an edit: it isn't saved. */
+  setMotorSpeed(rpm: number) {
+    const refs = this.selectedRefs();
+    if (refs.length !== 1 || !Number.isFinite(rpm) || !this.motorProperties()) return;
+    this.motorSpeeds.set(refs[0].id, rpm);
+    this.changed();
+  }
+
+  /** Whether the motors are running. */
+  get motorsRunning(): boolean {
+    return this.motorRun !== null;
+  }
+
+  /**
+   * Runs the motors with an axle in their output: each turns it, and what it
+   * holds and the gears they drive, at its speed, until stopMotors (or an
+   * edit) stops them and puts all back. False (and a notice) if none can.
+   */
+  runMotors(): boolean {
+    if (this.motorRun) return true;
+    this.endJoint(true);
+    const graph = connect(this.jointNodes());
+    const files = new Map(refsOf(this.resolved().file).map((r) => [r.id, r.file]));
+    const drives: NonNullable<Editor["motorRun"]>["drives"] = [];
+    const seen = new Set<number>();
+    let jammed = false;
+    for (const link of graph.links) {
+      const motor = graph.nodes[link.socket.node];
+      if (motor.connectors[link.socket.connector].name !== MOTOR_JOINT || seen.has(link.socket.node)) continue;
+      const file = files.get(motor.id);
+      const spec = file ? motorSpec(normaliseName(file)) : null;
+      const side = beyond(graph, link);
+      if (!spec || !side) continue;
+      seen.add(link.socket.node);
+      const driven = this.drivenBy(graph, link);
+      if (!driven) {
+        jammed = true;
+        continue;
+      }
+      // Forward: about the output's line from its first point to its second (the motor's, placed), whichever face the axle is in.
+      const s = socketOf(graph, link).m;
+      const { from, to } = spec.output;
+      const d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+      const m = motor.m;
+      const along = [0, 1, 2].map((r) => m[r * 3] * d[0] + m[r * 3 + 1] * d[1] + m[r * 3 + 2] * d[2]);
+      const way = s[1] * along[0] + s[4] * along[1] + s[7] * along[2] < 0 ? -1 : 1;
+      drives.push({ id: motor.id, link, side: side.side, way, ids: this.turnedWith(graph, link, side.nodes), driven, angle: 0 });
+    }
+    if (drives.length === 0) {
+      this.onBlocked(jammed ? "It can't turn: the gears it turns are held." : "No motor has an axle in its output to turn.");
+      return false;
+    }
+    this.motorRun = { graph, drives, last: null, op: null, frame: requestAnimationFrame((t) => this.runFrame(t)) };
+    this.changed();
+    return true;
+  }
+
+  /** Turns the running motors on by the time since the last frame. */
+  private runFrame(now: number) {
+    const run = this.motorRun;
+    if (!run) return;
+    const dt = run.last === null ? 0 : Math.min(0.1, (now - run.last) / 1000);
+    run.last = now;
+    run.op?.revert(this.doc);
+    run.op = null;
+    const changes = new Map<number, Mat>();
+    for (const d of run.drives) {
+      // (rpm: 6° a second each. Not kept within a turn: what it drives turns by a share of it, and would jump back.)
+      d.angle += 6 * this.motorSpeed(d.id) * d.way * dt;
+      const t = turnTo(run.graph, d.link, d.link.angle + d.angle, d.side);
+      for (const n of run.graph.nodes) if (d.ids.has(n.id) && !changes.has(n.id)) changes.set(n.id, compose(t, n.m).map(clean));
+      const by = (d.side === "peg" ? 1 : -1) * d.angle;
+      for (const g of d.driven) {
+        const r = turn(g.axis as [number, number, number], g.factor * by, g.centre as [number, number, number]);
+        for (const n of run.graph.nodes) if (g.ids.has(n.id) && !changes.has(n.id)) changes.set(n.id, compose(r, n.m).map(clean));
+      }
+    }
+    if (changes.size > 0) {
+      run.op = this.moveOp("Run Motors", changes, false);
+      this.unrested = null;
+      run.op.apply(this.doc);
+      void this.afterEdit();
+    }
+    run.frame = requestAnimationFrame((t) => this.runFrame(t));
+  }
+
+  /** Stops the motors, putting back all they turned (`update`: and shows it). */
+  stopMotors(update = true) {
+    const run = this.motorRun;
+    if (!run) return;
+    this.motorRun = null;
+    cancelAnimationFrame(run.frame);
+    run.op?.revert(this.doc);
+    if (update) void this.afterEdit();
+  }
+
   /**
    * The gears turning `link`'s joint drives (core/connect/gears), by id:
    * each group's, the line it turns about, by how much of the joint's turn;
    * none if it spins no gear that meshes; null if they jam.
    */
   private drivenBy(graph: Graph, link: Link): { ids: Set<number>; centre: number[]; axis: number[]; factor: number }[] | null {
-    const files = new Map(refsOf(this.resolved().file).map((r) => [r.id, r.file]));
-    const gears: PlacedGear[] = [];
-    graph.nodes.forEach((n, i) => {
-      const file = files.get(n.id);
-      if (!file || findFile(this.doc, file)) return;
-      const part = normaliseName(file);
-      const shape = gearShape(this.viewer.partDescription(part) ?? "", this.viewer.partPorts(part), part);
-      if (shape) gears.push(placeGear(i, shape, n.m));
-    });
+    const gears = this.gearsOf(graph).map(({ node, shape }) => placeGear(node, shape, graph.nodes[node].m));
     if (gears.length < 2) return [];
     const train = gearTrain(graph, gears, link);
     return (
       train &&
       train.map((g) => ({ ids: new Set([...g.nodes].map((n) => graph.nodes[n].id)), centre: g.centre, axis: g.axis, factor: g.factor }))
     );
+  }
+
+  /** The gears among `graph`'s nodes (library parts gears.ts takes for gears): each node's index and its gear. */
+  private gearsOf(graph: Graph): { node: number; shape: GearShape }[] {
+    const files = new Map(refsOf(this.resolved().file).map((r) => [r.id, r.file]));
+    const out: { node: number; shape: GearShape }[] = [];
+    graph.nodes.forEach((n, node) => {
+      const file = files.get(n.id);
+      if (!file || findFile(this.doc, file)) return;
+      const part = normaliseName(file);
+      const shape = gearShape(this.viewer.partDescription(part) ?? "", this.viewer.partPorts(part), part);
+      if (shape) out.push({ node, shape });
+    });
+    return out;
+  }
+
+  /**
+   * Whether a move of the parts `moving` (ids; a transform of the context's
+   * space) would put a gear of theirs into one of the rest's (see gears.ts
+   * clashes); null if none of them is a gear, or the rest have none.
+   */
+  private gearClash(graph: Graph, moving: ReadonlySet<number>): ((moved: Mat) => boolean) | null {
+    const gears = this.gearsOf(graph);
+    const mine = gears.filter((g) => moving.has(graph.nodes[g.node].id));
+    const rest = gears.filter((g) => !moving.has(graph.nodes[g.node].id)).map((g) => placeGear(g.node, g.shape, graph.nodes[g.node].m));
+    if (mine.length === 0 || rest.length === 0) return null;
+    return (moved) =>
+      mine.some((g) => {
+        const a = placeGear(g.node, g.shape, compose(moved, graph.nodes[g.node].m));
+        return rest.some((b) => clashes(a, b));
+      });
   }
 
   /**
@@ -4126,11 +4332,17 @@ export class Editor {
       );
     }
     // Onto a joint it fits, near the pointer or where it landed (an arm dropped by a shoulder).
-    const { theirs } = this.jointCandidates(connect(this.jointNodes()), new Set());
+    const graph = connect(this.jointNodes());
+    const { theirs } = this.jointCandidates(graph, new Set());
     const hit = this.viewer.pick(clientX, clientY);
     const near = hit ? transformPoint(inverse(ctx.m), hit.point.toArray()) : null;
     const over = hit ? childInContext(hit.key, this.context) : null;
-    m = this.jointSnap(this.connectorsFor(part), theirs, m, near, false, undefined, over) ?? m;
+    // (A gear: not into another.)
+    const name = normaliseName(part);
+    const shape = findFile(this.doc, part) ? null : gearShape(this.viewer.partDescription(name) ?? "", this.viewer.partPorts(name), name);
+    const gears = shape ? this.gearsOf(graph).map((g) => placeGear(g.node, g.shape, graph.nodes[g.node].m)) : [];
+    const clear = shape && gears.length > 0 ? (at: Mat) => !gears.some((b) => clashes(placeGear(-1, shape, at), b)) : undefined;
+    m = this.jointSnap(this.connectorsFor(part), theirs, m, near, false, clear, over) ?? m;
     // A flexible part goes in as a path of its own (see core/flex), straight, as the library's part is.
     const description = this.viewer.partDescription(part) ?? "";
     const kind = flexKindOf(part, description);
@@ -4624,6 +4836,13 @@ export interface SelectionProperties {
   joints: { name: string; min: number; max: number; value: number; turns: boolean }[] | null;
   /** One part of a minifig selected: the poses the whole figure can be put in (see core/connect/poses), else null. */
   poses: { name: string; title: string }[] | null;
+  /** One motor selected: its name, and its speed (rpm; negative: the other way); else null. */
+  motor: { name: string; rpm: number } | null;
+}
+
+/** An angle (degrees) within ±180 as a joint's is shown: as it is if it is (−180 and 180 both kept), else turned by whole turns into it. */
+function shownAngle(a: number): number {
+  return Math.abs(a) <= 180 ? a : a - 360 * Math.round(a / 360);
 }
 
 /** The most shapes (-f1, -f2, …) read for a movable part. */

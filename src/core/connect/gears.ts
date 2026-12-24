@@ -168,6 +168,21 @@ function meshOf(a: PlacedGear, b: PlacedGear): Mesh | null {
   return Math.abs(da - b.radius) <= MESH_SLACK && Math.abs(db - a.radius) <= MESH_SLACK ? { how: "across", o } : null;
 }
 
+/**
+ * Whether two gears are in each other: side by side on parallel axles, in
+ * one plane, nearer than their pitch radii add up to, without meshing (one
+ * gear's teeth through the other's). Gears on one axle, a gear's thickness
+ * apart or more, aren't.
+ */
+export function clashes(a: PlacedGear, b: PlacedGear): boolean {
+  if (Math.abs(Math.abs(dot(a.axis, b.axis)) - 1) > 1e-3 || meshOf(a, b)) return false;
+  const d = sub(b.centre, a.centre);
+  const along = dot(d, a.axis);
+  if (Math.abs(along) > MESH_PLANE) return false;
+  const across = Math.hypot(d[0] - along * a.axis[0], d[1] - along * a.axis[1], d[2] - along * a.axis[2]);
+  return across < a.radius + b.radius - MESH_SLACK;
+}
+
 /** Whether two gears mesh (see above). */
 export function meshes(a: PlacedGear, b: PlacedGear): boolean {
   return meshOf(a, b) !== null;

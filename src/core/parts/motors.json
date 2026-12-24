@@ -1,0 +1,283 @@
+{
+  "$comment": [
+    "Copyright (c) 2021-2026 Ben Voß. Licensed under the MIT License. See LICENCE in the project root. SPDX-License-Identifier: MIT",
+    "Motors (see core/connect/motors.ts and README.md here). An axle in a motor's output turns in it, as in a bearing, and Run turns it.",
+    "parts: by part: 'name' (as Properties shows it), 'rpm' (its speed with nothing to turn, at 9V: approximate, a starting speed each motor's",
+    "own can be changed from), and 'output': the axle holes it drives, as the line between two points in the part's own space ('from', 'to')",
+    "along which they lie. Only an output with axle holes is driven (a motor with an axle sticking out of it isn't, yet)."
+  ],
+  "parts": {
+    "58120.dat": {
+      "name": "Power Functions M Motor",
+      "rpm": 405,
+      "output": {
+        "from": [0, 0, 0],
+        "to": [0, 0, 20]
+      }
+    },
+    "58120c01.dat": {
+      "name": "Power Functions M Motor",
+      "rpm": 405,
+      "output": {
+        "from": [0, 0, 0],
+        "to": [0, 0, 20]
+      }
+    },
+    "99499.dat": {
+      "name": "Power Functions L Motor",
+      "rpm": 390,
+      "output": {
+        "from": [0, 0, 0],
+        "to": [0, 0, 20]
+      }
+    },
+    "99499c01.dat": {
+      "name": "Power Functions L Motor",
+      "rpm": 390,
+      "output": {
+        "from": [0, 0, 0],
+        "to": [0, 0, 20]
+      }
+    },
+    "58121.dat": {
+      "name": "Power Functions XL Motor",
+      "rpm": 220,
+      "output": {
+        "from": [0, 0, 0],
+        "to": [0, 0, 20]
+      }
+    },
+    "58121c01.dat": {
+      "name": "Power Functions XL Motor",
+      "rpm": 220,
+      "output": {
+        "from": [0, 0, 0],
+        "to": [0, 0, 20]
+      }
+    },
+    "87577.dat": {
+      "name": "Power Functions E-Motor",
+      "rpm": 1240,
+      "output": {
+        "from": [0, 42, -60],
+        "to": [0, 42, -40]
+      }
+    },
+    "87577c01.dat": {
+      "name": "Power Functions E-Motor",
+      "rpm": 1240,
+      "output": {
+        "from": [0, 42, -60],
+        "to": [0, 42, -40]
+      }
+    },
+    "21980.dat": {
+      "name": "Power Functions 2.0 Medium Motor",
+      "rpm": 380,
+      "output": {
+        "from": [0, 26, -20],
+        "to": [0, 26, 0]
+      }
+    },
+    "21980c01.dat": {
+      "name": "Power Functions 2.0 Medium Motor",
+      "rpm": 380,
+      "output": {
+        "from": [0, 26, -20],
+        "to": [0, 26, 0]
+      }
+    },
+    "26913.dat": {
+      "name": "Boost Interactive Motor",
+      "rpm": 345,
+      "output": {
+        "from": [0, 34, -60],
+        "to": [0, 34, -40]
+      }
+    },
+    "26913c01.dat": {
+      "name": "Boost Interactive Motor",
+      "rpm": 345,
+      "output": {
+        "from": [0, 34, -60],
+        "to": [0, 34, -40]
+      }
+    },
+    "22169.dat": {
+      "name": "Control+ L Motor",
+      "rpm": 315,
+      "output": {
+        "from": [0, 0, -10],
+        "to": [0, 0, 10]
+      }
+    },
+    "22169c01.dat": {
+      "name": "Control+ L Motor",
+      "rpm": 315,
+      "output": {
+        "from": [0, 0, -10],
+        "to": [0, 0, 10]
+      }
+    },
+    "22172.dat": {
+      "name": "Control+ XL Motor",
+      "rpm": 330,
+      "output": {
+        "from": [0, 0, -10],
+        "to": [0, 0, 10]
+      }
+    },
+    "22172c01.dat": {
+      "name": "Control+ XL Motor",
+      "rpm": 330,
+      "output": {
+        "from": [0, 0, -10],
+        "to": [0, 0, 10]
+      }
+    },
+    "54675.dat": {
+      "name": "Powered Up Large Angular Motor",
+      "rpm": 330,
+      "output": {
+        "from": [0, -50, 0],
+        "to": [0, -30, 0]
+      }
+    },
+    "54675c01.dat": {
+      "name": "Powered Up Large Angular Motor",
+      "rpm": 330,
+      "output": {
+        "from": [0, -50, 0],
+        "to": [0, -30, 0]
+      }
+    },
+    "69730.dat": {
+      "name": "Powered Up Large Angular Motor",
+      "rpm": 330,
+      "output": {
+        "from": [0, -50, 0],
+        "to": [0, -30, 0]
+      }
+    },
+    "69730c01.dat": {
+      "name": "Powered Up Large Angular Motor",
+      "rpm": 330,
+      "output": {
+        "from": [0, -50, 0],
+        "to": [0, -30, 0]
+      }
+    },
+    "54696p01.dat": {
+      "name": "Powered Up Medium Angular Motor",
+      "rpm": 230,
+      "output": {
+        "from": [0, -50, 0],
+        "to": [0, -30, 0]
+      }
+    },
+    "54696p01c01.dat": {
+      "name": "Powered Up Medium Angular Motor",
+      "rpm": 230,
+      "output": {
+        "from": [0, -50, 0],
+        "to": [0, -30, 0]
+      }
+    },
+    "54696p02.dat": {
+      "name": "Powered Up Medium Angular Motor",
+      "rpm": 230,
+      "output": {
+        "from": [0, -50, 0],
+        "to": [0, -30, 0]
+      }
+    },
+    "54696p02c01.dat": {
+      "name": "Powered Up Medium Angular Motor",
+      "rpm": 230,
+      "output": {
+        "from": [0, -50, 0],
+        "to": [0, -30, 0]
+      }
+    },
+    "68488.dat": {
+      "name": "Powered Up Small Angular Motor",
+      "rpm": 300,
+      "output": {
+        "from": [0, -50, 0],
+        "to": [0, -30, 0]
+      }
+    },
+    "68488c01.dat": {
+      "name": "Powered Up Small Angular Motor",
+      "rpm": 300,
+      "output": {
+        "from": [0, -50, 0],
+        "to": [0, -30, 0]
+      }
+    },
+    "53787.dat": {
+      "name": "Mindstorms NXT Motor",
+      "rpm": 170,
+      "output": {
+        "from": [-30, 0, 0],
+        "to": [30, 0, 0]
+      }
+    },
+    "95658.dat": {
+      "name": "Mindstorms EV3 Large Motor",
+      "rpm": 175,
+      "output": {
+        "from": [-30, 0, 0],
+        "to": [30, 0, 0]
+      }
+    },
+    "99455.dat": {
+      "name": "Mindstorms EV3 Medium Motor",
+      "rpm": 260,
+      "output": {
+        "from": [0, 0, 0],
+        "to": [0, 0, 20]
+      }
+    },
+    "47154c01.dat": {
+      "name": "9V Technic Geared Motor",
+      "rpm": 340,
+      "output": {
+        "from": [0, 58, -40],
+        "to": [0, 58, -20]
+      }
+    },
+    "118084.dat": {
+      "name": "Bluetooth Motor",
+      "rpm": 300,
+      "output": {
+        "from": [0, 34, -80],
+        "to": [0, 34, -60]
+      }
+    },
+    "118084p01.dat": {
+      "name": "Bluetooth Motor",
+      "rpm": 300,
+      "output": {
+        "from": [0, 34, -80],
+        "to": [0, 34, -60]
+      }
+    },
+    "t1195c01.dat": {
+      "name": "BuWizz Micro Motor",
+      "rpm": 400,
+      "output": {
+        "from": [0, 0, 0],
+        "to": [0, 0, 20]
+      }
+    },
+    "t1064c02.dat": {
+      "name": "Circuit Cubes Cubit Motor",
+      "rpm": 300,
+      "output": {
+        "from": [0, 26, -40],
+        "to": [0, 26, -25]
+      }
+    }
+  }
+}

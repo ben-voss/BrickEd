@@ -217,3 +217,39 @@ export function turnTo(graph: Graph, link: Link, angle: number, side: "socket" |
   const by = (side === "peg" ? 1 : -1) * (angle - link.angle);
   return compose(compose(s, turn([0, 1, 0], by, [0, 0, 0])), inverse(s));
 }
+
+/** The joint an axle spins on with what it holds, joined to nothing else (see spinJoint). */
+export const SPIN_JOINT = "Spin";
+
+/**
+ * For an axle and what it holds (`held`: nodes joined by axle holes) that
+ * nothing else holds: `graph` with a stand-in for a bearing on the axle's
+ * line (a node, with no part's id, fixed where it is) and the axle turning
+ * in it, so it spins with what it holds; null if no axle in `held` holds anything.
+ */
+export function spinJoint(graph: Graph, held: ReadonlySet<number>): { graph: Graph; link: Link } | null {
+  const on = graph.links.find(
+    (l) =>
+      held.has(l.socket.node) &&
+      held.has(l.peg.node) &&
+      graph.nodes[l.peg.node].connectors[l.peg.connector].kind === "axle" &&
+      socketOf(graph, l).motion.kind === "slide",
+  );
+  if (!on) return null;
+  // On the axle's line, its X square to it from the model's axes (the one most across it): fixed, so its angle is how far round the axle is.
+  const s = socketOf(graph, on).m;
+  const y = [s[1], s[4], s[7]];
+  const k = [0, 1, 2].reduce((best, i) => (Math.abs(y[i]) < Math.abs(y[best]) ? i : best), 0);
+  const x = [0, 0, 0].map((_, i) => (i === k ? 1 : 0) - y[i] * y[k]);
+  const lx = Math.hypot(x[0], x[1], x[2]);
+  const [x0, x1, x2] = x.map((v) => v / lx);
+  // (Z = X × Y: right-handed.)
+  const z = [x1 * y[2] - x2 * y[1], x2 * y[0] - x0 * y[2], x0 * y[1] - x1 * y[0]];
+  const m: Mat = [x0, y[0], z[0], x1, y[1], z[1], x2, y[2], z[2], s[9], s[10], s[11]];
+  const socket: Connector = { kind: "axle", role: "socket", m, motion: { kind: "turnSlide", step: 15 }, name: SPIN_JOINT };
+  const peg = placed(graph.nodes[on.peg.node].connectors[on.peg.connector], graph.nodes[on.peg.node].m);
+  const r = compose(inverse(m), peg.m);
+  const stand: Node = { id: -1, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], connectors: [socket] };
+  const link: Link = { socket: { node: graph.nodes.length, connector: 0 }, peg: on.peg, angle: (Math.atan2(r[2], r[0]) * 180) / Math.PI };
+  return { graph: { nodes: [...graph.nodes, stand], links: [...graph.links, link] }, link };
+}

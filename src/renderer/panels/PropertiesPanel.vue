@@ -30,6 +30,10 @@ const sel = computed(() => {
   void store.rev;
   return store.editor?.selectionProperties() ?? null;
 });
+const running = computed(() => {
+  void store.rev;
+  return store.editor?.motorsRunning ?? false;
+});
 const steps = computed(() => {
   void store.rev;
   return store.editor?.gridSteps ?? { across: 20, vertical: 24, angle: 90 };
@@ -94,6 +98,10 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
   <div class="panel properties">
     <p v-if="!store.editor" class="muted">No model is open.</p>
     <template v-else>
+      <div v-if="running && !sel?.motor" class="running" data-testid="motors-running">
+        <span>Motors running</span>
+        <button data-testid="motors-stop" @click="store.editor?.stopMotors()">Stop</button>
+      </div>
       <p v-if="!sel" class="muted">Select parts to see and change their position, rotation and colour.</p>
       <template v-else>
         <p class="what">
@@ -320,6 +328,30 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
             </div>
           </template>
         </div>
+        <div v-if="sel.motor" class="movement" data-testid="motor">
+          <h3 title="How fast it turns what is in its output (negative: the other way); it isn't saved with the model">
+            Speed <span class="unit">rpm</span>
+          </h3>
+          <div class="row">
+            <NumberField
+              class="amount"
+              :value="sel.motor.rpm"
+              :step="10"
+              label="Speed"
+              data-testid="motor-speed"
+              @commit="(v) => store.editor?.setMotorSpeed(v)"
+            />
+            <button
+              :title="
+                running ? 'Stops the motors, and puts back what they turned' : 'Runs every motor with an axle in it, each at its speed'
+              "
+              data-testid="motor-run"
+              @click="running ? store.editor?.stopMotors() : store.editor?.runMotors()"
+            >
+              {{ running ? "Stop" : "Run" }}
+            </button>
+          </div>
+        </div>
         <div v-if="sel.poses" class="movement" data-testid="poses">
           <h3 title="Puts the whole figure the selected part is in into a pose">Pose</h3>
           <div class="shapes">
@@ -482,6 +514,13 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
 .same {
   margin: 2px 0 0;
   font-size: 12px;
+}
+.running {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
 }
 .row {
   display: flex;
