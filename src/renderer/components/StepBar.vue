@@ -51,7 +51,7 @@ function onSlide(e: Event) {
     <button aria-label="First step" title="First step" :disabled="shown === 1 && !all" @click="cmd('step-first')">
       <ChevronFirst :size="15" />
     </button>
-    <button aria-label="Previous step" title="Previous step (⌥←)" :disabled="shown === 1 && !all" @click="cmd('step-previous')">
+    <button aria-label="Previous step" title="Previous step ([)" :disabled="shown === 1 && !all" @click="cmd('step-previous')">
       <ChevronLeft :size="15" />
     </button>
     <input
@@ -65,7 +65,7 @@ function onSlide(e: Event) {
       :class="{ dim: all }"
       @input="onSlide"
     />
-    <button aria-label="Next step" title="Next step (⌥→)" :disabled="shown === count && !all" @click="cmd('step-next')">
+    <button aria-label="Next step" title="Next step (])" :disabled="shown === count && !all" @click="cmd('step-next')">
       <ChevronRight :size="15" />
     </button>
     <button aria-label="Last step" title="Last step" :disabled="shown === count && !all" @click="cmd('step-last')">

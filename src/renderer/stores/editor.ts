@@ -94,6 +94,7 @@ const DOCUMENT_COMMANDS: MenuCommand[] = [
   "select-same-colour",
   "select-same-part",
   "select-same-both",
+  "select-connected",
   "hide-selected",
   "hide-others",
   "show-all",
@@ -321,6 +322,7 @@ export const useEditorStore = defineStore("editor", () => {
       "select-same-colour": on(!none),
       "select-same-part": on(!none),
       "select-same-both": on(!none),
+      "select-connected": on(!none),
       "clear-pivot": on(pivotPicked.value),
       "submodel-from-selection": on(!none),
       "submodel-inline": on(selectedSubmodels.value > 0),
@@ -967,6 +969,8 @@ export const useEditorStore = defineStore("editor", () => {
         return e?.selectSame("part");
       case "select-same-both":
         return e?.selectSame("both");
+      case "select-connected":
+        return e?.selectConnected();
       case "hide-selected":
         return e?.hideSelected();
       case "hide-others":

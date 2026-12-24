@@ -19,6 +19,20 @@ test("Caps Lock doesn't shift the view keys; ⇧⌘A selects none; ⌘Y redoes",
   await page.keyboard.press("ControlOrMeta+z");
   expect((await state(page)).matrix).toEqual(start);
 
+  // E turns it back; T tilts and Y tilts back; ⌥R turns by a degree (by the key's place: ⌥ changes what it types).
+  await page.keyboard.press("r");
+  await page.keyboard.press("e");
+  expect((await state(page)).matrix).toEqual(start);
+  await page.keyboard.press("t");
+  expect((await state(page)).matrix).not.toEqual(start);
+  await page.keyboard.press("y");
+  expect((await state(page)).matrix).toEqual(start);
+  await page.keyboard.press("Alt+r");
+  const degree = (await state(page)).matrix!;
+  expect(degree[2]).toBeCloseTo(Math.sin(Math.PI / 180), 6);
+  for (let i = 0; i < 5; i++) await page.keyboard.press("ControlOrMeta+z");
+  expect((await state(page)).matrix).toEqual(start);
+
   // With Caps Lock on, the key types "R" but Shift isn't held: the same turn as r, not ⇧R's.
   await page.evaluate(() =>
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "R", code: "KeyR", shiftKey: false, bubbles: true, cancelable: true })),
@@ -37,7 +51,7 @@ test("Caps Lock doesn't shift the view keys; ⇧⌘A selects none; ⌘Y redoes",
   expect(errors).toEqual([]);
 });
 
-test("on Windows and Linux, Alt+← and Alt+→ change the step and never reach the browser as Back and Forward", async ({ page }) => {
+test("on Windows and Linux, Alt+← and Alt+→ never reach the browser as Back and Forward; [ and ] change the step", async ({ page }) => {
   // As a Windows browser: navigator.platform is all the app goes by.
   await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "platform", { get: () => "Win32" }));
   const errors = await openModel(page, "duck");
@@ -52,14 +66,17 @@ test("on Windows and Linux, Alt+← and Alt+→ change the step and never reach 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const step = () => page.evaluate(() => (window as any).brickedStore.currentStep as number | null);
 
-  // In the view: the step before.
+  // In the view: [ the step before, ] the one after; Alt+← (a fine move, with nothing selected nothing) isn't Back.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await page.evaluate(() => (window as any).brickedStore.editor.setStep(3));
+  await page.locator(".viewport canvas").first().hover();
+  await page.keyboard.press("[");
+  await expect.poll(step).toBe(2);
+  await page.keyboard.press("]");
+  await expect.poll(step).toBe(3);
   await page.keyboard.press("Alt+ArrowLeft");
   expect(await prevented()).toBe(true);
-  await expect.poll(step).toBe(2);
-  await page.keyboard.press("Alt+ArrowRight");
-  await expect.poll(step).toBe(3);
+  expect(await step()).toBe(3);
 
   // In a text field too: the step stays, but the browser still doesn't go back.
   const search = page.locator(".library input").first();

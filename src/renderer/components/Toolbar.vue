@@ -18,6 +18,7 @@ import {
   FolderOpen,
   Grid3x3,
   Redo2,
+  RotateCcw,
   RotateCw,
   Rotate3d,
   Save,
@@ -58,8 +59,11 @@ const none = computed(() => store.selection.length === 0);
 const noDoc = computed(() => !store.editor);
 
 /** Shift-click goes the other way, as ⇧R and ⇧T do. */
-const turn = (e: MouseEvent) => store.editor?.rotate(0, e.shiftKey ? -1 : 1, 0);
-const tilt = (e: MouseEvent) => store.editor?.rotate(e.shiftKey ? -1 : 1, 0, 0);
+/** A click's modifiers, as the keys': ⇧ brings what is stacked on the selection, ⌥ goes by an LDU or a degree. */
+const how = (e: MouseEvent) => ({ stack: e.shiftKey, fine: e.altKey });
+const turn = (e: MouseEvent, dir: 1 | -1) => store.editor?.rotate(0, dir, 0, how(e));
+const tilt = (e: MouseEvent, dir: 1 | -1) => store.editor?.rotate(dir, 0, 0, how(e));
+const MODS = " · ⇧-click: with what is stacked on it · ⌥-click: by a degree";
 
 const GRIDS: { value: GridSize; label: string; title: string }[] = [
   { value: "large", label: "Stud", title: "Large grid: a stud across, a brick up, 90° turns (1)" },
@@ -124,22 +128,34 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
     <span class="sep" />
 
     <div class="group" role="group" aria-label="Selection">
+      <button class="tool" :disabled="none" :title="`Turn about the vertical (R)${MODS}`" aria-label="Turn" @click="turn($event, 1)">
+        <RotateCw :size="17" />
+      </button>
+      <button class="tool" :disabled="none" :title="`Turn the other way (E)${MODS}`" aria-label="Turn back" @click="turn($event, -1)">
+        <RotateCcw :size="17" />
+      </button>
+      <button class="tool" :disabled="none" :title="`Tilt (T)${MODS}`" aria-label="Tilt" @click="tilt($event, 1)">
+        <Rotate3d :size="17" />
+      </button>
+      <button class="tool" :disabled="none" :title="`Tilt the other way (Y)${MODS}`" aria-label="Tilt back" @click="tilt($event, -1)">
+        <Rotate3d :size="17" class="mirrored" />
+      </button>
       <button
         class="tool"
         :disabled="none"
-        title="Turn 90° about the vertical (R) · ⇧-click: the other way"
-        aria-label="Turn"
-        @click="turn"
+        title="Raise (PgUp) · ⇧-click: with what is stacked on it · ⌥-click: by an LDU"
+        aria-label="Raise"
+        @click="store.editor?.nudgeVertical(1, how($event))"
       >
-        <RotateCw :size="17" />
-      </button>
-      <button class="tool" :disabled="none" title="Tilt (T) · ⇧-click: the other way" aria-label="Tilt" @click="tilt">
-        <Rotate3d :size="17" />
-      </button>
-      <button class="tool" :disabled="none" title="Raise (PgUp)" aria-label="Raise" @click="store.editor?.nudgeVertical(1)">
         <ArrowUpToLine :size="17" />
       </button>
-      <button class="tool" :disabled="none" title="Lower (PgDn)" aria-label="Lower" @click="store.editor?.nudgeVertical(-1)">
+      <button
+        class="tool"
+        :disabled="none"
+        title="Lower (PgDn) · ⇧-click: with what is stacked on it · ⌥-click: by an LDU"
+        aria-label="Lower"
+        @click="store.editor?.nudgeVertical(-1, how($event))"
+      >
         <ArrowDownToLine :size="17" />
       </button>
       <button class="tool" :disabled="none" title="Snap to the grid (G)" aria-label="Snap to grid" @click="store.editor?.snapToGrid()">
@@ -221,6 +237,9 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
 </template>
 
 <style scoped>
+.mirrored {
+  transform: scaleX(-1);
+}
 .toolbar {
   display: flex;
   align-items: center;

@@ -43,8 +43,9 @@ export function selectionItems(
     { label: "Show All", shortcut: altKey("H"), run: cmd("show-all"), disabled: store.hiddenCount === 0 },
     "-",
     none
-      ? { label: "Frame Model", shortcut: "F", run: cmd("frame") }
-      : { label: "Frame Selection", shortcut: "⇧F", run: cmd("frame-selection") },
+      ? { label: "Frame Model", shortcut: "⇧F", run: cmd("frame") }
+      : { label: "Frame Selection", shortcut: "F", run: cmd("frame-selection") },
+    { label: "Select Connected", shortcut: "C", run: cmd("select-connected"), disabled: none },
     { label: "Select Same Colour", run: cmd("select-same-colour"), disabled: none },
     { label: "Select Same Part", run: cmd("select-same-part"), disabled: none },
     none

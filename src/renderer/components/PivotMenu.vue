@@ -13,7 +13,7 @@ import { useEditorStore } from "../stores/editor";
 
 /**
  * What the selection turns about: the pivot setting, or a point picked on
- * the model (P), which takes its place until cleared (⇧P).
+ * the model (P), which takes its place until cleared (⌥P).
  */
 const store = useEditorStore();
 
@@ -66,7 +66,7 @@ function pick() {
       aria-label="Pick pivot point"
       :title="
         picked
-          ? `Turning about a picked point (${picked}). Click to pick another (P); ⇧P clears it.`
+          ? `Turning about a picked point (${picked}). Click to pick another (P); ⌥P clears it.`
           : 'Pick a point on the model to turn about (P)'
       "
       @click="pick"
@@ -94,7 +94,7 @@ function pick() {
           <span
             >Picked point: <strong>{{ picked }}</strong></span
           >
-          <button class="link" @click="store.command('clear-pivot')">Clear (⇧P)</button>
+          <button class="link" @click="store.command('clear-pivot')">Clear (⌥P)</button>
         </template>
         <button v-else class="link" @click="pick">Pick a point on the model (P)…</button>
       </div>

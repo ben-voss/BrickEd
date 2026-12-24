@@ -106,7 +106,7 @@ function onKey(e: KeyboardEvent) {
 /**
  * Alt+← and Alt+→ are the browser's Back and Forward on Windows and Linux,
  * which would leave the page (and the open documents). Here they step through
- * the model's steps (in a view), so the browser never gets them, wherever the
+ * the selection by an LDU (in a view), so the browser never gets them, wherever the
  * focus is: they mean nothing in a text field there. On a Mac, ⌥← and ⌥→ move
  * by words in text and aren't Back, so they are left alone.
  */

@@ -20,7 +20,7 @@ test("File > Open Example opens a library model", async ({ page }) => {
 
 test("toolbar buttons act on the selection, and are disabled without one", async ({ page }) => {
   expect(await openModel(page, "pyramid4")).toEqual([]);
-  const turn = page.getByRole("button", { name: "Turn" });
+  const turn = page.getByRole("button", { name: "Turn", exact: true });
   await expect(turn).toBeDisabled();
   await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
 

@@ -282,6 +282,39 @@ describe("Editor part drags with what is stacked on them", () => {
     expect(h.ed.text).toBe(STACK);
   });
 
+  it("keys and the toolbar: a turn or a raise with ⇧ takes the stack; with ⌥, a degree or an LDU", async () => {
+    const h = await open(STACK);
+    h.viewer.studs["3001.dat"] = studs(4, 2);
+    h.ed.select([h.id(0)]);
+    h.ed.rotate(0, 1, 0, { stack: true });
+    await h.settle();
+    expect(pos(h.refs()[2].m)).toEqual([0, -48, -20]);
+    expect(h.ed.history.undoLabel).toBe("Rotate");
+    h.ed.undo();
+    await h.settle();
+    h.ed.rotate(0, 1, 0);
+    await h.settle();
+    expect(pos(h.refs()[2].m)).toEqual([20, -48, 0]);
+    h.ed.undo();
+    await h.settle();
+    h.ed.nudgeVertical(1, { stack: true, fine: true });
+    await h.settle();
+    expect(h.refs().map((r) => pos(r.m)[1])).toEqual([-1, -25, -49, 0]);
+    h.ed.undo();
+    await h.settle();
+    h.ed.rotate(0, 1, 0, { fine: true });
+    await h.settle();
+    expect(h.refs()[0].m[2]).toBeCloseTo(Math.sin(Math.PI / 180), 9);
+  });
+
+  it("Select Connected adds what is stacked on the selection (not what it stands on)", async () => {
+    const h = await open(STACK);
+    h.viewer.studs["3001.dat"] = studs(4, 2);
+    h.ed.select([h.id(1)]);
+    h.ed.selectConnected();
+    expect([...h.ed.selection].sort()).toEqual([h.id(1), h.id(2)].sort());
+  });
+
   it("what it stands on stays, with ⇧ too", async () => {
     const h = await open(STACK);
     h.viewer.studs["3001.dat"] = studs(4, 2);

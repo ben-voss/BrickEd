@@ -149,5 +149,10 @@ test("a minifig standing on a plate: a drag of the plate leaves it, unless ⇧ i
     const after = m.slice(9).map((v, k) => v - ms[0][9 + k]);
     expect(Math.hypot(...after)).toBeCloseTo(Math.hypot(...before), 6);
   }
+  // C (Select Connected) on the plate: the figure standing on it too.
+  await editor(page, `e.select([${ids[0]}])`);
+  await page.locator(".viewport canvas").first().hover();
+  await page.keyboard.press("c");
+  await expect.poll(() => editor(page, `e.selection.size`)).toBe(3);
   expect(errors).toEqual([]);
 });

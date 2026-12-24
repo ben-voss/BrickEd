@@ -207,6 +207,19 @@ const liftStep = (vertical: number) => (vertical >= 1 ? vertical : 8);
 /** How finely things move and turn with snapping off. */
 const FREE = { move: 0.1, angle: 0.1 };
 
+/** A keyboard (or toolbar) move or turn's step with ⌥: off the grid, an LDU or a degree at a time. */
+const FINE = { move: 1, angle: 1 };
+
+/**
+ * How a keyboard or toolbar move or turn goes (the pointer's modifiers mean the
+ * same): `stack` (⇧) takes what is stacked on the selection too, `fine` (⌥)
+ * steps an LDU or a degree instead of the grid's step.
+ */
+export interface KeyMove {
+  stack?: boolean;
+  fine?: boolean;
+}
+
 export type SelectMode = "replace" | "toggle" | "add" | "remove";
 
 /**
@@ -730,7 +743,7 @@ export class Editor {
     this.updateGizmo();
   }
 
-  /** Back to the pivot setting (⇧P). */
+  /** Back to the pivot setting (⌥P). */
   clearPivot() {
     if (!this.pivotPoint) return;
     this.pivotPoint = null;
@@ -738,7 +751,7 @@ export class Editor {
     this.changed();
   }
 
-  /** Frames the selection in the active view (⇧F); with nothing selected, the model. */
+  /** Frames the selection in the active view (F); with nothing selected, the model. */
   frameSelection() {
     const keys = this.selectedKeys();
     if (keys.length === 0) return this.frame();
@@ -1368,19 +1381,44 @@ export class Editor {
 
   /**
    * Changes the selected references' transforms. With `moved` (the change as
-   * one transform of the context's space), collision detection may refuse it:
-   * false, and nothing changes.
+   * one transform of the context's space), what hangs off the selection by its
+   * joints goes with it, and with `stack` what is stacked on it (see
+   * carried); and collision detection may refuse it: false, and nothing changes.
    */
-  private transformSelection(label: string, transform: (m: Mat) => Mat, moved?: Mat): boolean {
+  private transformSelection(label: string, transform: (m: Mat) => Mat, moved?: Mat, stack = false): boolean {
     const refs = this.selectedRefs();
     if (refs.length === 0) return false;
-    if (moved && this.selectionBlocker()?.(moved)) {
+    const ids = moved ? this.carried(stack) : new Set(refs.map((r) => r.id));
+    const blocked = moved ? this.movingBlocker(ids) : null;
+    if (moved && blocked?.(moved)) {
       const what = label === "Rotate" ? "Not turned" : "Not moved";
       this.onBlocked(`${what}: it would go into another part. (Collision detection is on, in the grid settings.)`);
       return false;
     }
-    this.apply(this.moveOp(label, new Map(refs.map((r) => [r.id, transform(r.m)]))));
+    const changes = new Map(refs.map((r) => [r.id, transform(r.m)]));
+    if (moved)
+      for (const r of refsOf(this.resolved().file))
+        if (ids.has(r.id) && !changes.has(r.id)) changes.set(r.id, compose(moved, r.m).map(clean));
+    this.apply(this.moveOp(label, changes));
     return true;
+  }
+
+  /**
+   * The selection and what goes with it when it moves: what hangs off it by
+   * its joints (an arm's hand, a torso's figure) and, with `stack`, what is
+   * stacked on it (see stackedOn), by id.
+   */
+  private carried(stack: boolean): Set<number> {
+    const graph = connect(this.jointNodes());
+    const ids = this.withHangers(graph, new Set(this.selectedRefs().map((r) => r.id)));
+    if (stack) for (const id of this.stackedOn(graph, ids)) ids.add(id);
+    return ids;
+  }
+
+  /** Adds what goes with the selection when it moves with ⇧ held to it: what hangs off it, and what is stacked on it (C). */
+  selectConnected() {
+    if (this.selectedRefs().length === 0) return;
+    this.select(this.carried(true), "add");
   }
 
   /**
@@ -1389,26 +1427,26 @@ export class Editor {
    * and down, judged in the first selected part's own frame, because a plate
    * is thinner than a stud is wide.
    */
-  nudge(sx: number, sy: number) {
+  nudge(sx: number, sy: number, how: KeyMove = {}) {
     const refs = this.selectedRefs();
     if (refs.length === 0) return;
     // Screen direction -> world (three.js) -> LDraw (flip Y and Z) -> the context's own space.
     const w = new Vector4(sx, -sy, 0, 0).applyMatrix4(this.viewer.camera.matrixWorld);
     const v = isolateLargestComponent(new Vector3(...directionInContext(this.resolved().m, [w.x, -w.y, -w.z]))).normalize();
-    this.step(v, refs[0].m);
+    this.step(v, refs[0].m, how);
   }
 
   /** Moves the selection straight up (+1) or down (-1) one grid step. */
-  nudgeVertical(dir: 1 | -1) {
+  nudgeVertical(dir: 1 | -1, how: KeyMove = {}) {
     const refs = this.selectedRefs();
     if (refs.length === 0) return;
     // LDraw -Y is up, in the model: along the context's axis nearest to it.
     const up = isolateLargestComponent(new Vector3(...directionInContext(this.resolved().m, [0, -dir, 0])));
-    this.step(up, refs[0].m);
+    this.step(up, refs[0].m, how);
   }
 
-  private step(v: Vector3, firstMatrix: Mat) {
-    const g = this.grid;
+  private step(v: Vector3, firstMatrix: Mat, how: KeyMove) {
+    const g = how.fine ? { across: FINE.move, vertical: FINE.move } : this.grid;
     if (this.pickedPoint()) {
       // A path point: up and down by the vertical step, across by the across step (the context's own).
       const vertical = Math.abs(v.y) > Math.abs(v.x) && Math.abs(v.y) > Math.abs(v.z);
@@ -1435,6 +1473,7 @@ export class Editor {
         return out;
       },
       translated(IDENTITY, d.x, d.y, d.z),
+      how.stack,
     );
     if (moved) this.pivotPoint?.add(d); // a picked pivot moves with the selection
   }
@@ -1443,19 +1482,20 @@ export class Editor {
    * Turns the selection one grid angle about a model axis (in a submodel: its
    * own axis nearest to that), around its own position (one part) or centre.
    */
-  rotate(x: number, y: number, z: number) {
+  rotate(x: number, y: number, z: number, how: KeyMove = {}) {
     const refs = this.selectedRefs();
     if (refs.length === 0) return;
     const axis = isolateLargestComponent(new Vector3(...directionInContext(this.resolved().m, [x, y, z])));
+    const angle = how.fine ? FINE.angle : this.grid.angle;
     const picked = this.pickedPoint();
     if (picked) {
       // A path point: about itself.
       const at = new Vector3(picked.placed[9], picked.placed[10], picked.placed[11]);
-      this.transformPickedPoint("Turn Point", rotationAbout(axis, this.grid.angle, at).map(clean), { axis, degrees: this.grid.angle });
+      this.transformPickedPoint("Turn Point", rotationAbout(axis, angle, at).map(clean), { axis, degrees: angle });
       return;
     }
-    const about = rotationAbout(axis, this.grid.angle, this.pivotOf(refs));
-    this.transformSelection("Rotate", (m) => compose(about, m).map(clean), about);
+    const about = rotationAbout(axis, angle, this.pivotOf(refs));
+    this.transformSelection("Rotate", (m) => compose(about, m).map(clean), about, how.stack);
   }
 
   // ---- Properties (exact values, in the context's own space) --------------------
@@ -3774,14 +3814,6 @@ export class Editor {
     const all = this.placedSolids();
     const moving = all.filter((p) => isMoving(p.key)).map((p) => p.solid);
     return this.blocker(moving, (key) => isMoving(key) || (joined !== undefined && of(key) === joined), true, all);
-  }
-
-  /** A blocker (see blocker) for the selection. */
-  private selectionBlocker(): Blocker | null {
-    if (!this.grid.collide) return null;
-    const all = this.placedSolids();
-    const moving = all.filter((p) => this.inSelection(p.key)).map((p) => p.solid);
-    return this.blocker(moving, (key) => this.inSelection(key), true, all);
   }
 
   /**

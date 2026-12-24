@@ -174,6 +174,24 @@ describe("the gizmo and joints", () => {
   });
 });
 
+describe("keys and joints", () => {
+  it("R turns a torso with its arm and hand; an arrow moves them too", async () => {
+    const h = await model(line(I, "973.dat"), line(SHOULDER, "3818.dat"), line(ARM_HAND, "3820.dat"));
+    h.ed.select([h.id(0)]);
+    h.ed.rotate(0, 1, 0);
+    await h.settle();
+    const R: Mat = [0, 0, 1, 0, 1, 0, -1, 0, 0, 0, 0, 0];
+    expectAt(h.refs()[1].m, compose(R, SHOULDER));
+    expectAt(h.refs()[2].m, compose(R, ARM_HAND));
+    h.ed.undo();
+    await h.settle();
+    h.ed.nudgeVertical(1);
+    await h.settle();
+    expect(h.refs().map((r) => r.m[10] - h.refs()[0].m[10])).toEqual([0, SHOULDER[10], ARM_HAND[10]].map((v) => expect.closeTo(v, 6)));
+    expect(h.refs()[0].m[10]).not.toBe(0);
+  });
+});
+
 describe("turning joints", () => {
   it("Properties shows the selected part's joints that turn, at their angles", async () => {
     const h = await figure();

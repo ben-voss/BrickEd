@@ -72,17 +72,17 @@ test("the pivot: its setting, a picked point, and Frame Selection", async ({ pag
   await expect.poll(async () => (await pivot(page)).picked![1]).toBe(before[1] - 24);
   await command(page, "undo");
 
-  // ⇧P clears it; P then Esc picks nothing and keeps the selection.
-  await page.keyboard.press("Shift+P");
+  // ⌥P clears it; P then Esc picks nothing and keeps the selection.
+  await page.keyboard.press("Alt+p");
   expect((await pivot(page)).picked).toBeNull();
   await page.keyboard.press("p");
   await page.keyboard.press("Escape");
   expect((await pivot(page)).picked).toBeNull();
   expect((await state(page)).selection).toBe(1);
 
-  // ⇧F frames the selection: the view orbits about the part.
+  // F frames the selection: the view orbits about the part.
   const targetBefore = (await pivot(page)).target;
-  await page.keyboard.press("Shift+F");
+  await page.keyboard.press("f");
   await expect.poll(async () => (await pivot(page)).target).not.toEqual(targetBefore);
   const t = (await pivot(page)).target;
   const p = picked.position!; // the part's origin is on its top; LDraw to world flips Y and Z

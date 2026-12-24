@@ -154,13 +154,14 @@ function render(): void {
         item("Select All", "select-all", "CommandOrControl+A"),
         item("Select None", "select-none", "Shift+CommandOrControl+A"),
         item("Invert Selection", "select-invert", "CommandOrControl+I"),
+        { ...item("Select Connected", "select-connected", "C"), registerAccelerator: false },
         { type: "separator" },
         item("Select Same Colour", "select-same-colour"),
         item("Select Same Part", "select-same-part"),
         item("Select Same Part and Colour", "select-same-both"),
         { type: "separator" },
         { ...item("Pick Pivot Point", "pick-pivot", "P"), registerAccelerator: false },
-        { ...item("Clear Pivot Point", "clear-pivot", "Shift+P"), registerAccelerator: false },
+        { ...item("Clear Pivot Point", "clear-pivot", "Alt+P"), registerAccelerator: false },
       ],
     },
     {
@@ -176,8 +177,8 @@ function render(): void {
     {
       label: "View",
       submenu: [
-        item("Frame Model", "frame"),
-        { ...item("Frame Selection", "frame-selection", "Shift+F"), registerAccelerator: false },
+        { ...item("Frame Selection", "frame-selection", "F"), registerAccelerator: false },
+        { ...item("Frame Model", "frame", "Shift+F"), registerAccelerator: false },
         { ...item("Orthographic", "toggle-orthographic", "O"), registerAccelerator: false },
         { type: "separator" },
         // The keys work in the views; shown here, not registered (a plain H would stop typing it in fields).
@@ -200,9 +201,9 @@ function render(): void {
       submenu: [
         item("Show All Steps", "steps-all"),
         item("First Step", "step-first"),
-        // ⌥← and ⌥→ work in the views; not registered, so they still move by words in text fields.
-        { ...item("Previous Step", "step-previous", "Alt+Left"), registerAccelerator: false },
-        { ...item("Next Step", "step-next", "Alt+Right"), registerAccelerator: false },
+        // [ and ] work in the views; not registered, so they can still be typed in text fields.
+        { ...item("Previous Step", "step-previous", "["), registerAccelerator: false },
+        { ...item("Next Step", "step-next", "]"), registerAccelerator: false },
         item("Last Step", "step-last"),
         { type: "separator" },
         item("Insert Step After", "step-insert-after"),

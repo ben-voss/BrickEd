@@ -55,64 +55,65 @@ function onKey(e: KeyboardEvent) {
   if (!active.value) return;
   // A modal dialog (Settings) is open: its keys are its own (Esc closes it).
   if (window.document.querySelector("dialog[open]")) return;
-  if (e.altKey) {
-    if (e.shiftKey) return;
-    // ⌥← ⌥→: the step before or after.
-    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-      e.preventDefault();
-      return ed.stepBy(e.key === "ArrowLeft" ? -1 : 1);
-    }
-    // ⌥H: by the key's place, since ⌥ changes the character it types on a Mac.
-    if (e.code !== "KeyH") return;
-    e.preventDefault();
-    return ed.showAll();
-  }
-  // Letters by the character typed (so other layouts keep their letters), with Shift from the Shift key alone:
-  // Caps Lock doesn't turn R into ⇧R.
-  const key = /^[a-z]$/i.test(e.key) ? (e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase()) : e.key;
+  // Modifiers mean what they mean for the pointer: ⇧ more (what is stacked on the selection comes too; frame the whole
+  // model; hide the rest), ⌥ less or fine (an LDU or a degree at a time; clear the pivot; show all).
+  const how = { stack: e.shiftKey, fine: e.altKey };
+  // Letters by the character typed (so other layouts keep their letters); with ⌥, by the key's place, since ⌥
+  // changes the character it types on a Mac. Shift from the Shift key alone: Caps Lock doesn't turn R into ⇧R.
+  const letter = e.altKey
+    ? /^Key[A-Z]$/.test(e.code)
+      ? e.code.slice(3).toLowerCase()
+      : null
+    : /^[a-z]$/i.test(e.key)
+      ? e.key.toLowerCase()
+      : null;
   const handled = (() => {
-    switch (key) {
+    switch (letter ?? e.key) {
       case "ArrowLeft":
-        return (ed.nudge(-1, 0), true);
+        return (ed.nudge(-1, 0, how), true);
       case "ArrowRight":
-        return (ed.nudge(1, 0), true);
+        return (ed.nudge(1, 0, how), true);
       case "ArrowUp":
-        return (ed.nudge(0, -1), true);
+        return (ed.nudge(0, -1, how), true);
       case "ArrowDown":
-        return (ed.nudge(0, 1), true);
+        return (ed.nudge(0, 1, how), true);
       case "PageUp":
-        return (ed.nudgeVertical(1), true);
+        return (ed.nudgeVertical(1, how), true);
       case "PageDown":
-        return (ed.nudgeVertical(-1), true);
+        return (ed.nudgeVertical(-1, how), true);
+      case "r":
+        return (ed.rotate(0, 1, 0, how), true); // about the vertical (LDraw Y)
+      case "e":
+        return (ed.rotate(0, -1, 0, how), true);
+      case "t":
+        return (ed.rotate(1, 0, 0, how), true);
+      case "y":
+        return (ed.rotate(-1, 0, 0, how), true);
+      case "h":
+        return (e.altKey ? ed.showAll() : e.shiftKey ? ed.hideOthers() : ed.hideSelected(), true);
+      case "p":
+        return (e.altKey ? ed.clearPivot() : void ed.pickPivot(), true);
+      case "f":
+        return (e.shiftKey ? ed.frame() : ed.frameSelection(), true);
+    }
+    // The rest take no modifier.
+    if (e.altKey || e.shiftKey) return false;
+    switch (letter ?? e.key) {
       case "Delete":
       case "Backspace":
         return (ed.deleteSelection(), true);
       case "Escape":
         return (ed.escape(), true);
-      case "f":
-        return (ed.frame(), true);
-      case "F":
-        return (ed.frameSelection(), true);
+      case "[":
+        return (ed.stepBy(-1), true);
+      case "]":
+        return (ed.stepBy(1), true);
+      case "c":
+        return (ed.selectConnected(), true);
       case "o":
         return (store.toggleOrthographic(), true);
-      case "p":
-        return (void ed.pickPivot(), true);
-      case "P":
-        return (ed.clearPivot(), true);
-      case "r":
-        return (ed.rotate(0, 1, 0), true); // about the vertical (LDraw Y)
-      case "R":
-        return (ed.rotate(0, -1, 0), true);
-      case "t":
-        return (ed.rotate(1, 0, 0), true);
-      case "T":
-        return (ed.rotate(-1, 0, 0), true);
       case "g":
         return (ed.snapToGrid(), true);
-      case "h":
-        return (ed.hideSelected(), true);
-      case "H":
-        return (ed.hideOthers(), true);
       case "1":
         return (store.setGrid("large"), true);
       case "2":

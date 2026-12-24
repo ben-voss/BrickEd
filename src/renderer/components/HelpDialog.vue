@@ -203,8 +203,7 @@ const CREDITS: { name: string; what: string; url: string; license?: string }[] =
           <ListOrdered :size="20" class="glyph" />
           <h3>Steps</h3>
           <p>
-            Each building step adds parts. <kbd>{{ k("⌥←") }}</kbd> and <kbd>{{ k("⌥→") }}</kbd> walk through them; the
-            <b>Model Tree</b> shows and reorders them.
+            Each building step adds parts. <kbd>[</kbd> and <kbd>]</kbd> walk through them; the <b>Model Tree</b> shows and reorders them.
           </p>
         </li>
         <li>

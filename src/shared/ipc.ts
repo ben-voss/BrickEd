@@ -32,6 +32,7 @@ export type MenuCommand =
   | "select-same-colour"
   | "select-same-part"
   | "select-same-both"
+  | "select-connected"
   | "hide-selected"
   | "hide-others"
   | "show-all"

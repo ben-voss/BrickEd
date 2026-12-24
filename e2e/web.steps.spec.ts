@@ -41,16 +41,17 @@ test("steps: step through, insert, remove, add parts into the step shown, and un
   expect(first.shown).toBeLessThan(original.shown);
   expect(first.faded).toBe(true);
   await page.locator(".viewport canvas").first().hover();
-  await page.keyboard.press("Alt+ArrowRight");
+  await page.keyboard.press("]");
   await expect.poll(async () => (await steps(page)).current).toBe(2);
   expect((await steps(page)).shown).toBeGreaterThan(first.shown);
   // The slider.
   await bar(page).getByRole("slider", { name: "Step" }).fill("5");
   await expect.poll(async () => (await steps(page)).current).toBe(5);
-  await page.keyboard.press("Alt+ArrowLeft");
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); // (the keys are the view's)
+  await page.keyboard.press("[");
   await expect.poll(async () => (await steps(page)).current).toBe(4);
-  await page.keyboard.press("Alt+ArrowLeft");
-  await page.keyboard.press("Alt+ArrowLeft");
+  await page.keyboard.press("[");
+  await page.keyboard.press("[");
   await expect.poll(async () => (await steps(page)).current).toBe(2);
 
   // A new step after step 2 is shown, empty; a pasted part goes into it.

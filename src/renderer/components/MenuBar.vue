@@ -92,13 +92,14 @@ const menus = computed<{ label: string; items: Entry[] }[]>(() => {
         c("Select All", "select-all", key("A")),
         c("Select None", "select-none", key("A", true)),
         c("Invert Selection", "select-invert", key("I")),
+        c("Select Connected", "select-connected", "C"),
         "-",
         c("Select Same Colour", "select-same-colour"),
         c("Select Same Part", "select-same-part"),
         c("Select Same Part and Colour", "select-same-both"),
         "-",
         c("Pick Pivot Point", "pick-pivot", "P"),
-        c("Clear Pivot Point", "clear-pivot", "⇧P"),
+        c("Clear Pivot Point", "clear-pivot", "⌥P"),
       ],
     },
     {
@@ -114,8 +115,8 @@ const menus = computed<{ label: string; items: Entry[] }[]>(() => {
     {
       label: "View",
       items: [
-        c("Frame Model", "frame", "F"),
-        c("Frame Selection", "frame-selection", "⇧F"),
+        c("Frame Selection", "frame-selection", "F"),
+        c("Frame Model", "frame", "⇧F"),
         c("Orthographic", "toggle-orthographic", "O"),
         "-",
         c("Hide Selected", "hide-selected", "H"),
@@ -134,8 +135,8 @@ const menus = computed<{ label: string; items: Entry[] }[]>(() => {
       items: [
         c("Show All Steps", "steps-all"),
         c("First Step", "step-first"),
-        c("Previous Step", "step-previous", "⌥←"),
-        c("Next Step", "step-next", "⌥→"),
+        c("Previous Step", "step-previous", "["),
+        c("Next Step", "step-next", "]"),
         c("Last Step", "step-last"),
         "-",
         c("Insert Step After", "step-insert-after"),
