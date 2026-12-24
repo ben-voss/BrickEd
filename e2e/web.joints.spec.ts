@@ -40,3 +40,39 @@ test("a minifig's parts dropped by its joints go into them: arm, hand, head, hai
   expect((await drop("3817c.dat", [tx + 10, ty + 46, tz - 10])).slice(9)).toEqual([0, 44, 0]);
   expect(errors).toEqual([]);
 });
+
+test("an arm's shoulder turns from Properties, its hand with it, in one undo step", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("973.dat", 4, ${box.x + box.width / 2}, ${box.y + box.height / 2})`);
+  await editor(page, `e.viewer.frameModel()`);
+  const [tx, ty, tz] = (await selected(page)).slice(9);
+  for (const [part, p] of [
+    ["3818.dat", [tx - 18, ty + 9, tz]],
+    ["3820.dat", [tx - 23.69, ty + 26.77, tz - 9.9]],
+  ] as const) {
+    const at = await onScreen(page, [...p]);
+    await editor(page, `e.addPartAt("${part}", 1, ${at.clientX}, ${at.clientY})`);
+  }
+  const refs = (await editor(page, `e.doc.files[0].lines.filter((l) => l.kind === "ref").map((r) => r.id)`)) as number[];
+  const hand = () => editor(page, `e.doc.files[0].lines.filter((l) => l.kind === "ref")[2].m.slice(9)`) as Promise<number[]>;
+  const before = await hand();
+  await editor(page, `e.select([${refs[1]}])`);
+  const panel = page.locator(".properties");
+  await expect(panel.getByTestId("joints")).toContainText("Right Shoulder");
+  await expect(panel.getByTestId("joints")).toContainText("Right Wrist");
+  const field = panel.getByTestId("joint-value-0");
+  await field.fill("-90");
+  await field.press("Enter");
+  await expect(field).toHaveValue("-90");
+  // The hand went round with the arm: up, level with the shoulder.
+  const after = await hand();
+  expect(after[1]).toBeLessThan(before[1] - 20);
+  expect(await page.evaluate(() => (window as unknown as { brickedStore: { undoLabel: string } }).brickedStore.undoLabel)).toBe(
+    "Turn Joint",
+  );
+  await editor(page, `e.undo()`);
+  await expect.poll(hand).toEqual(before);
+  expect(errors).toEqual([]);
+});

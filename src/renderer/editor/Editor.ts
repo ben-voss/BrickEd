@@ -123,7 +123,7 @@ import { posed, type Movement, type ShapePieces, type YExtent } from "@core/move
 import { HINGES, hingeMechanism, turn } from "@core/move/hinges";
 import { connectorsOf, isPart, placed, type Connector as Joinable, type PartInfo } from "@core/connect/connectors";
 import { barSockets, minifigConnectors } from "@core/connect/minifig";
-import { beyond, connect, type Graph, type Node as JointNode } from "@core/connect/graph";
+import { beyond, connect, socketOf, turnTo, type Graph, type Link, type Node as JointNode } from "@core/connect/graph";
 import { clampValues, mechanismOf, posedMechanism, valuesOfShape, type Mechanism } from "@core/move/mechanism";
 import { freePoseName, newPoseFile, posedPart, readPose, reposed } from "@core/move/poseFile";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
@@ -185,6 +185,11 @@ export function snapSteps(g: GridSettings): { across: number; vertical: number }
 
 /** How near a stud (LDU) the pointer must be on a part for stud snapping: about a stud and a half. */
 const STUD_REACH = 30;
+/** A joint's handle's ring: its radius (LDU) where what it turns is on its axis (a head), and how many steps it is drawn in. */
+const JOINT_RING = 24;
+const JOINT_SAMPLES = 72;
+/** The steps a joint's handle turns it in (⌥: finer). */
+const JOINT_STEP = 15;
 /** How near (LDU) a part's connector must come to one it fits, or the pointer to that one, for joint snapping. */
 const JOINT_REACH = 24;
 /** A stud's height, LDU. */
@@ -378,9 +383,28 @@ export class Editor {
    * each is along its way at each value, and where it is now (the context's
    * space); which one's way is drawn. Else null.
    */
-  private poseHandle: { ref: number; joints: { values: number[]; points: Vector3[]; at: Vector3 }[]; shown: number } | null = null;
+  private poseHandle: {
+    /** What the handles turn: a movable part's pieces, or (no movable part selected) the selected part's joints. */
+    kind: "pose" | "joint";
+    ref: number;
+    /** Each handle's way; `joint`: which of the selected part's joints it turns (else its own index). */
+    joints: { values: number[]; points: Vector3[]; at: Vector3; joint?: number }[];
+    shown: number;
+  } | null = null;
   /** The handle being dragged: its joint, and its way as it was when the drag started. */
-  private poseDrag: { joint: number; values: number[]; points: Vector3[] } | null = null;
+  private poseDrag: { kind: "pose" | "joint"; joint: number; values: number[]; points: Vector3[] } | null = null;
+  /** A joint being turned: which (of selectedJoints), the graph as it was, what turns, how far it may, the edit so far. */
+  private jointEdit: {
+    joint: number;
+    graph: Graph;
+    link: Link;
+    side: "socket" | "peg";
+    ids: Set<number>;
+    range: [number, number];
+    fits: ((to: number) => number) | null;
+    op: Operation | null;
+    stopped: boolean;
+  } | null = null;
   /** Something the UI shows changed (document, selection, sync stats, file name). */
   onChange: () => void = () => {};
   /** A move didn't happen: it would have put parts into others (collision detection). */
@@ -1444,6 +1468,7 @@ export class Editor {
       flex: this.flexStatusOfSelection(),
       point: this.pointProperties(),
       movement: this.movementProperties(),
+      joints: this.jointProperties(),
     };
   }
 
@@ -1863,10 +1888,7 @@ export class Editor {
    */
   private updatePoseHandle() {
     const m = this.selectedMovable();
-    if (!m) {
-      this.poseHandle = null;
-      return this.viewer.setPathHandles(null, null);
-    }
+    if (!m) return this.updateJointHandles();
     const { mechanism } = m;
     const toModel = compose(this.resolved().m, m.ref.m);
     const joints = mechanism.joints.map(({ movement }, j) => {
@@ -1884,8 +1906,9 @@ export class Editor {
       const values = Array.from({ length: POSE_SAMPLES + 1 }, (_, k) => movement.min + ((movement.max - movement.min) * k) / POSE_SAMPLES);
       return { values, points: values.map(place), at: place(m.values[j]) };
     });
-    const shown = this.poseHandle?.ref === m.ref.id ? Math.min(this.poseHandle.shown, joints.length - 1) : 0;
-    this.poseHandle = { ref: m.ref.id, joints, shown };
+    const shown =
+      this.poseHandle?.kind === "pose" && this.poseHandle.ref === m.ref.id ? Math.min(this.poseHandle.shown, joints.length - 1) : 0;
+    this.poseHandle = { kind: "pose", ref: m.ref.id, joints, shown };
     this.viewer.setPathHandles(
       joints.map((j) => j.at),
       null,
@@ -1936,7 +1959,7 @@ export class Editor {
     const way = handle?.joints[joint];
     if (!handle || !way) return;
     handle.shown = joint;
-    this.poseDrag = { joint, values: way.values, points: way.points };
+    this.poseDrag = { kind: handle.kind, joint: way.joint ?? joint, values: way.values, points: way.points };
   }
 
   private dragPose(ray: LdrawRay, free: boolean) {
@@ -1945,13 +1968,19 @@ export class Editor {
     const at = nearestAlong(drag.points, ray);
     const k = Math.min(Math.floor(at), drag.values.length - 2);
     const v = drag.values[k] + (drag.values[k + 1] - drag.values[k]) * (at - k);
+    if (drag.kind === "joint") {
+      const step = free ? FREE.angle : JOINT_STEP;
+      return this.previewJoint(clean(Math.round(v / step) * step), drag.joint);
+    }
     const step = free ? 0.01 : 1;
     this.previewPose(Math.round(v / step) * step, drag.joint);
   }
 
   private endPoseDrag(commit: boolean) {
+    const kind = this.poseDrag?.kind;
     this.poseDrag = null;
-    this.endPose(commit);
+    if (kind === "joint") this.endJoint(commit);
+    else this.endPose(commit);
   }
 
   // ---- Flexible parts ------------------------------------------------------------
@@ -3160,6 +3189,7 @@ export class Editor {
       }
       want = [...next];
     }
+    this.updatePathHandles();
     this.changed();
   }
 
@@ -3288,6 +3318,197 @@ export class Editor {
       if (!accept || accept(snapped, id)) return snapped;
     }
     return null;
+  }
+
+  // Turning a joint (Properties, or its handle: a point on a ring about the
+  // joint's axis) turns what is on its child's side (see core/connect/graph:
+  // an arm and its hand in a shoulder), one undo step. With collision
+  // detection on, it stops where it would go into something.
+
+  /** The one part selected and its joints that turn (the links it is in), by name. Null if none. */
+  private selectedJoints(): {
+    graph: Graph;
+    joints: { link: Link; name: string; min: number; max: number; side: ReturnType<typeof beyond> }[];
+  } | null {
+    const refs = this.selectedRefs();
+    if (refs.length !== 1) return null;
+    const graph = connect(this.jointNodes());
+    const i = graph.nodes.findIndex((n) => n.id === refs[0].id);
+    const joints = graph.links
+      .filter((l) => l.socket.node === i || l.peg.node === i)
+      .map((link) => {
+        const { name, kind, motion } = socketOf(graph, link);
+        const [min, max] = motion.kind === "turn" ? [motion.min, motion.max] : [-180, 180];
+        return {
+          link,
+          name: name ?? kind,
+          min,
+          max,
+          side: motion.kind === "fixed" ? null : beyond(graph, link),
+          fixed: motion.kind === "fixed",
+        };
+      })
+      .filter((j) => !j.fixed)
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return i >= 0 && joints.length > 0 ? { graph, joints } : null;
+  }
+
+  /** The selected part's joints, for the Properties panel, else null. */
+  private jointProperties(): SelectionProperties["joints"] {
+    const j = this.selectedJoints();
+    return j
+      ? j.joints.map(({ link, name, min, max, side }) => ({
+          name,
+          min,
+          max,
+          value: Math.round(link.angle * 100) / 100 || 0,
+          turns: side !== null,
+        }))
+      : null;
+  }
+
+  /**
+   * Turns joint `joint` (of the selected part's, in Properties' order) to
+   * `angle` degrees (kept within its range), as far as it fits: shown at
+   * once, one undo step when endJoint commits it.
+   */
+  previewJoint(angle: number, joint = 0) {
+    if (!Number.isFinite(angle)) return;
+    if (this.jointEdit && this.jointEdit.joint !== joint) this.endJoint(true);
+    if (!this.jointEdit) {
+      const found = this.selectedJoints();
+      const j = found?.joints[joint];
+      if (!found || !j?.side) return;
+      const edit: NonNullable<Editor["jointEdit"]> = {
+        joint,
+        graph: found.graph,
+        link: j.link,
+        side: j.side.side,
+        ids: new Set([...j.side.nodes].map((n) => found.graph.nodes[n].id)),
+        range: [j.min, j.max],
+        fits: null,
+        op: null,
+        stopped: false,
+      };
+      edit.fits = this.jointFits(edit);
+      this.jointEdit = edit;
+    }
+    const edit = this.jointEdit;
+    edit.op?.revert(this.doc);
+    edit.op = null;
+    const target = Math.min(edit.range[1], Math.max(edit.range[0], angle));
+    const to = edit.fits?.(target) ?? target;
+    edit.stopped = to !== target;
+    if (Math.abs(to - edit.link.angle) > 1e-9) {
+      const t = turnTo(edit.graph, edit.link, to, edit.side);
+      const changes = new Map<number, Mat>();
+      for (const n of edit.graph.nodes) if (edit.ids.has(n.id)) changes.set(n.id, compose(t, n.m).map(clean));
+      edit.op = this.moveOp("Turn Joint", changes, false);
+      edit.op.apply(this.doc);
+    }
+    void this.afterEdit();
+  }
+
+  /**
+   * With collision detection on, how far `edit`'s joint turns towards an
+   * angle before what it turns would go into another part (a degree at a
+   * time, then to the hundredth): the parts it is in already, and the part
+   * it is joined to, don't count. Null with it off.
+   */
+  private jointFits(edit: NonNullable<Editor["jointEdit"]>): ((to: number) => number) | null {
+    const other = edit.side === "peg" ? edit.link.socket.node : edit.link.peg.node;
+    const blocked = this.movingBlocker(edit.ids, edit.graph.nodes[other].id);
+    if (!blocked) return null;
+    const from = edit.link.angle;
+    const hits = (a: number) => blocked(turnTo(edit.graph, edit.link, a, edit.side));
+    return (to) => {
+      const n = Math.min(360, Math.ceil(Math.abs(to - from)));
+      let free = from;
+      for (let k = 1; k <= n; k++) {
+        const a = from + ((to - from) * k) / n;
+        if (!hits(a)) {
+          free = a;
+          continue;
+        }
+        let hit = a;
+        for (let i = 0; i < 10; i++) {
+          const mid = (free + hit) / 2;
+          if (hits(mid)) hit = mid;
+          else free = mid;
+        }
+        return (to >= from ? Math.floor(free * 100) : Math.ceil(free * 100)) / 100;
+      }
+      return to;
+    };
+  }
+
+  /** Ends turning a joint: kept as one undo step (`commit`), or put back. */
+  endJoint(commit: boolean) {
+    const edit = this.jointEdit;
+    this.jointEdit = null;
+    if (!edit?.op) return;
+    if (commit) this.history.record(this.restAfterDrag(edit.op));
+    else edit.op.revert(this.doc);
+    void this.afterEdit();
+  }
+
+  /** Turns joint `joint` of the selected part to `angle` degrees. One undo step; a notice if it stopped short. */
+  setJoint(angle: number, joint = 0) {
+    this.previewJoint(angle, joint);
+    const stopped = this.jointEdit?.stopped;
+    this.endJoint(true);
+    if (stopped) this.onBlocked("Stopped where it would go into another part. (Collision detection is on, in the grid settings.)");
+  }
+
+  /**
+   * The selected part's joints' handles (see above): for each, a point on a
+   * ring about its axis, where what it turns is (or beside it, for a part
+   * on the axis, as a head is), at each angle of its range.
+   */
+  private updateJointHandles() {
+    const found = this.selectedJoints();
+    const handles = found?.joints.filter((j) => j.side) ?? [];
+    if (!found || handles.length === 0 || this.selectedRefs().length !== 1) {
+      this.poseHandle = null;
+      return this.viewer.setPathHandles(null, null);
+    }
+    const toModel = this.resolved().m;
+    const ref = this.selectedRefs()[0].id;
+    const joints = found.joints.flatMap(({ link, min, max, side }, joint) => {
+      if (!side) return [];
+      const s = socketOf(found.graph, link).m;
+      const axis = [s[1], s[4], s[7]];
+      const pivot = [s[9], s[10], s[11]];
+      // From the pivot to the middle of the part it turns, off the axis.
+      const child = found.graph.nodes[side.side === "socket" ? link.socket.node : link.peg.node];
+      const box = this.viewer.partBounds(normaliseName(refsOf(this.resolved().file).find((r) => r.id === child.id)?.file ?? ""));
+      const centre = box.isEmpty() ? pivot : transformPoint(child.m, box.getCenter(new Vector3()).toArray());
+      let v = centre.map((c, k) => c - pivot[k]);
+      const along = v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2];
+      v = v.map((c, k) => c - along * axis[k]);
+      const length = Math.hypot(...v);
+      v =
+        length < 4 ? [s[0] * JOINT_RING, s[3] * JOINT_RING, s[6] * JOINT_RING] : v.map((c) => (c * Math.max(length, JOINT_RING)) / length);
+      const sign = side.side === "socket" ? -1 : 1;
+      const place = (a: number) => {
+        const r = turn(axis as [number, number, number], sign * (a - link.angle), [0, 0, 0]);
+        return new Vector3(
+          ...transformPoint(
+            toModel,
+            transformPoint(r, v).map((c, k) => c + pivot[k]),
+          ),
+        );
+      };
+      const values = Array.from({ length: JOINT_SAMPLES + 1 }, (_, k) => min + ((max - min) * k) / JOINT_SAMPLES);
+      return [{ values, points: values.map(place), at: place(link.angle), joint }];
+    });
+    const shown = this.poseHandle?.kind === "joint" && this.poseHandle.ref === ref ? Math.min(this.poseHandle.shown, joints.length - 1) : 0;
+    this.poseHandle = { kind: "joint", ref, joints, shown };
+    this.viewer.setPathHandles(
+      joints.map((j) => j.at),
+      null,
+      joints[shown].points,
+    );
   }
 
   // ---- Stud snapping ----------------------------------------------------------------
@@ -3986,6 +4207,12 @@ export interface SelectionProperties {
     joints: { name: string; unit: "LDU" | "deg"; min: number; max: number; value: number }[];
     shapes: { part: string; values: number[] }[];
   } | null;
+  /**
+   * One part selected, joined to others at joints that turn: each joint's
+   * name, range and angle (degrees), and whether it can turn on its own
+   * (not if what it would turn is joined back another way); else null.
+   */
+  joints: { name: string; min: number; max: number; value: number; turns: boolean }[] | null;
 }
 
 /** The most shapes (-f1, -f2, …) read for a movable part. */

@@ -9,9 +9,10 @@ vi.mock("@render/Viewer", () => import("./fakeRender"));
 vi.mock("@render/GeometryClient", () => import("./fakeRender"));
 import type { LdrawRay } from "@render/Viewer";
 import { ldr, open, type Harness } from "./harness";
+import { BOXES } from "./fakeRender";
 import type { Mat } from "@core/document/Document";
 import { compose, transformPoint } from "@core/ldraw/matrix";
-import { MINIFIG_JOINTS } from "@core/connect/minifig";
+import { MINIFIG_JOINTS, minifigConnectors } from "@core/connect/minifig";
 
 /** Made-up library texts: what the table goes by is the description. */
 const LIBRARY = new Map<string, string>([
@@ -19,6 +20,8 @@ const LIBRARY = new Map<string, string>([
   ["3818.dat", ldr("0 Minifig Arm Right", "0 Name: 3818.dat")],
   ["3820.dat", ldr("0 Minifig Hand", "0 Name: 3820.dat")],
   ["3001.dat", ldr("0 Brick  2 x  4", "0 Name: 3001.dat")],
+  ["3819.dat", ldr("0 Minifig Arm Left", "0 Name: 3819.dat")],
+  ["bar.dat", ldr("0 Bar  4L", "0 Name: bar.dat")],
 ]);
 
 const I: Mat = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
@@ -118,5 +121,122 @@ describe("joint snapping", () => {
     await h.settle();
     expect([0, 1, 2].map((i) => Math.round(x(i)))).toEqual([300, Math.round(SHOULDER[9] + 300), Math.round(ARM_HAND[9] + 300)]);
     expect(x(3)).toBe(0); // the brick isn't joined to it
+  });
+});
+
+/** A torso with its right arm and hand, joined as the table has them (and `more`), the arm selected. */
+async function figure(...more: string[]): Promise<Harness> {
+  const h = await model(line(I, "973.dat"), line(SHOULDER, "3818.dat"), line(ARM_HAND, "3820.dat"), ...more);
+  h.ed.select([h.id(1)]);
+  await h.settle();
+  return h;
+}
+
+/** The hand's place in the arm: the same wherever the arm is turned. */
+const handInArm = (h: Harness) => {
+  const [arm, hand] = [h.refs()[1].m, h.refs()[2].m];
+  return transformPoint(hand, [0, 0, 0]).map((v, k) => v - transformPoint(arm, ARM_HAND_LOCAL)[k]);
+};
+const ARM_HAND_LOCAL = placeOf("Right Wrist").slice(9);
+
+describe("turning joints", () => {
+  it("Properties shows the selected part's joints that turn, at their angles", async () => {
+    const h = await figure();
+    expect(h.ed.selectionProperties()!.joints).toEqual([
+      { name: "Right Shoulder", min: -180, max: 180, value: 0, turns: true },
+      { name: "Right Wrist", min: -180, max: 180, value: 0, turns: true },
+    ]);
+    // A handle for each.
+    expect(h.viewer.pathHandles.points).toHaveLength(2);
+    h.ed.select([h.id(0)]);
+    expect(h.ed.selectionProperties()!.joints!.map((j) => j.name)).toEqual(["Right Shoulder"]);
+  });
+
+  it("turning the shoulder turns the arm about it and takes the hand; one undo step", async () => {
+    const h = await figure();
+    const pivot = h.refs()[1].m.slice(9);
+    h.ed.setJoint(-90, 0);
+    await h.settle();
+    expect(h.ed.selectionProperties()!.joints![0].value).toBe(-90);
+    expect(h.ed.history.undoLabel).toBe("Turn Joint");
+    h.refs()[1]
+      .m.slice(9)
+      .forEach((v, k) => expect(v).toBeCloseTo(pivot[k], 6));
+    handInArm(h).forEach((v) => expect(v).toBeCloseTo(0, 6));
+    expect(h.refs()[0].m).toEqual(I); // the torso stays
+    // The wrist turns the hand only.
+    const arm = h.refs()[1].m.slice();
+    h.ed.setJoint(45, 1);
+    await h.settle();
+    expect(h.refs()[1].m).toEqual(arm);
+    expect(h.ed.selectionProperties()!.joints![1].value).toBe(45);
+    h.ed.undo();
+    h.ed.undo();
+    await h.settle();
+    expectAt(h.refs()[1].m, SHOULDER);
+    expectAt(h.refs()[2].m, ARM_HAND);
+  });
+
+  it("dragging its handle round the ring turns it in 15° steps", async () => {
+    const h = await figure();
+    const drag = (
+      h.viewer as unknown as {
+        pathHandleListener: { start(i: number, r: LdrawRay): void; drag(r: LdrawRay, free: boolean): void; end(c: boolean): void };
+      }
+    ).pathHandleListener;
+    const ring = h.viewer.pathHandles.curve!;
+    // The ring's point a third of the way round: aimed at straight down.
+    const target = ring[Math.round(ring.length / 3)];
+    drag.start(0, down(0, 0));
+    drag.drag({ origin: new Vector3(target.x, target.y - 100, target.z), direction: new Vector3(0, 1, 0) }, false);
+    drag.end(true);
+    await h.settle();
+    const value = h.ed.selectionProperties()!.joints![0].value;
+    expect(Math.abs(value % 15)).toBe(0);
+    expect(value).not.toBe(0);
+    expect(h.ed.history.undoLabel).toBe("Turn Joint");
+  });
+
+  it("with collision detection: it stops where the arm would go into another part", async () => {
+    const was = BOXES["3818.dat"];
+    BOXES["3818.dat"] = [-4, 0, -4, 4, 30, 4]; // a long thin arm, hanging down
+    try {
+      const h = await figure(line([...I.slice(0, 9), SHOULDER[9], 0, -25], "3005.dat"));
+      h.ed.grid = { ...h.ed.grid, collide: true };
+      const blocked = vi.fn();
+      h.ed.onBlocked = blocked;
+      h.ed.setJoint(-90, 0);
+      await h.settle();
+      const value = h.ed.selectionProperties()!.joints![0].value;
+      // (The hand, out in front, reaches it first.)
+      expect(value).toBeGreaterThan(-90);
+      expect(value).toBeLessThan(0);
+      expect(blocked).toHaveBeenCalledOnce();
+      handInArm(h).forEach((v) => expect(v).toBeCloseTo(0, 6));
+    } finally {
+      if (was) BOXES["3818.dat"] = was;
+      else delete BOXES["3818.dat"];
+    }
+  });
+
+  it("a bar held in both hands: the shoulders can't turn on their own, the bar can turn in a hand", async () => {
+    // The left arm and hand too, and a bar whose ports are where the two hands grip.
+    const shoulderL = placeOf("Left Shoulder");
+    const handL = compose(shoulderL, placeOf("Left Wrist"));
+    const grip = minifigConnectors("Minifig Hand").find((c) => c.kind === "grip")!;
+    const h = await figure(line(shoulderL, "3819.dat"), line(handL, "3820.dat"), line(I, "bar.dat"));
+    h.viewer.ports["bar.dat"] = [ARM_HAND, handL].map((m) => ({ kind: "bar" as const, m: compose(m, grip.m) }));
+    h.ed.select([h.id(1)]);
+    await h.settle();
+    const shoulder = h.ed.selectionProperties()!.joints!.find((j) => j.name === "Right Shoulder")!;
+    expect(shoulder.turns).toBe(false);
+    h.ed.setJoint(-90, 0);
+    await h.settle();
+    expectAt(h.refs()[1].m, SHOULDER); // not turned
+    h.ed.select([h.id(5)]);
+    expect(h.ed.selectionProperties()!.joints!.map((j) => [j.name, j.turns])).toEqual([
+      ["Grip", false],
+      ["Grip", false],
+    ]);
   });
 });

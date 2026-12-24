@@ -283,6 +283,43 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
             </button>
           </div>
         </div>
+        <div v-if="sel.joints" class="movement" data-testid="joints">
+          <template v-for="(joint, j) in sel.joints" :key="j">
+            <h3
+              :title="
+                joint.turns
+                  ? 'How far it is turned at this joint, and what hangs off it (0: as the library puts them together)'
+                  : 'It can\'t turn here on its own: what it would turn is joined back another way'
+              "
+            >
+              {{ joint.name }} <span class="unit">degrees</span>
+            </h3>
+            <div class="row">
+              <input
+                class="slider"
+                type="range"
+                :aria-label="joint.name"
+                :data-testid="`joint-slider-${j}`"
+                :min="joint.min"
+                :max="joint.max"
+                :step="1"
+                :value="joint.value"
+                :disabled="!joint.turns"
+                @input="store.editor?.previewJoint(Number(($event.target as HTMLInputElement).value), j)"
+                @change="store.editor?.endJoint(true)"
+              />
+              <NumberField
+                class="amount"
+                :value="joint.value"
+                :step="15"
+                :label="joint.name"
+                :disabled="!joint.turns"
+                :data-testid="`joint-value-${j}`"
+                @commit="(v) => store.editor?.setJoint(v, j)"
+              />
+            </div>
+          </template>
+        </div>
         <p class="same muted">
           Select all of the same
           <button
