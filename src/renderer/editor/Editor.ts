@@ -201,6 +201,9 @@ const STUD_HEIGHT = 4;
 /** Whether moving parts by a transform (of the context's space) would put them into others: see Editor.blocker. */
 type Blocker = (moved: Mat) => boolean;
 
+/** What rides on a movable part's moving pieces (see Editor.poseRiders): by piece (its index), the parts and where they were. */
+type Riders = { index: number; refs: { id: number; m: Mat }[] }[];
+
 /** How far a new or pasted part goes up at a time to get clear of others: the grid's step, or a plate with snapping off. */
 const liftStep = (vertical: number) => (vertical >= 1 ? vertical : 8);
 
@@ -403,6 +406,8 @@ export class Editor {
     fits?: ((to: readonly number[]) => number[]) | null;
     /** Whether they stopped short of the values asked for. */
     stopped?: boolean;
+    /** What rides on its moving pieces (see poseRiders), once asked. */
+    riders?: Riders;
   } | null = null;
   /**
    * The handles on the one movable part selected, one for each joint: where
@@ -1882,14 +1887,60 @@ export class Editor {
     const want = m && to(m);
     if (m && want) {
       // (Asked once, the part as it was: the edit's start.)
-      if (edit.fits === undefined) edit.fits = this.poseFits(m);
+      edit.riders ??= this.poseRiders(m);
+      if (edit.fits === undefined) edit.fits = this.poseFits(m, edit.riders);
       const target = clampValues(m.mechanism, want);
       const values = edit.fits?.(target) ?? target;
       edit.stopped = values.some((v, j) => v !== target[j]);
-      edit.op = this.poseOp(m, values);
+      const pose = this.poseOp(m, values);
+      const ride = pose && this.rideOp(m, values, edit.riders);
+      edit.op = pose && ride ? new Compound(pose.label, [pose, ride]) : pose;
       edit.op?.apply(this.doc);
     }
     void this.afterEdit();
+  }
+
+  /**
+   * What rides on `m`'s moving pieces as it is now: the parts standing on a
+   * moving piece's studs (a brick on a hinge's top), up the stack, and what
+   * is joined to them, by the piece they ride on (each part once, on the
+   * first). They move with the piece when it is posed (see rideOp).
+   */
+  private poseRiders(m: NonNullable<ReturnType<Editor["selectedMovable"]>>): Riders {
+    const mech = m.mechanism;
+    const moving = [...new Set(mech.joints.flatMap((j) => j.movement.moving.map((p) => p.index)))];
+    if (moving.length === 0) return [];
+    const pieces = posedMechanism(mech, m.values, this.poseExtent);
+    const place = compose(this.resolved().m, m.ref.m);
+    const others = this.stackables(m.ref.id);
+    const joined = this.joinedIn(connect(this.jointNodes()));
+    const byId = new Map(refsOf(this.resolved().file).map((r) => [r.id, r]));
+    const taken = new Set<number>([m.ref.id]);
+    const out: Riders = [];
+    for (const index of moving) {
+      const at = compose(place, pieces[index].m);
+      const studs = this.viewer.partStuds(normaliseName(pieces[index].file)).map((st) => compose(at, st));
+      if (studs.length === 0) continue;
+      const on = stackedOn([...others, { id: m.ref.id, studs, sockets: [], up: [0, -1, 0] }], new Set([m.ref.id]), joined);
+      const refs = [...on].filter((id) => !taken.has(id) && byId.has(id)).map((id) => ({ id, m: byId.get(id)!.m.slice() }));
+      refs.forEach((r) => taken.add(r.id));
+      if (refs.length > 0) out.push({ index, refs });
+    }
+    return out;
+  }
+
+  /** The edit that moves what rides on `m`'s pieces (`riders`, as they were) with them, to the pose at `values`; null if nothing does. */
+  private rideOp(m: NonNullable<ReturnType<Editor["selectedMovable"]>>, values: readonly number[], riders: Riders): Operation | null {
+    if (riders.length === 0) return null;
+    const from = posedMechanism(m.mechanism, m.values, this.poseExtent);
+    const to = posedMechanism(m.mechanism, clampValues(m.mechanism, values), this.poseExtent);
+    const changes = new Map<number, { m: Mat }>();
+    for (const r of riders) {
+      // The piece's move, the context's space: out of where it was, into where it goes.
+      const move = compose(compose(m.ref.m, to[r.index].m), inverse(compose(m.ref.m, from[r.index].m)));
+      for (const x of r.refs) changes.set(x.id, { m: compose(move, x.m).map(clean) });
+    }
+    return new UpdateRefs("Move Pieces", this.doc, changes);
   }
 
   /**
@@ -1900,10 +1951,14 @@ export class Editor {
    * is in already don't count, nor hidden ones. Null with it off, or nothing
    * to run into.
    */
-  private poseFits(m: NonNullable<ReturnType<Editor["selectedMovable"]>>): ((to: readonly number[]) => number[]) | null {
+  private poseFits(
+    m: NonNullable<ReturnType<Editor["selectedMovable"]>>,
+    riders: Riders = [],
+  ): ((to: readonly number[]) => number[]) | null {
     if (!this.grid.collide) return null;
     const mech = m.mechanism;
-    const place = compose(this.resolved().m, m.ref.m);
+    const context = this.resolved().m;
+    const place = compose(context, m.ref.m);
     const moving = [...new Set(mech.joints.flatMap((j) => j.movement.moving.map((p) => p.index)))];
     const solids = (values: readonly number[], only?: readonly number[]) => {
       const refs = posedMechanism(mech, values, this.poseExtent);
@@ -1912,15 +1967,35 @@ export class Editor {
         return solid ? [solid] : [];
       });
     };
+    // What rides on its pieces moves with them: theirs, by the piece they ride on.
+    const riding = new Map<number, number>();
+    riders.forEach((r, k) => r.refs.forEach((x) => riding.set(x.id, k)));
+    const all = this.placedSolids();
+    const riderSolids = all.flatMap((p) => {
+      const id = childInContext(p.key, this.context);
+      const k = id === null ? undefined : riding.get(id);
+      return k === undefined ? [] : [{ k, solid: p.solid }];
+    });
     const own = new Obstacles(solids(m.values));
     const obstacles = new Obstacles(
-      this.placedSolids()
-        .filter((p) => !this.inSelection(p.key) && !own.hit([p.solid]))
+      all
+        .filter((p) => {
+          const id = childInContext(p.key, this.context);
+          return !this.inSelection(p.key) && !(id !== null && riding.has(id)) && !own.hit([p.solid]);
+        })
         .map((p) => p.solid),
     );
     if (obstacles.size === 0) return null;
     const from = m.values.slice();
-    const blocked = (values: readonly number[]) => obstacles.hit(solids(values, moving));
+    const fromPieces = posedMechanism(mech, from, this.poseExtent);
+    const ridden = (values: readonly number[]): Solid[] => {
+      if (riderSolids.length === 0) return [];
+      const now = posedMechanism(mech, values, this.poseExtent);
+      // Each piece's move, model space: out of its place then, into its place now.
+      const moves = riders.map((r) => compose(compose(place, now[r.index].m), inverse(compose(place, fromPieces[r.index].m))));
+      return riderSolids.map(({ k, solid }) => ({ ...solid, m: compose(moves[k], solid.m as Mat) }));
+    };
+    const blocked = (values: readonly number[]) => obstacles.hit([...solids(values, moving), ...ridden(values)]);
     return (to) => {
       const at = (t: number) => from.map((f, j) => f + (to[j] - f) * t);
       const span = Math.max(0, ...to.map((v, j) => Math.abs(v - from[j])));
@@ -3207,6 +3282,11 @@ export class Editor {
    * what is joined to them (a minifig standing on a plate: the whole figure).
    */
   private stackedOn(graph: Graph, ids: ReadonlySet<number>): Set<number> {
+    return stackedOn(this.stackables(), ids, this.joinedIn(graph));
+  }
+
+  /** The edited file's parts as stackables (core/connect/stacking.ts: their studs and underside sockets, model space), but `skip`'s. */
+  private stackables(skip?: number): Stackable[] {
     const sockets = new Map<string, { xs: number[]; zs: number[]; y: number } | null>();
     const socketsOfPart = (part: string) => {
       if (!sockets.has(part)) {
@@ -3218,7 +3298,7 @@ export class Editor {
     const items: Stackable[] = [];
     for (const p of flatten(this.doc).placements) {
       const id = childInContext(p.key, this.context);
-      if (id === null) continue;
+      if (id === null || id === skip) continue;
       const lattice = socketsOfPart(p.part);
       const len = Math.hypot(p.m[1], p.m[4], p.m[7]) || 1;
       items.push({
@@ -3228,12 +3308,16 @@ export class Editor {
         up: [-p.m[1] / len, -p.m[4] / len, -p.m[7] / len],
       });
     }
+    return items;
+  }
+
+  /** What is joined to a part (by id) in `graph`: its whole assembly (a minifig's legs: the figure). */
+  private joinedIn(graph: Graph): (id: number) => number[] {
     const index = new Map(graph.nodes.map((n, i) => [n.id, i]));
-    const joined = (id: number) => {
+    return (id) => {
       const i = index.get(id);
       return i === undefined ? [] : [...assembly(graph, i)].map((n) => graph.nodes[n].id);
     };
-    return stackedOn(items, ids, joined);
   }
 
   /** Whether placement `key` is (in) one of the parts being dragged. */

@@ -217,3 +217,34 @@ test("a minifig torso with its arms and hands (a shortcut) poses in place: its a
   expect(await poseFiles(page)).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test("a hinge opens one way, 0 to 90; a brick on its top goes with it (collision detection on)", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection(), e.grid = { ...e.grid, collide: true })`);
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("3937c01.dat", 4, ${box.x + box.width / 2}, ${box.y + box.height / 2})`);
+  await editor(page, `e.viewer.frameModel()`);
+  const hinge = (await editor(page, `e.selectedRefs()[0].m`)) as number[];
+  // A 1 x 2 brick dropped on its top's studs.
+  const at = await editor(page, `e.viewer.modelPointOnScreen(${hinge[9] + 10}, ${hinge[10] - 3}, ${hinge[11]})`);
+  await editor(page, `e.addPartAt("3004.dat", 1, ${at.clientX}, ${at.clientY})`);
+  const brick = (await editor(page, `e.selectedRefs()[0].m`)) as number[];
+  expect(brick.slice(9)).toEqual([hinge[9], hinge[10] - 24, hinge[11]]);
+  // The hinge, opened as far as it goes (-90 is kept to 0).
+  await editor(page, `e.select([e.resolved().file.lines.filter((l) => l.kind === "ref")[0].id])`);
+  const panel = page.locator(".properties");
+  await expect(panel.getByTestId("movement")).toContainText("degrees");
+  const field = panel.getByTestId("movement-value");
+  await field.fill("-90");
+  await field.press("Enter");
+  await expect.poll(() => selectedFile(page)).toBe("3937c01.dat");
+  await field.fill("90");
+  await field.press("Enter");
+  await expect.poll(() => selectedFile(page)).toBe("3937c01-pose-1.ldr");
+  expect(await poseValue(page)).toBe(90);
+  // The brick turned a quarter with the top: no longer upright, and moved.
+  const now = (await editor(page, `e.resolved().file.lines.filter((l) => l.kind === "ref")[1].m`)) as number[];
+  expect(Math.abs(now[4])).toBeLessThan(1e-6);
+  expect(now.slice(9)).not.toEqual(brick.slice(9));
+  expect(errors).toEqual([]);
+});

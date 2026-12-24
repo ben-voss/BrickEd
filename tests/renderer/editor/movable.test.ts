@@ -9,6 +9,7 @@ vi.mock("@render/GeometryClient", () => import("./fakeRender"));
 import { at, ldr, open, type Harness } from "./harness";
 import { readPose } from "@core/move/poseFile";
 import { turn } from "@core/move/hinges";
+import { compose } from "@core/ldraw/matrix";
 
 /**
  * A made-up cylinder: its shapes x-f1 (retracted) and x-f2 (extended: the
@@ -131,7 +132,7 @@ describe("posing a movable part", () => {
     const h = await cylinder("3937c01.dat");
     const movement = h.ed.selectionProperties()!.movement!;
     const joint = movement.joints[0];
-    expect([joint.unit, joint.min, joint.max, joint.value]).toEqual(["deg", -90, 90, 0]);
+    expect([joint.unit, joint.min, joint.max, joint.value]).toEqual(["deg", 0, 90, 0]);
     expect(movement.shapes).toEqual([{ part: "3937c01.dat", values: [0] }]);
     h.ed.setPose(45);
     await h.settle();
@@ -144,6 +145,25 @@ describe("posing a movable part", () => {
     await h.settle();
     expect(h.refs()[0].file).toBe("3937c01.dat");
     expect(poseFiles(h)).toEqual([]);
+  });
+
+  it("a brick on the hinge's top (on its studs) turns with it; one beside it stays; back at 0, back where it was", async () => {
+    const h = await cylinder("3937c01.dat", at(1, 0, -24, 0, "3005.dat"));
+    h.viewer.studs["3938.dat"] = [[1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]]; // one stud, on the top's top
+    h.ed.setPose(90);
+    await h.settle();
+    const brick = h.refs()[2];
+    const want = compose(turn([1, 0, 0], 90, [0, 10, 0]), [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -24, 0]);
+    want.forEach((v, k) => expect(brick.m[k]).toBeCloseTo(v, 5));
+    expect(h.refs()[1].m.slice(9)).toEqual([80, 0, 0]);
+    expect(h.ed.history.undoLabel).toBe("Move Pieces");
+    h.ed.setPose(0);
+    await h.settle();
+    expect(h.refs()[2].m).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -24, 0]);
+    h.ed.undo();
+    h.ed.undo();
+    await h.settle();
+    expect(h.refs()[2].m).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -24, 0]);
   });
 
   it("a part with several joints: each posed on its own, one pose subfile; a shape's button puts them all back", async () => {

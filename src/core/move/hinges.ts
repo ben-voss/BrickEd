@@ -82,7 +82,7 @@ const DUPLO_FRONT_WINDOWS: Hinge[] = [
 /** The hinges, by shortcut (normalised names): one joint, or several. */
 export const HINGES: ReadonlyMap<string, Hinge | Hinge[]> = new Map<string, Hinge | Hinge[]>([
   // Hinge 1 x 2: the top tilts about the base's pin, along X at y 10.
-  ["3937c01.dat", { piece: "3938.dat", axis: X, pivot: [0, 10, 0], min: -90, max: 90 }],
+  ["3937c01.dat", { piece: "3938.dat", axis: X, pivot: [0, 10, 0], min: 0, max: 90 }],
   ["3149dc01.dat", HINGE_PLATE("314d.dat")],
   ["3149ec01.dat", HINGE_PLATE("314e.dat")],
   ["3324dc01.dat", HINGE_PLATE("314d.dat")],

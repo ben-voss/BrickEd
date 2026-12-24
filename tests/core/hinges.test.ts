@@ -37,13 +37,13 @@ const HINGE_REFS = [
 ];
 
 describe("a hinge's movement, from the table", () => {
-  it("the shortcut at 0, then places either way at most a quarter turn apart that aren't library parts", () => {
+  it("the shortcut at 0, then places its way (it opens one way only) at most a quarter turn apart that aren't library parts", () => {
     const m = hingeMovement("3937c01.dat", HINGE_REFS)!;
     expect(m.unit).toBe("deg");
-    expect([m.min, m.max]).toEqual([-90, 90]);
+    expect([m.min, m.max]).toEqual([0, 90]);
     expect(m.part).toBe("3937c01.dat");
-    expect(m.values).toEqual([0, 90, -90]);
-    expect(m.shapes).toEqual(["3937c01.dat", null, null]);
+    expect(m.values).toEqual([0, 90]);
+    expect(m.shapes).toEqual(["3937c01.dat", null]);
     expect(m.moving.map((p) => p.index)).toEqual([1]);
     expect(shapeAt(m, 0)).toBe("3937c01.dat");
     expect(shapeAt(m, 90)).toBeNull();
@@ -52,7 +52,7 @@ describe("a hinge's movement, from the table", () => {
 
   it("posed: the top turned about its pin, the base where it was", () => {
     const m = hingeMovement("3937c01.dat", HINGE_REFS)!;
-    for (const deg of [30, 45, -60, 90]) {
+    for (const deg of [30, 45, 60, 90]) {
       const [base, top] = posed(m, deg);
       expect(base.m).toEqual(I);
       close(top.m, turn([1, 0, 0], deg, [0, 10, 0]));
