@@ -39,8 +39,8 @@ const LIBRARY = new Map<string, string>([
 ]);
 
 /** A model with the cylinder (as `file`) and a brick, the cylinder selected and its movement read. */
-async function cylinder(file = "x.dat"): Promise<Harness> {
-  const h = await open(ldr(at(4, 0, 0, 0, file), at(1, 80, 0, 0, "3001.dat")));
+async function cylinder(file = "x.dat", ...more: string[]): Promise<Harness> {
+  const h = await open(ldr(at(4, 0, 0, 0, file), at(1, 80, 0, 0, "3001.dat"), ...more));
   h.ed.partTexts = async (names) => new Map(names.map((n) => [n, LIBRARY.get(n) ?? null]));
   h.ed.select([h.id(0)]);
   h.ed.selectionProperties(); // starts reading it
@@ -176,6 +176,38 @@ describe("posing a movable part", () => {
     expect(spring.file).toBe("sp-f1.dat");
     expect(spring.m[4]).toBeCloseTo(1.5, 6);
     expect(spring.m[10]).toBeCloseTo(0, 6);
+  });
+
+  it("with collision detection: its pieces stop where they'd go into another part, however they're posed", async () => {
+    // A 1 x 1 brick over the rod (y -170 to -146): the rod (8 high, from y -120 - v) reaches it past v 26 (27 with collision's 1 LDU of slack).
+    const h = await cylinder("x.dat", at(1, 0, -170, 0, "3005.dat"));
+    h.ed.grid = { ...h.ed.grid, collide: true };
+    const blocked = vi.fn();
+    h.ed.onBlocked = blocked;
+    h.ed.setPose(68);
+    await h.settle();
+    const value = h.ed.selectionProperties()!.movement!.joints[0].value;
+    expect(value).toBeGreaterThan(26);
+    expect(value).toBeLessThanOrEqual(27);
+    expect(blocked).toHaveBeenCalledOnce();
+    // Its extended shape, and a drag: the same, and not through the brick to the far side of it.
+    h.ed.undo();
+    await h.settle();
+    h.ed.setPoseShape("x-f2.dat");
+    await h.settle();
+    expect(h.ed.selectionProperties()!.movement!.joints[0].value).toBe(value);
+    h.ed.undo();
+    await h.settle();
+    h.ed.previewPose(66);
+    h.ed.endPose(true);
+    await h.settle();
+    expect(h.ed.selectionProperties()!.movement!.joints[0].value).toBe(value);
+    expect(blocked).toHaveBeenCalledTimes(2);
+    // Off: all the way.
+    h.ed.grid = { ...h.ed.grid, collide: false };
+    h.ed.setPose(68);
+    await h.settle();
+    expect(h.refs()[0].file).toBe("x-f2.dat");
   });
 
   it("a part with no shapes, or several selected: no movement", async () => {

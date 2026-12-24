@@ -355,7 +355,13 @@ export class Editor {
   /** Movements and stubs being read. */
   private readonly readingMovable = new Set<string>();
   /** The pose being dragged (Properties' slider): its edit so far, made again each step and one undo step at the end. */
-  private poseEdit: { op: Operation | null } | null = null;
+  private poseEdit: {
+    op: Operation | null;
+    /** How far its pieces go towards values before they'd run into something (collision detection), once asked; null: all the way. */
+    fits?: ((to: readonly number[]) => number[]) | null;
+    /** Whether they stopped short of the values asked for. */
+    stopped?: boolean;
+  } | null = null;
   /**
    * The handles on the one movable part selected, one for each joint: where
    * each is along its way at each value, and where it is now (the context's
@@ -1729,20 +1735,80 @@ export class Editor {
    */
   previewPose(value: number, joint = 0) {
     if (!Number.isFinite(value)) return;
-    this.poseEdit ??= { op: null };
-    this.poseEdit.op?.revert(this.doc);
-    this.poseEdit.op = null;
+    this.previewPoseValues((m) => (joint >= 0 && joint < m.values.length ? m.values.map((v, j) => (j === joint ? value : v)) : null));
+  }
+
+  /** Poses the one movable part selected at the values `to` gives (null: as it was), as far as they fit; shown, ended by endPose. */
+  private previewPoseValues(to: (m: NonNullable<ReturnType<Editor["selectedMovable"]>>) => readonly number[] | null) {
+    const edit = (this.poseEdit ??= { op: null });
+    edit.op?.revert(this.doc);
+    edit.op = null;
+    edit.stopped = false;
     const m = this.selectedMovable();
-    const op =
-      m && joint >= 0 && joint < m.values.length
-        ? this.poseOp(
-            m,
-            m.values.map((v, j) => (j === joint ? value : v)),
-          )
-        : null;
-    op?.apply(this.doc);
-    this.poseEdit.op = op;
+    const want = m && to(m);
+    if (m && want) {
+      // (Asked once, the part as it was: the edit's start.)
+      if (edit.fits === undefined) edit.fits = this.poseFits(m);
+      const target = clampValues(m.mechanism, want);
+      const values = edit.fits?.(target) ?? target;
+      edit.stopped = values.some((v, j) => v !== target[j]);
+      edit.op = this.poseOp(m, values);
+      edit.op?.apply(this.doc);
+    }
     void this.afterEdit();
+  }
+
+  /**
+   * With collision detection on, how far `m`'s moving pieces go from where
+   * they are towards a pose before they'd run into another part (its joints
+   * all moving together, a step of a unit at a time so it can't pass through
+   * a thin one): the last values that fit, to the hundredth. Parts the part
+   * is in already don't count, nor hidden ones. Null with it off, or nothing
+   * to run into.
+   */
+  private poseFits(m: NonNullable<ReturnType<Editor["selectedMovable"]>>): ((to: readonly number[]) => number[]) | null {
+    if (!this.grid.collide) return null;
+    const mech = m.mechanism;
+    const place = compose(this.resolved().m, m.ref.m);
+    const moving = [...new Set(mech.joints.flatMap((j) => j.movement.moving.map((p) => p.index)))];
+    const solids = (values: readonly number[], only?: readonly number[]) => {
+      const refs = posedMechanism(mech, values, this.poseExtent);
+      return (only ?? refs.map((_, i) => i)).flatMap((i) => {
+        const solid = this.solidOf(normaliseName(refs[i].file), compose(place, refs[i].m));
+        return solid ? [solid] : [];
+      });
+    };
+    const own = new Obstacles(solids(m.values));
+    const obstacles = new Obstacles(
+      this.placedSolids()
+        .filter((p) => !this.inSelection(p.key) && !own.hit([p.solid]))
+        .map((p) => p.solid),
+    );
+    if (obstacles.size === 0) return null;
+    const from = m.values.slice();
+    const blocked = (values: readonly number[]) => obstacles.hit(solids(values, moving));
+    return (to) => {
+      const at = (t: number) => from.map((f, j) => f + (to[j] - f) * t);
+      const span = Math.max(0, ...to.map((v, j) => Math.abs(v - from[j])));
+      const n = Math.min(180, Math.ceil(span));
+      let free = 0;
+      for (let k = 1; k <= n; k++) {
+        const t = k / n;
+        if (!blocked(at(t))) {
+          free = t;
+          continue;
+        }
+        let hit = t;
+        for (let i = 0; i < 10; i++) {
+          const mid = (free + hit) / 2;
+          if (blocked(at(mid))) hit = mid;
+          else free = mid;
+        }
+        // To the hundredth, back towards where it was.
+        return at(free).map((v, j) => (to[j] >= from[j] ? Math.floor(v * 100) : Math.ceil(v * 100)) / 100);
+      }
+      return to.slice();
+    };
   }
 
   /** Ends dragging a pose: kept as one undo step (`commit`), or put back. */
@@ -1758,16 +1824,20 @@ export class Editor {
   /** Poses joint `joint` (from 0) of the one movable part selected at `value` (LDU or degrees, kept within its range). One undo step. */
   setPose(value: number, joint = 0) {
     this.previewPose(value, joint);
+    this.endStoppedPose();
+  }
+
+  /** Ends a pose set at once, saying if it stopped short (collision detection). */
+  private endStoppedPose() {
+    const stopped = this.poseEdit?.stopped;
     this.endPose(true);
+    if (stopped) this.onBlocked("Stopped where it would go into another part. (Collision detection is on, in the grid settings.)");
   }
 
   /** Poses the one movable part selected as one of its library shapes (by part name). One undo step. */
   setPoseShape(part: string) {
-    const m = this.selectedMovable();
-    const values = m ? valuesOfShape(m.mechanism, part) : null;
-    if (!m || !values) return;
-    const op = this.poseOp(m, values);
-    if (op) this.apply(op);
+    this.previewPoseValues((m) => valuesOfShape(m.mechanism, part));
+    this.endStoppedPose();
   }
 
   // Its handles: one for each joint, a point on the piece that drives it at
@@ -3055,8 +3125,9 @@ export class Editor {
   // fitted, stud snapping takes the nearest free studs, and a new or pasted
   // part that would land in something goes up until it is clear. Parts hidden
   // with H don't count; parts the moving ones are already in (a model's own
-  // overlaps) don't stop them moving. The Properties panel's exact values and
-  // Snap to Grid aren't checked.
+  // overlaps) don't stop them moving. A movable part's pieces, posed, stop
+  // where they'd go into something (see poseFits). The Properties panel's
+  // exact values and Snap to Grid aren't checked.
 
   /** A part's body as placed (LDraw model space), or null (no geometry, or nothing but studs and joints). */
   private solidOf(part: string, m: Mat): Solid | null {
