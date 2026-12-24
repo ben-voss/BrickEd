@@ -265,3 +265,42 @@ describe("ports not found", async () => {
     expect(ports.get("4697b.dat")!.filter((p) => p.kind === "nozzle").length).toBe(3);
   });
 });
+
+describe("Technic pins in library parts", async () => {
+  const ports = await portsOf(["3673.dat", "61332.dat", "6558.dat", "3749.dat", "32523.dat"]);
+  const pins = (n: string) =>
+    ports
+      .get(n)!
+      .filter((p) => p.kind === "pin")
+      .map(shown)
+      .sort();
+
+  it("a pin: each half from its middle, pointing out along it (drawn with pin primitives)", () => {
+    expect(pins("3673.dat")).toEqual(
+      [
+        ["pin", [0, 0, 0], [-1, 0, 0]],
+        ["pin", [0, 0, 0], [1, 0, 0]],
+      ].sort(),
+    );
+  });
+
+  it("a pin drawn plainly, with collars at its tips (61332): the same, a hole's length back from each tip", () => {
+    expect(pins("61332.dat")).toEqual(pins("3673.dat"));
+  });
+
+  it("a 3L pin: its short half, and both holes' lengths of its long one; an axle pin's pin half", () => {
+    expect(pins("6558.dat")).toEqual(
+      [
+        ["pin", [-10, 0, 0], [-1, 0, 0]],
+        ["pin", [-10, 0, 0], [1, 0, 0]],
+        ["pin", [10, 0, 0], [1, 0, 0]],
+      ].sort(),
+    );
+    expect(pins("3749.dat")).toEqual([["pin", [0, 0, 0], [-1, 0, 0]]]);
+  });
+
+  it("none in a beam: its holes", () => {
+    expect(pins("32523.dat")).toEqual([]);
+    expect(ports.get("32523.dat")!.filter((p) => p.kind === "pinHole").length).toBe(6);
+  });
+});

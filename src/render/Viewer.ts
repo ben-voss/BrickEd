@@ -1516,7 +1516,7 @@ export class Viewer {
 
   /**
    * Where a flexible part's end can go on a part beyond its studs
-   * (PartGeometryData.ports): pin holes, axle holes, pneumatic nozzles, axles, bars. Empty
+   * (PartGeometryData.ports): pin holes, axle holes, pneumatic nozzles, axles, bars, pins. Empty
    * if its geometry isn't loaded.
    */
   partPorts(part: string): Port[] {

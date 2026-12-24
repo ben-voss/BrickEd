@@ -194,3 +194,94 @@ test("hips and legs dropped anywhere on a torso (its chest too) go onto its wais
   expect(now[0]).toEqual(was[0].map((v, k) => v + d[k]));
   expect(errors).toEqual([]);
 });
+
+/** The edited file's parts: id, file and placement (rounded to the hundredth). */
+const parts = (page: Page) =>
+  editor(
+    page,
+    `e.doc.files[0].lines.filter((l) => l.kind === "ref").map((r) => ({ id: r.id, file: r.file, m: r.m.map((v) => Math.round(v * 100) / 100 + 0) }))`,
+  ) as Promise<{ id: number; file: string; m: number[] }[]>;
+
+/** Drags the selected part from one point of the model to another, with the mouse. */
+async function dragBetween(page: Page, from: number[], to: number[]) {
+  const a = await onScreen(page, from);
+  const b = await onScreen(page, to);
+  await page.mouse.move(a.clientX, a.clientY);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++)
+    await page.mouse.move(a.clientX + ((b.clientX - a.clientX) * i) / 10, a.clientY + ((b.clientY - a.clientY) * i) / 10);
+  await page.mouse.up();
+}
+
+test("a Technic pin dragged into a beam's hole; another beam dragged onto it, the way up it was, turns about it", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  // A pin lying beside two beams.
+  const lines = [
+    "1 4 -12 -34 -8 0 -1 0 1 0 0 0 0 1 61332.dat",
+    "1 4 -14 -10 13 1 0 0 0 1 0 0 0 1 32523.dat",
+    "1 4 -64 -10 20 1 0 0 0 1 0 0 0 1 32523.dat",
+  ];
+  await editor(page, `e.paste(${JSON.stringify(lines.join("\n") + "\n")}, null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  const start = await parts(page);
+  const beam = start[1];
+  let [pin, , other] = start;
+  // The pin by its middle to the first beam's middle hole: half in it, standing up out of it.
+  await editor(page, `e.select([${pin.id}])`);
+  await dragBetween(page, pin.m.slice(9), [beam.m[9], beam.m[10] - 10, beam.m[11]]);
+  [pin] = await parts(page);
+  expect(pin.m.slice(9)).toEqual([beam.m[9], beam.m[10] - 10, beam.m[11]]);
+  expect(Math.abs(pin.m[3])).toBe(1); // (its X, along it, upright)
+  // The other beam, by its top, to the pin's top half: onto it, not turned over.
+  await editor(page, `e.select([${other.id}])`);
+  await dragBetween(page, [other.m[9], other.m[10] - 10, other.m[11] + 10], [pin.m[9] + 6, pin.m[10] - 12, pin.m[11]]);
+  [, , other] = await parts(page);
+  expect(other.m).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1, beam.m[9], beam.m[10] - 20, beam.m[11]]);
+  // Turned about the pin from Properties: it alone, about its middle hole.
+  const panel = page.locator(".properties");
+  await expect(panel.getByTestId("joints")).toContainText("Pin");
+  const field = panel.getByTestId("joint-value-0");
+  const was = Number(await field.inputValue());
+  await field.fill(String(was + 90));
+  await field.press("Enter");
+  const after = await parts(page);
+  expect(after[2].m.slice(9)).toEqual(other.m.slice(9));
+  // (A quarter turn about Y: its X across to Z, its Y as it was.)
+  expect([after[2].m[0], Math.abs(after[2].m[2]), after[2].m[4]]).toEqual([0, 1, 1]);
+  expect(after.slice(0, 2)).toEqual([pin, beam]);
+  expect(errors).toEqual([]);
+});
+
+test("a Technic brick turning on a pin takes the plate on its studs round with it", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  // Two 1 x 2 Technic bricks face to face on a pin through their holes, a plate on the second's studs.
+  const lines = [
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3700.dat",
+    "1 1 0 10 10 0 0 -1 0 1 0 1 0 0 3673.dat",
+    "1 4 0 0 20 1 0 0 0 1 0 0 0 1 3700.dat",
+    "1 14 0 -8 20 1 0 0 0 1 0 0 0 1 3023.dat",
+  ];
+  await editor(page, `e.paste(${JSON.stringify(lines.join("\n") + "\n")}, null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  const before = await parts(page);
+  await editor(page, `e.select([${before[2].id}])`);
+  const panel = page.locator(".properties");
+  await expect(panel.getByTestId("joints")).toContainText("Pin");
+  const field = panel.getByTestId("joint-value-0");
+  await field.fill(String(Number(await field.inputValue()) + 90));
+  await field.press("Enter");
+  const after = await parts(page);
+  // The brick and its plate went round the pin (along Z), a quarter turn; the first brick and the pin stayed.
+  expect(after.slice(0, 2)).toEqual(before.slice(0, 2));
+  for (const k of [2, 3]) {
+    expect(Math.abs(after[k].m[1])).toBe(1);
+    expect(after[k].m[11]).toBe(before[k].m[11]);
+  }
+  const axis = [before[1].m[9], before[1].m[10]];
+  const off = (m: number[]) => Math.hypot(m[9] - axis[0], m[10] - axis[1]);
+  expect(off(after[3].m)).toBeCloseTo(off(before[3].m), 5);
+  expect(after[3].m.slice(9)).not.toEqual(before[3].m.slice(9));
+  expect(errors).toEqual([]);
+});

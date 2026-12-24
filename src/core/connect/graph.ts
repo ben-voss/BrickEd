@@ -137,6 +137,11 @@ export function assembly(graph: Graph, node: number): Set<number> {
   return reach(graph, node, null);
 }
 
+/** The nodes joined to `node`, it included, but not through `cut`. */
+export function apart(graph: Graph, node: number, cut: Link): Set<number> {
+  return reach(graph, node, cut);
+}
+
 /**
  * What turns when `link`'s joint turns: its child's side (see above), and
  * which side that is. Null if the two sides are joined another way too.

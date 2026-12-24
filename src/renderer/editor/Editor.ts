@@ -125,7 +125,8 @@ import { assemblyMechanism } from "@core/connect/assembly";
 import { stackedOn, type Stackable, type Vec3 as StackVec } from "@core/connect/stacking";
 import { connectorsOf, isPart, placed, type Connector as Joinable, type PartInfo } from "@core/connect/connectors";
 import { barSockets, minifigConnectors } from "@core/connect/minifig";
-import { assembly, beyond, connect, socketOf, turnTo, type Graph, type Link, type Node as JointNode } from "@core/connect/graph";
+import { pinConnectors } from "@core/connect/pins";
+import { apart, assembly, beyond, connect, socketOf, turnTo, type Graph, type Link, type Node as JointNode } from "@core/connect/graph";
 import { MINIFIG_POSES, posed as posedFigure } from "@core/connect/poses";
 import { clampValues, mechanismOf, posedMechanism, valuesOfShape, type Mechanism } from "@core/move/mechanism";
 import { freePoseName, newPoseFile, posedPart, readPose, reposed } from "@core/move/poseFile";
@@ -3496,7 +3497,10 @@ export class Editor {
     };
     const out = [...connectorsOf(file, read, minifigConnectors)];
     if (missing.length > 0) void this.readPartInfos(missing);
-    if (!findFile(this.doc, file)) out.push(...barSockets(this.viewer.partPorts(normaliseName(file))));
+    if (!findFile(this.doc, file)) {
+      const ports = this.viewer.partPorts(normaliseName(file));
+      out.push(...barSockets(ports), ...pinConnectors(ports));
+    }
     return out;
   }
 
@@ -3560,7 +3564,9 @@ export class Editor {
    * whose connector is nearest `near` (the pointer, on a part), within
    * JOINT_REACH, of those `accept` lets be (given the move and the part
    * joined). The part under the pointer (`over`, by id) comes first, its
-   * joints within OVER_REACH of the pointer. It keeps its angle about the joint (`keep`), in the joint's
+   * joints within OVER_REACH of the pointer. Of the ways onto one of theirs,
+   * the one that tips it over least (a beam onto a pin by whichever face of
+   * the hole keeps it the way up it was), then the nearest. It keeps its angle about the joint (`keep`), in the joint's
    * steps; else (a part just added, or a fixed joint) it goes in as the
    * table has it. Null if none.
    */
@@ -3573,19 +3579,26 @@ export class Editor {
     accept?: (moved: Mat, joined: number) => boolean,
     over: number | null = null,
   ): Mat | null {
-    const pairs: { a: Joinable; b: Joinable; id: number; d: number; first: boolean }[] = [];
+    const pairs: { a: Joinable; b: Joinable; id: number; d: number; own: number; tilt: number; first: boolean }[] = [];
     const origin = (m: Mat) => [m[9], m[10], m[11]];
     const dist = (p: readonly number[], q: readonly number[]) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
     for (const c of mine) {
       const a = placed(c, moved);
       for (const { c: b, id } of theirs) {
         if (a.kind !== b.kind || a.role === b.role) continue;
-        const d = Math.min(dist(origin(a.m), origin(b.m)), near ? dist(near, origin(b.m)) : Infinity);
+        const own = dist(origin(a.m), origin(b.m));
+        const d = Math.min(own, near ? dist(near, origin(b.m)) : Infinity);
         const first = id === over && !!near && dist(near, origin(b.m)) <= OVER_REACH;
-        if (first || d <= JOINT_REACH) pairs.push({ a, b, id, d, first });
+        // (How far it would tip over to join: its axis's angle to theirs, as 1 - cos.)
+        const tilt = 1 - (a.m[1] * b.m[1] + a.m[4] * b.m[4] + a.m[7] * b.m[7]);
+        if (first || d <= JOINT_REACH) pairs.push({ a, b, id, d, own, tilt, first });
       }
     }
-    pairs.sort((x, y) => Number(y.first) - Number(x.first) || x.d - y.d);
+    // (Their connector's nearest: so of the ways onto it, the one that tips it least.)
+    const nearest = new Map<Joinable, number>();
+    for (const p of pairs) nearest.set(p.b, Math.min(nearest.get(p.b) ?? Infinity, p.d));
+    const by = (p: (typeof pairs)[number]) => nearest.get(p.b)!;
+    pairs.sort((x, y) => Number(y.first) - Number(x.first) || by(x) - by(y) || x.tilt - y.tilt || x.d - y.d || x.own - y.own);
     for (const { a, b, id } of pairs) {
       const socket = a.role === "socket" ? a : b;
       const peg = a.role === "socket" ? b : a;
@@ -3696,7 +3709,7 @@ export class Editor {
         graph: found.graph,
         link: j.link,
         side: j.side.side,
-        ids: new Set([...j.side.nodes].map((n) => found.graph.nodes[n].id)),
+        ids: this.turnedWith(found.graph, j.link, j.side.nodes),
         range: [j.min, j.max],
         fits: null,
         op: null,
@@ -3719,6 +3732,27 @@ export class Editor {
       edit.op.apply(this.doc);
     }
     void this.afterEdit();
+  }
+
+  /**
+   * What turns with a joint (by id): its child's side (`side`, by node), and
+   * what is stacked on that (a brick on a beam turning about a pin) and
+   * joined to those beyond the joint, but not what is joined back to the
+   * other side through them.
+   */
+  private turnedWith(graph: Graph, link: Link, side: ReadonlySet<number>): Set<number> {
+    const ids = new Set([...side].map((n) => graph.nodes[n].id));
+    const fixed = side.has(link.peg.node) ? link.socket.node : link.peg.node;
+    const index = new Map(graph.nodes.map((n, i) => [n.id, i]));
+    /** Joined to a part, not through the joint; null if the other side is among them. */
+    const beyondIt = (id: number) => {
+      const i = index.get(id);
+      if (i === undefined) return [id];
+      const reached = apart(graph, i, link);
+      return reached.has(fixed) ? null : [...reached].map((n) => graph.nodes[n].id);
+    };
+    for (const id of stackedOn(this.stackables(), ids, (id) => beyondIt(id) ?? [])) if (beyondIt(id)) ids.add(id);
+    return ids;
   }
 
   /**

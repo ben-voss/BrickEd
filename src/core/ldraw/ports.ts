@@ -41,14 +41,21 @@
  *             onto a nozzle; less on a short bar), pointing out along it.
  *   barHole   a hole a bar goes through (the same cylinders facing in, as
  *             in a minifig chain's end ring): its middle, its Y along it.
+ *   pin       where a Technic pin goes into a hole, every hole's length
+ *             (20 LDU) along it: its origin where the hole's face sits,
+ *             pointing out along the pin. From the pin primitives
+ *             (connect*, confric*: their origin at the pin's base, their -Y
+ *             out along it, 20 LDU long or 40), or from a collar at a pin's
+ *             tip (connectcollar*: its +Y back along the pin, which is drawn
+ *             plainly: 61332), a hole's length back from it.
  */
 
 import { compose } from "./matrix";
 
-export type PortKind = "pinHole" | "axleHole" | "nozzle" | "axle" | "bar" | "barEnd" | "barHole";
+export type PortKind = "pinHole" | "axleHole" | "nozzle" | "axle" | "bar" | "barEnd" | "barHole" | "pin";
 
 /** As PartGeometryData.ports stores them: a code, then the 12 numbers of the transform. */
-export const PORT_CODES: readonly PortKind[] = ["pinHole", "axleHole", "nozzle", "axle", "bar", "barEnd", "barHole"];
+export const PORT_CODES: readonly PortKind[] = ["pinHole", "axleHole", "nozzle", "axle", "bar", "barEnd", "barHole", "pin"];
 
 export interface Port {
   kind: PortKind;
@@ -69,6 +76,12 @@ const baseName = (name: string) =>
     .replace(/^(p\/)?(48|8)\//, "");
 
 const PIN_HOLE = /^peghole\d*\.dat$/;
+/** A pin's length into a hole (connect.dat, …) and the 2L one (confric3.dat), by primitive; a collar at a pin's tip. */
+const PIN = /^(connect|confric)\d*\.dat$/;
+const LONG_PIN = /^confric3\.dat$/;
+const PIN_COLLAR = /^connectcollar\d+\.dat$/;
+/** A pin hole's length (a beam's thickness: LDU). */
+const PIN_LENGTH = 20;
 const AXLE_HOLE = /^(axlehole|axlehol4|axlehol5|axl[234]hole)\.dat$/;
 /** An axle's tip (not axleend20, a stretch of axle with an axleend2 at its far end; not axl2end and the like, axle holes' faces). */
 const AXLE_END = /^axleend(2|2hole)?\.dat$/;
@@ -81,7 +94,7 @@ const TORUS = /^t\d\d[oiq](\d{4})\.dat$/;
 
 /**
  * The ports a type-1 line (as placed in part space: `m`) is, if any: a pin
- * hole's opening, both openings of an axle hole, or an axle's tip.
+ * hole's opening, both openings of an axle hole, an axle's tip, or a pin.
  */
 export function portsOfPrimitive(name: string, m: readonly number[]): Port[] {
   const n = baseName(name);
@@ -92,6 +105,10 @@ export function portsOfPrimitive(name: string, m: readonly number[]): Port[] {
       { kind: "axleHole", m: unitFrame(m, true, 1) },
     ];
   if (AXLE_END.test(n)) return [{ kind: "axle", m: unitFrame(m, false, 0) }];
+  // (Its own units along Y: a hole's length in LDU.)
+  const step = PIN_LENGTH / (len(col(m, 1)) || 1);
+  if (PIN.test(n)) return (LONG_PIN.test(n) ? [0, -step] : [0]).map((at) => ({ kind: "pin" as const, m: unitFrame(m, false, at) }));
+  if (PIN_COLLAR.test(n)) return [{ kind: "pin", m: unitFrame(m, false, step) }];
   return [];
 }
 
