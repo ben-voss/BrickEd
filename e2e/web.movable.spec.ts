@@ -187,3 +187,33 @@ test("a part that doesn't move shows no Movement", async ({ page }) => {
   await expect(page.locator(".properties").getByTestId("movement")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("a minifig torso with its arms and hands (a shortcut) poses in place: its arm raised, its hand goes too; the parts list keeps the shortcut", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("76382.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  const panel = page.locator(".properties");
+  for (const name of ["Left Shoulder", "Left Wrist", "Right Shoulder", "Right Wrist"])
+    await expect(panel.getByTestId("movement")).toContainText(name);
+  const shoulder = panel.getByTestId("movement-value-2");
+  await shoulder.fill("-135");
+  await shoulder.press("Enter");
+  await expect.poll(() => selectedFile(page)).toBe("76382-pose-1.ldr");
+  await expect.poll(() => editor(page, `e.selectionProperties().movement.joints.map((j) => j.value)`)).toEqual([0, 0, -135, 0]);
+  // The right hand (the third piece's wrist) went up with the arm: above the shoulder now.
+  const ys = await editor(
+    page,
+    `e.doc.files.find((f) => f.name === "76382-pose-1.ldr").lines.filter((l) => l.kind === "ref").map((l) => l.m[10])`,
+  );
+  expect(ys.length).toBe(5);
+  expect(Math.min(...ys)).toBeLessThan(0);
+  await expect
+    .poll(() => editor(page, `e.partsList("model").filter((p) => /^(76382|973|381|3820)/.test(p.part)).map((p) => [p.part, p.count])`))
+    .toEqual([["76382.dat", 1]]);
+  await panel.getByTestId("movement-shape-0_0_0_0").click();
+  await expect.poll(() => selectedFile(page)).toBe("76382.dat");
+  expect(await poseFiles(page)).toEqual([]);
+  expect(errors).toEqual([]);
+});

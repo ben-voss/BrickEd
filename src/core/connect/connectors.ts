@@ -93,7 +93,7 @@ const PRIMITIVE =
   /^(\d+-\d+\w*|t\d\d[a-z]\d+|stu[d2]\w*|box\w*|rect\w*|tri\w*|con\d\w*|ring\d\w*|peghole\w*|axle\w*|axl\d\w*|connhole\w*|beamhole\w*)\.dat$/i;
 
 /** Whether a placement turns things inside out (a mirror: its connectors would be the other hand's). */
-const mirrors = (m: Mat) =>
+export const mirrors = (m: Mat) =>
   m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]) < 0;
 
 /** Whether two connectors are the same one (a shortcut that draws a piece its family already has). */

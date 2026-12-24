@@ -121,6 +121,7 @@ import { getParam, matrixParam, readPath, withTwist, type PathPoint } from "@cor
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
 import { posed, type Movement, type ShapePieces, type YExtent } from "@core/move/joints";
 import { HINGES, hingeMechanism, turn } from "@core/move/hinges";
+import { assemblyMechanism } from "@core/connect/assembly";
 import { connectorsOf, isPart, placed, type Connector as Joinable, type PartInfo } from "@core/connect/connectors";
 import { barSockets, minifigConnectors } from "@core/connect/minifig";
 import { assembly, beyond, connect, socketOf, turnTo, type Graph, type Link, type Node as JointNode } from "@core/connect/graph";
@@ -1636,14 +1637,20 @@ export class Editor {
     return this.movedStubs.get(name)!;
   }
 
-  /** Whether a library part is a "~Moved to" stub of a first shape (2793c01.dat: 2793c01-f1.dat); then changed. */
+  /**
+   * Whether a library part is a "~Moved to" stub of a first shape (2793c01.dat:
+   * 2793c01-f1.dat), or may be a shortcut assembly (made of parts that may
+   * join: 76382.dat, a torso with its arms and hands; it goes by its own
+   * name, see core/connect/assembly.ts); then changed.
+   */
   private async readMovedStub(name: string) {
     if (this.readingMovable.has(name)) return;
     this.readingMovable.add(name);
     const text = (await this.partTexts([name])).get(name) ?? null;
     const moved = text ? /^\s*0\s+~Moved to\s+(\S+)/i.exec(text) : null;
     const stem = moved ? shapeStem(`${normaliseName(moved[1]).replace(/\.dat$/, "")}.dat`) : null;
-    this.movedStubs.set(name, stem && `${stem}.dat` === name ? stem : null);
+    const pieces = text && !moved ? refsOf(parseDocument(text, name).files[0]).filter((r) => isPart(normaliseName(r.file))) : [];
+    this.movedStubs.set(name, stem && `${stem}.dat` === name ? stem : pieces.length >= 2 ? name : null);
     this.readingMovable.delete(name);
     this.changed();
   }
@@ -1658,9 +1665,10 @@ export class Editor {
   private async readMovement(stem: string) {
     if (this.readingMovable.has(stem)) return;
     this.readingMovable.add(stem);
-    // A hinge: its shortcut's pieces, turned as the table says.
+    // A hinge: its shortcut's pieces, turned as the table says. A shortcut assembly (named in full): as its pieces join.
     const hinge = HINGES.has(stem);
-    const names = hinge ? [stem] : Array.from({ length: MAX_SHAPES }, (_, k) => `${stem}-f${k + 1}.dat`);
+    const assembly = !hinge && stem.endsWith(".dat");
+    const names = hinge || assembly ? [stem] : Array.from({ length: MAX_SHAPES }, (_, k) => `${stem}-f${k + 1}.dat`);
     const texts = await this.partTexts(names);
     const shapes: ShapePieces[] = [];
     let description = "";
@@ -1679,7 +1687,16 @@ export class Editor {
           .trim();
       shapes.push({ part: name, refs: refsOf(file).map((r) => ({ file: r.file, color: r.color, m: r.m })) });
     }
-    const mechanism = hinge ? (shapes[0] ? hingeMechanism(stem, shapes[0].refs) : null) : mechanismOf(shapes);
+    if (assembly && shapes[0]) await this.readPartInfos(shapes[0].refs.map((r) => r.file));
+    const mechanism = hinge
+      ? shapes[0]
+        ? hingeMechanism(stem, shapes[0].refs)
+        : null
+      : assembly
+        ? shapes[0]
+          ? assemblyMechanism(stem, shapes[0].refs, (f) => this.connectorsFor(f))
+          : null
+        : mechanismOf(shapes);
     // Its pieces drawn (not yet placed), every shape's: for where its handles go (see poseTip) and how long a spring is (poseExtent).
     const pieces = mechanism
       ? [
@@ -3165,31 +3182,45 @@ export class Editor {
 
   /** Library parts' descriptions and pieces, by name, once read (null: not in the library). */
   private readonly partInfos = new Map<string, PartInfo | null>();
-  private readonly readingInfos = new Set<string>();
+  /** The reads, by name: each done once the part and what it's made of are read (kept: done, it costs nothing to wait on). */
+  private readonly infoWaits = new Map<string, Promise<void>>();
 
-  /** Reads the library's `names` (and the parts they're made of) for their connectors; then changed. */
-  private async readPartInfos(names: readonly string[]) {
-    let want = [...new Set(names.map(normaliseName))].filter((n) => !this.partInfos.has(n) && !this.readingInfos.has(n));
-    if (want.length === 0) return;
-    while (want.length > 0) {
-      want.forEach((n) => this.readingInfos.add(n));
-      const texts = await this.partTexts(want).catch(() => new Map<string, string | null>());
-      const next = new Set<string>();
-      for (const n of want) {
-        this.readingInfos.delete(n);
-        const text = texts.get(n) ?? null;
-        if (!text) {
-          this.partInfos.set(n, null);
-          continue;
-        }
-        const refs = refsOf(parseDocument(text, n).files[0]).map((r) => ({ file: r.file, m: r.m }));
-        this.partInfos.set(n, { description: firstLine(text), refs });
-        for (const r of refs) {
-          const k = normaliseName(r.file);
-          if (isPart(k) && !this.partInfos.has(k) && !this.readingInfos.has(k)) next.add(k);
-        }
+  /** Reads the library's `names` (and the parts they're made of) for their connectors; then changed. Done once they're all read. */
+  private readPartInfos(names: readonly string[]): Promise<void> {
+    const waits = new Set<Promise<void>>();
+    const fresh: string[] = [];
+    for (const n of new Set(names.map(normaliseName))) {
+      const wait = this.infoWaits.get(n);
+      if (wait) waits.add(wait);
+      else if (!this.partInfos.has(n)) fresh.push(n);
+    }
+    if (fresh.length > 0) {
+      const read = this.readInfoBatch(fresh);
+      fresh.forEach((n) => this.infoWaits.set(n, read));
+      waits.add(read);
+    }
+    return Promise.all(waits).then(() => undefined);
+  }
+
+  private async readInfoBatch(want: readonly string[]) {
+    const texts = await this.partTexts([...want]).catch(() => new Map<string, string | null>());
+    const next = new Set<string>();
+    for (const n of want) {
+      const text = texts.get(n) ?? null;
+      if (!text) {
+        this.partInfos.set(n, null);
+        continue;
       }
-      want = [...next];
+      const refs = refsOf(parseDocument(text, n).files[0]).map((r) => ({ file: r.file, m: r.m }));
+      this.partInfos.set(n, { description: firstLine(text), refs });
+      for (const r of refs) if (isPart(normaliseName(r.file))) next.add(normaliseName(r.file));
+    }
+    // What they're made of, read here (even if another read has one under way: two reads never wait on each other).
+    const kids = [...next].filter((k) => !this.partInfos.has(k));
+    if (kids.length > 0) {
+      const read = this.readInfoBatch(kids);
+      for (const k of kids) if (!this.infoWaits.has(k)) this.infoWaits.set(k, read);
+      await read;
     }
     this.updatePathHandles();
     this.changed();

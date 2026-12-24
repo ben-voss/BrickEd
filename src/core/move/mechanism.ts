@@ -49,6 +49,12 @@ export interface Mechanism {
   /** Springs that follow several joints, and the joints' values in each of the shapes they are read from. */
   springs: GridSpring[];
   grid: number[][];
+  /**
+   * Its pieces posed at the joints' values (kept within range), where its
+   * joints carry each other (a shortcut assembly's: core/connect/assembly.ts),
+   * in place of each joint posing its own pieces.
+   */
+  pose?: (values: readonly number[]) => { file: string; color: number; m: Mat }[];
 }
 
 /** A one-joint mechanism: the movement, its library shapes (those with a part). */
@@ -191,6 +197,7 @@ export function posedMechanism(
   extent?: YExtent,
 ): { file: string; color: number; m: Mat }[] {
   const v = clampValues(mechanism, values);
+  if (mechanism.pose) return mechanism.pose(v);
   const out = mechanism.refs.map((r) => ({ ...r, m: r.m.slice() }));
   mechanism.joints.forEach(({ movement }, j) => {
     const p = posed(movement, v[j], extent);

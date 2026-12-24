@@ -14,7 +14,7 @@
 import type { Mat } from "../document/Document";
 import { compose, inverse } from "../ldraw/matrix";
 import { placed } from "./connectors";
-import { beyond, turnTo, type Graph } from "./graph";
+import { beyond, turnTo, type Graph, type Link } from "./graph";
 
 export interface Pose {
   name: string;
@@ -64,13 +64,30 @@ export const MINIFIG_POSES: readonly Pose[] = [
  * range.
  */
 export function posed(graph: Graph, nodes: ReadonlySet<number>, angles: Readonly<Record<string, number>>): Map<number, Mat> {
-  const ms = graph.nodes.map((n) => n.m);
-  const moved = new Set<number>();
+  const targets: { link: Link; angle: number }[] = [];
   for (const link of graph.links) {
     if (!nodes.has(link.socket.node) || !nodes.has(link.peg.node)) continue;
+    const name = graph.nodes[link.socket.node].connectors[link.socket.connector].name;
+    const angle = name !== undefined ? angles[name] : undefined;
+    if (angle !== undefined) targets.push({ link, angle });
+  }
+  const { ms, moved } = turnLinks(graph, targets);
+  return new Map([...moved].map((n) => [n, ms[n]]));
+}
+
+/**
+ * Every node's placement with each of `targets`' joints turned to its
+ * angle (kept within its range), in turn, each turning what is on its
+ * child side (so a wrist turns the hand where the shoulder has put it).
+ * Fixed joints, and those that can't turn on their own, are left. Which
+ * nodes moved.
+ */
+export function turnLinks(graph: Graph, targets: readonly { link: Link; angle: number }[]): { ms: Mat[]; moved: Set<number> } {
+  const ms = graph.nodes.map((n) => n.m);
+  const moved = new Set<number>();
+  for (const { link, angle: want } of targets) {
     const socket = graph.nodes[link.socket.node].connectors[link.socket.connector];
-    const want = socket.name !== undefined ? angles[socket.name] : undefined;
-    if (want === undefined || socket.motion.kind === "fixed") continue;
+    if (socket.motion.kind === "fixed") continue;
     const side = beyond(graph, link);
     if (!side) continue;
     const angle = socket.motion.kind === "turn" ? Math.min(socket.motion.max, Math.max(socket.motion.min, want)) : want;
@@ -86,5 +103,5 @@ export function posed(graph: Graph, nodes: ReadonlySet<number>, angles: Readonly
       moved.add(n);
     }
   }
-  return new Map([...moved].map((n) => [n, ms[n]]));
+  return { ms, moved };
 }

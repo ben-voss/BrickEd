@@ -13,6 +13,7 @@ import { BOXES } from "./fakeRender";
 import type { Mat } from "@core/document/Document";
 import { compose, transformPoint } from "@core/ldraw/matrix";
 import { MINIFIG_JOINTS, minifigConnectors } from "@core/connect/minifig";
+import { readPose } from "@core/move/poseFile";
 
 /** Made-up library texts: what the table goes by is the description. */
 const LIBRARY = new Map<string, string>([
@@ -31,6 +32,12 @@ const ARM_HAND = compose(SHOULDER, placeOf("Right Wrist"));
 
 /** A reference line placed by `m`. */
 const line = (m: Mat, file: string) => `1 4 ${m.slice(9).join(" ")} ${m.slice(0, 9).join(" ")} ${file}`;
+// Made-up shortcuts: a torso with its right arm and hand, and two bricks that don't join.
+LIBRARY.set(
+  "sc.dat",
+  ldr("0 Made-up Torso with Arm", "0 Name: sc.dat", line(I, "973.dat"), line(SHOULDER, "3818.dat"), line(ARM_HAND, "3820.dat")),
+);
+LIBRARY.set("bb.dat", ldr("0 Made-up Bricks", "0 Name: bb.dat", line(I, "3001.dat"), line([...I.slice(0, 9), 0, -24, 0], "3001.dat")));
 
 /** A model (`lines`), its library parts read (as the editor reads them in the background). */
 async function model(...lines: string[]): Promise<Harness> {
@@ -261,5 +268,49 @@ describe("minifig poses", () => {
     // A brick that isn't part of a figure: none.
     h.ed.select([h.id(3)]);
     expect(h.ed.selectionProperties()!.poses).toBeNull();
+  });
+});
+
+describe("a shortcut assembly posed in place", () => {
+  /** The model with shortcut `file`, selected and its movement read. */
+  async function shortcut(file: string): Promise<Harness> {
+    const h = await model(line(I, file));
+    h.ed.select([h.id(0)]);
+    for (let k = 0; k < 3; k++) {
+      h.ed.selectionProperties(); // starts reading it
+      await h.settle();
+    }
+    return h;
+  }
+
+  it("its joints are its pieces' that turn; posed, it is a pose subfile counted as the shortcut, its hand going round with its arm", async () => {
+    const h = await shortcut("sc.dat");
+    const movement = h.ed.selectionProperties()!.movement!;
+    expect(movement.joints.map((j) => [j.name, j.value])).toEqual([
+      ["Right Shoulder", 0],
+      ["Right Wrist", 0],
+    ]);
+    expect(movement.shapes).toEqual([{ part: "sc.dat", values: [0, 0] }]);
+    h.ed.setPose(-90, 0);
+    await h.settle();
+    expect(h.refs()[0].file).toBe("sc-pose-1.ldr");
+    expect(h.ed.selectionProperties()!.file).toBe("sc.dat");
+    expect(readPose(h.ed.doc.files.find((f) => f.name === "sc-pose-1.ldr")!)).toEqual({ part: "sc.dat", values: [-90, 0] });
+    const [torso, arm, hand] = h.refs("sc-pose-1.ldr");
+    expectAt(torso.m, I);
+    expect(arm.m).not.toEqual(SHOULDER);
+    expect(arm.m.slice(9)).toEqual(SHOULDER.slice(9).map((v) => expect.closeTo(v, 4)));
+    expectAt(hand.m, compose(arm.m, placeOf("Right Wrist")));
+    expect(h.ed.selectionProperties()!.movement!.joints.map((j) => j.value)).toEqual([-90, 0]);
+    // Back: the shortcut as the library has it.
+    h.ed.setPose(0, 0);
+    await h.settle();
+    expect(h.refs()[0].file).toBe("sc.dat");
+    expect(h.ed.doc.files.map((f) => f.name)).not.toContain("sc-pose-1.ldr");
+  });
+
+  it("pieces that don't join: not movable", async () => {
+    const h = await shortcut("bb.dat");
+    expect(h.ed.selectionProperties()!.movement).toBeNull();
   });
 });
