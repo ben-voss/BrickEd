@@ -74,7 +74,6 @@ const cross = (a: readonly number[], b: readonly number[]): V3 => [
   a[0] * b[1] - a[1] * b[0],
 ];
 const len = (a: readonly number[]) => Math.hypot(a[0], a[1], a[2]);
-const baseName = (file: string) => file.toLowerCase().replace(/-f\d+(\.dat)$/, "$1");
 
 /**
  * The rigid motion taking `a` to `b` (both placements in one space) as a
@@ -154,31 +153,27 @@ export function movementOf(shapes: readonly ShapePieces[]): Movement | null {
   if (first.length < 2 || shapes.some((s) => s.refs.length !== first.length)) return null;
   const moving: MovingPiece[] = [];
   for (let i = 0; i < first.length; i++) {
+    // (A piece named differently in a shape is drawn in each: a spring, 41355-f1 and 41355-f2, or 70450a and 70450b.)
     const files = shapes.map((s) => s.refs[i].file);
-    if (files.some((f) => baseName(f) !== baseName(files[0]))) return null;
     const poses = shapes.map((s) => s.refs[i].m.slice());
     const still = poses.every((m) => m.every((v, k) => Math.abs(v - poses[0][k]) < STILL));
     if (still && files.every((f) => f.toLowerCase() === files[0].toLowerCase())) continue;
     moving.push({ index: i, poses, files });
   }
-  // What drives them: the first piece that moves as a whole (not one drawn in each shape).
-  const driver = moving.find(
-    (p) => p.files.every((f) => f.toLowerCase() === p.files[0].toLowerCase()) && p.poses.some((m, k) => k > 0 && moved(p.poses[0], m)),
-  );
-  if (!driver) return null;
-  // Its way: the screw to the shape it is furthest along in.
-  const screws = driver.poses.map((m) => screw(driver.poses[0], m));
-  const turns = screws.some((s) => s.angle > STILL);
-  const far = screws.reduce((best, s, k) => (measure(s, turns) > measure(screws[best], turns) ? k : best), 0);
-  const way = screws[far].axis;
-  const values = screws.map((s) => {
-    // Signed: the same way as the furthest shape's, or the other.
-    const sign = dot(s.axis, way) < 0 ? -1 : 1;
-    // (Degrees to a hundredth: the library's turns are written to 3 or 4 places, 0.866 for cos 30°.)
-    return turns ? Math.round((sign * s.angle * 18000) / Math.PI) / 100 || 0 : round(sign * s.along);
-  });
-  // One value for each shape: else its pieces move on their own (a laptop's lid and screen), not as one.
-  if (new Set(values).size !== values.length) return null;
+  // What drives them: the first piece that moves as a whole (not one drawn in each shape) with a value of its own
+  // in each shape. None: its pieces move on their own (several joints: see mechanism.ts), not as one.
+  let driven: { values: number[]; turns: boolean } | null = null;
+  for (const p of moving) {
+    if (!p.files.every((f) => f.toLowerCase() === p.files[0].toLowerCase()) || !p.poses.some((m, k) => k > 0 && moved(p.poses[0], m)))
+      continue;
+    const read = valuesOf(p.poses);
+    if (new Set(read.values).size === read.values.length) {
+      driven = read;
+      break;
+    }
+  }
+  if (!driven) return null;
+  const { values, turns } = driven;
   return {
     part: shapes[0].part,
     shapes: shapes.map((s) => s.part),
@@ -191,7 +186,26 @@ export function movementOf(shapes: readonly ShapePieces[]): Movement | null {
   };
 }
 
-const moved = (a: Mat, b: Mat) => a.some((v, k) => Math.abs(v - b[k]) >= STILL);
+/**
+ * A piece's value in each of its places (`poses`): how far it has gone from
+ * the first along the screw to the one it is furthest along in (LDU), or
+ * how far it has turned (degrees) if it turns in any.
+ */
+function valuesOf(poses: readonly Mat[]): { values: number[]; turns: boolean } {
+  const screws = poses.map((m) => screw(poses[0], m));
+  const turns = screws.some((s) => s.angle > STILL);
+  const far = screws.reduce((best, s, k) => (measure(s, turns) > measure(screws[best], turns) ? k : best), 0);
+  const way = screws[far].axis;
+  const values = screws.map((s) => {
+    // Signed: the same way as the furthest shape's, or the other.
+    const sign = dot(s.axis, way) < 0 ? -1 : 1;
+    // (Degrees to a hundredth: the library's turns are written to 3 or 4 places, 0.866 for cos 30°.)
+    return turns ? Math.round((sign * s.angle * 18000) / Math.PI) / 100 || 0 : round(sign * s.along);
+  });
+  return { values, turns };
+}
+
+export const moved = (a: Mat, b: Mat) => a.some((v, k) => Math.abs(v - b[k]) >= STILL);
 const measure = (s: { angle: number; along: number }, turns: boolean) => (turns ? s.angle : Math.abs(s.along));
 const round = (v: number) => Math.round(v * 1e4) / 1e4 || 0;
 
@@ -226,25 +240,47 @@ export function posed(movement: Movement, value: number, extent?: YExtent): { fi
       continue;
     }
     // Drawn in each shape: the first shape's drawing, stretched between where the two shapes' ends are.
-    const base = p.files[0];
-    const [ea, eb, e0] = [extent?.(p.files[lo[1]]), extent?.(p.files[hi[1]]), extent?.(base)];
-    if (!ea || !eb || !e0 || e0.maxY - e0.minY < STILL) {
-      out[p.index] = { ...out[p.index], file: p.files[share < 0.5 ? lo[1] : hi[1]], m: where };
-      continue;
-    }
-    // Its two ends (along its own Y) where each shape has them, each the same share between; in the posed piece's own frame.
-    const end = (m: Mat, y: number) => [m[1] * y + m[9], m[4] * y + m[10], m[7] * y + m[11]];
-    const toWhere = inverse(where);
-    const yIn = (q: readonly number[]) => toWhere[3] * q[0] + toWhere[4] * q[1] + toWhere[5] * q[2] + toWhere[10];
-    const mix = (q: readonly number[], r: readonly number[]) => q.map((x, n) => x + (r[n] - x) * share);
-    const lowY = yIn(mix(end(a, ea.minY), end(b, eb.minY)));
-    const highY = yIn(mix(end(a, ea.maxY), end(b, eb.maxY)));
-    // The first shape's drawing from its own ends to these: scaled along Y, then moved along it.
-    const k = (highY - lowY) / (e0.maxY - e0.minY);
-    const stretch: Mat = [1, 0, 0, 0, k, 0, 0, 0, 1, 0, lowY - k * e0.minY, 0];
-    out[p.index] = { ...out[p.index], file: base, m: compose(where, stretch) };
+    const m = stretched(
+      p.files[0],
+      where,
+      [
+        { m: a, file: p.files[lo[1]], weight: 1 - share },
+        { m: b, file: p.files[hi[1]], weight: share },
+      ],
+      extent,
+    );
+    out[p.index] = m ? { ...out[p.index], file: p.files[0], m } : { ...out[p.index], file: p.files[share < 0.5 ? lo[1] : hi[1]], m: where };
   }
   return out;
+}
+
+/**
+ * A piece drawn in each shape (a spring), placed as `base` (its first
+ * shape's drawing) in the frame `where`, stretched along its own Y so its
+ * ends are where the shapes' (`at`) ends are, weighted. Null if `extent`
+ * doesn't say how far the drawings reach.
+ */
+export function stretched(
+  base: string,
+  where: Mat,
+  at: readonly { m: Mat; file: string; weight: number }[],
+  extent: YExtent | undefined,
+): Mat | null {
+  const e0 = extent?.(base);
+  const ends = at.map((s) => extent?.(s.file));
+  if (!e0 || e0.maxY - e0.minY < STILL || ends.some((e) => !e)) return null;
+  // Its two ends (along its own Y) where each shape has them, weighted; in the posed piece's own frame.
+  const end = (m: Mat, y: number) => [m[1] * y + m[9], m[4] * y + m[10], m[7] * y + m[11]];
+  const toWhere = inverse(where);
+  const yIn = (q: readonly number[]) => toWhere[3] * q[0] + toWhere[4] * q[1] + toWhere[5] * q[2] + toWhere[10];
+  const mix = (y: (e: { minY: number; maxY: number }) => number) =>
+    at.reduce<number[]>((sum, s, k) => end(s.m, y(ends[k]!)).map((v, n) => sum[n] + v * s.weight), [0, 0, 0]);
+  const lowY = yIn(mix((e) => e.minY));
+  const highY = yIn(mix((e) => e.maxY));
+  // The first shape's drawing from its own ends to these: scaled along Y, then moved along it.
+  const k = (highY - lowY) / (e0.maxY - e0.minY);
+  const stretch: Mat = [1, 0, 0, 0, k, 0, 0, 0, 1, 0, lowY - k * e0.minY, 0];
+  return compose(where, stretch);
 }
 
 /** The value a shape has (by part name), or null if it isn't one of the movement's. */

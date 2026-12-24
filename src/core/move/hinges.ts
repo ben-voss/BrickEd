@@ -18,13 +18,17 @@
 import type { Mat } from "../document/Document";
 import { compose } from "../ldraw/matrix";
 import type { Movement } from "./joints";
+import type { Mechanism } from "./mechanism";
 
 type V3 = [number, number, number];
 
 /** How a hinge's piece turns. */
 export interface Hinge {
-  /** The piece that turns (its file, as the shortcut references it). */
+  /** The piece that turns (its file, as the shortcut references it), and which of its copies (from 0) if it has several. */
   piece: string;
+  copy?: number;
+  /** What Properties calls it, for a part with several. */
+  name?: string;
   /** What it turns about: a unit axis and a point on it (LDU, the shortcut's space). */
   axis: V3;
   pivot: V3;
@@ -47,8 +51,36 @@ const TIPPER: Hinge = { piece: "18926.dat", axis: X, pivot: [0, 0, -4], min: -90
 /** A control stick: tilts in its base about X through the origin. */
 const CONTROL_STICK: Hinge = { piece: "4593.dat", axis: X, pivot: ORIGIN, min: -30, max: 30 };
 
-/** The hinges, by shortcut (normalised names). */
-export const HINGES: ReadonlyMap<string, Hinge> = new Map<string, Hinge>([
+const UP: V3 = [0, -1, 0];
+
+/**
+ * A door or window turning about Y through its own origin (where its
+ * hinge edge is), placed at `at` in the shortcut, opening out (about −Y: `up`).
+ */
+const DOOR = (name: string, piece: string, copy: number, at: V3, up: boolean, max = 120): Hinge => ({
+  name,
+  piece,
+  copy,
+  axis: up ? UP : Y,
+  pivot: at,
+  min: 0,
+  max,
+});
+/** A cupboard 2 x 6 x 7: its two doors open out. */
+const CUPBOARD: Hinge[] = [
+  DOOR("Left Door", "2043.dat", 0, [-52, 135, -16], false),
+  DOOR("Right Door", "2043.dat", 1, [52, 135, -16], true),
+];
+/** A Duplo building 6 x 8 x 6 with front windows: its two doors (front) and two windows (back). */
+const DUPLO_FRONT_WINDOWS: Hinge[] = [
+  DOOR("Left Door", "2208.dat", 0, [-134.5, 22, 117], true),
+  DOOR("Right Door", "2208.dat", 1, [134.5, 22, 117], false),
+  DOOR("Left Window", "2206.dat", 0, [-139.5, 85, -117], false),
+  DOOR("Right Window", "2206.dat", 1, [139.5, 85, -117], true),
+];
+
+/** The hinges, by shortcut (normalised names): one joint, or several. */
+export const HINGES: ReadonlyMap<string, Hinge | Hinge[]> = new Map<string, Hinge | Hinge[]>([
   // Hinge 1 x 2: the top tilts about the base's pin, along X at y 10.
   ["3937c01.dat", { piece: "3938.dat", axis: X, pivot: [0, 10, 0], min: -90, max: 90 }],
   ["3149dc01.dat", HINGE_PLATE("314d.dat")],
@@ -84,21 +116,69 @@ export const HINGES: ReadonlyMap<string, Hinge> = new Map<string, Hinge>([
   // Tipper bucket: tips on its hinge plate's clips, along X.
   ["19001.dat", TIPPER],
   ["19001p01.dat", TIPPER],
+  // Several joints, each with a value of its own: doors and windows.
+  ["2042c01.dat", CUPBOARD],
+  ["2042c02.dat", CUPBOARD],
+  ["2042c03.dat", CUPBOARD],
+  ["2207c01.dat", DUPLO_FRONT_WINDOWS],
+  ["2207p01c01.dat", DUPLO_FRONT_WINDOWS],
+  [
+    "2210c01.dat",
+    [
+      DOOR("Door", "2205.dat", 0, [-139.5, 85, -117], false),
+      DOOR("Window", "2206.dat", 0, [139.5, 85, -117], true),
+      DOOR("Right Back Shutter", "2209.dat", 0, [157, 22, -102.5], false),
+      DOOR("Right Front Shutter", "2209.dat", 1, [157, 22, 102.5], true),
+      DOOR("Left Back Shutter", "2209.dat", 2, [-157, 22, -102.5], true),
+      DOOR("Left Front Shutter", "2209.dat", 3, [-157, 22, 102.5], false),
+    ],
+  ],
 ]);
 
 /** The largest step between a hinge's places (degrees): a quarter turn. */
 const STEP = 90;
 
+/** The joints of hinge `part` (its shortcut, normalised) in the table, or none. */
+export function hingesOf(part: string): Hinge[] {
+  const h = HINGES.get(part);
+  return h ? (Array.isArray(h) ? h : [h]) : [];
+}
+
 /**
- * The movement of hinge `part` (its shortcut, normalised), whose pieces are
- * `refs` as the library draws it; null if it isn't a hinge of the table or
- * doesn't have the piece.
+ * The mechanism of hinge `part` (its shortcut, normalised), whose pieces are
+ * `refs` as the library draws it: a joint for each of its table's hinges,
+ * the shortcut itself with each at 0. Null if it isn't a hinge of the table
+ * or lacks one's piece.
  */
-export function hingeMovement(part: string, refs: readonly { file: string; color: number; m: Mat }[]): Movement | null {
-  const hinge = HINGES.get(part);
+export function hingeMechanism(part: string, refs: readonly { file: string; color: number; m: Mat }[]): Mechanism | null {
+  const hinges = hingesOf(part);
+  if (hinges.length === 0) return null;
+  const joints = hinges.map((hinge) => ({ name: hinge.name ?? "Movement", movement: hingeMovement(part, refs, hinge) }));
+  if (joints.some((j) => !j.movement)) return null;
+  return {
+    part,
+    refs: refs.map((r) => ({ file: r.file, color: r.color, m: r.m.slice() })),
+    joints: joints.map((j) => ({ name: j.name, movement: j.movement! })),
+    shapes: [{ part, values: hinges.map(() => 0) }],
+    springs: [],
+    grid: [],
+  };
+}
+
+/**
+ * The movement of one hinge (the first of `part`'s in the table, unless
+ * given), whose pieces are `refs` as the library draws it; null if it isn't
+ * a hinge of the table or doesn't have the piece.
+ */
+export function hingeMovement(
+  part: string,
+  refs: readonly { file: string; color: number; m: Mat }[],
+  hinge: Hinge | undefined = hingesOf(part)[0],
+): Movement | null {
   if (!hinge) return null;
-  const index = refs.findIndex((r) => r.file.toLowerCase().replace(/\\/g, "/") === hinge.piece);
-  if (index < 0) return null;
+  const copies = refs.flatMap((r, i) => (r.file.toLowerCase().replace(/\\/g, "/") === hinge.piece ? [i] : []));
+  const index = copies[hinge.copy ?? 0];
+  if (index === undefined) return null;
   // 0 (the shortcut as drawn), then either way in steps no larger than a quarter turn.
   const values = [0];
   for (const [end, sign] of [

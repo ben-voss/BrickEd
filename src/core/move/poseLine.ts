@@ -6,28 +6,31 @@
 
 import type { ModelFile } from "../document/Document";
 
-/** What a pose subfile's POSE line says: the part it is (its first shape) and its movement's value. */
+/** What a pose subfile's POSE line says: the part it is (its first shape) and each of its joints' values. */
 export interface Pose {
   part: string;
-  value: number;
+  values: number[];
 }
 
 const POSE_LINE = /^\s*0\s+!BRICKED\s+POSE\b(.*)$/i;
 
 /** A POSE line. */
 export function formatPose(pose: Pose): string {
-  return `0 !BRICKED POSE [part=${pose.part}] [value=${tidy(pose.value)}]`;
+  return `0 !BRICKED POSE [part=${pose.part}] [value=${pose.values.map(tidy).join(" ")}]`;
 }
 
-/** A POSE line's pose, or null if the text isn't one (or lacks its part or value). */
+/** A POSE line's pose, or null if the text isn't one (or lacks its part or values: one for each joint, space between). */
 export function parsePose(text: string): Pose | null {
   const m = POSE_LINE.exec(text);
   if (!m) return null;
   const params = new Map<string, string>();
   for (const p of m[1].matchAll(/\[\s*([^=\]\s]+)\s*=\s*([^\]]*)\]/g)) params.set(p[1].toLowerCase(), p[2].trim());
   const part = params.get("part");
-  const value = Number(params.get("value"));
-  return part && params.get("value") !== "" && Number.isFinite(value) ? { part, value } : null;
+  const values = (params.get("value") ?? "")
+    .split(/\s+/)
+    .filter((v) => v !== "")
+    .map(Number);
+  return part && values.length > 0 && values.every(Number.isFinite) ? { part, values } : null;
 }
 
 /** A pose subfile's pose (its first POSE line), or null if the file isn't one. */

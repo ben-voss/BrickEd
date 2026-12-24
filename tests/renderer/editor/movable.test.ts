@@ -26,6 +26,16 @@ const LIBRARY = new Map<string, string>([
   ],
   // A hinge of the table (built here: a base, and a top that turns about X at y 10).
   ["3937c01.dat", ldr("0 Hinge 1 x 2", at(16, 0, 0, 0, "3937.dat"), at(16, 0, 0, 0, "3938.dat"))],
+  // A cupboard of the table: its body, and two doors of one piece (the right turned over).
+  [
+    "2042c01.dat",
+    ldr(
+      "0 Cupboard with Doors",
+      at(16, 0, 0, 0, "2042.dat"),
+      at(16, -52, 135, -16, "2043.dat"),
+      "1 16 52 135 -16 -1 0 0 0 -1 0 0 0 1 2043.dat",
+    ),
+  ],
 ]);
 
 /** A model with the cylinder (as `file`) and a brick, the cylinder selected and its movement read. */
@@ -47,13 +57,10 @@ describe("posing a movable part", () => {
   it("reads its movement from its shapes: a stub is its first shape", async () => {
     const h = await cylinder();
     expect(h.ed.selectionProperties()!.movement).toEqual({
-      unit: "LDU",
-      min: 0,
-      max: 68,
-      value: 0,
+      joints: [{ name: "Movement", unit: "LDU", min: 0, max: 68, value: 0 }],
       shapes: [
-        { part: "x-f1.dat", value: 0 },
-        { part: "x-f2.dat", value: 68 },
+        { part: "x-f1.dat", values: [0] },
+        { part: "x-f2.dat", values: [68] },
       ],
     });
     // A handle on it, its way drawn.
@@ -62,7 +69,7 @@ describe("posing a movable part", () => {
 
   it("a shape placed as it is: its own value", async () => {
     const h = await cylinder("x-f2.dat");
-    expect(h.ed.selectionProperties()!.movement!.value).toBe(68);
+    expect(h.ed.selectionProperties()!.movement!.joints[0].value).toBe(68);
   });
 
   it("between its shapes: a pose subfile; at one, the library's shape and the subfile gone; each one undo step", async () => {
@@ -70,10 +77,10 @@ describe("posing a movable part", () => {
     h.ed.setPose(30);
     await h.settle();
     expect(h.refs()[0].file).toBe("x-pose-1.ldr");
-    expect(readPose(h.ed.doc.files.find((f) => f.name === "x-pose-1.ldr")!)).toEqual({ part: "x-f1.dat", value: 30 });
+    expect(readPose(h.ed.doc.files.find((f) => f.name === "x-pose-1.ldr")!)).toEqual({ part: "x-f1.dat", values: [30] });
     expect(rodY(h)).toBe(-150);
     expect(h.ed.history.undoLabel).toBe("Move Pieces");
-    expect(h.ed.selectionProperties()!.movement!.value).toBe(30);
+    expect(h.ed.selectionProperties()!.movement!.joints[0].value).toBe(30);
     expect(h.ed.selectionProperties()!.file).toBe("x-f1.dat");
 
     h.ed.setPose(50);
@@ -123,8 +130,9 @@ describe("posing a movable part", () => {
   it("a hinge from the table: turned about its pin, a pose subfile counted as the hinge", async () => {
     const h = await cylinder("3937c01.dat");
     const movement = h.ed.selectionProperties()!.movement!;
-    expect([movement.unit, movement.min, movement.max, movement.value]).toEqual(["deg", -90, 90, 0]);
-    expect(movement.shapes).toEqual([{ part: "3937c01.dat", value: 0 }]);
+    const joint = movement.joints[0];
+    expect([joint.unit, joint.min, joint.max, joint.value]).toEqual(["deg", -90, 90, 0]);
+    expect(movement.shapes).toEqual([{ part: "3937c01.dat", values: [0] }]);
     h.ed.setPose(45);
     await h.settle();
     expect(h.refs()[0].file).toBe("3937c01-pose-1.ldr");
@@ -135,6 +143,27 @@ describe("posing a movable part", () => {
     h.ed.setPose(0);
     await h.settle();
     expect(h.refs()[0].file).toBe("3937c01.dat");
+    expect(poseFiles(h)).toEqual([]);
+  });
+
+  it("a part with several joints: each posed on its own, one pose subfile; a shape's button puts them all back", async () => {
+    const h = await cylinder("2042c01.dat");
+    const movement = h.ed.selectionProperties()!.movement!;
+    expect(movement.joints.map((j) => [j.name, j.min, j.max, j.value])).toEqual([
+      ["Left Door", 0, 120, 0],
+      ["Right Door", 0, 120, 0],
+    ]);
+    h.ed.setPose(90, 1);
+    await h.settle();
+    expect(h.refs()[0].file).toBe("2042c01-pose-1.ldr");
+    h.ed.setPose(30, 0);
+    await h.settle();
+    expect(poseFiles(h)).toEqual(["2042c01-pose-1.ldr"]);
+    expect(readPose(h.ed.doc.files.find((f) => f.name === "2042c01-pose-1.ldr")!)).toEqual({ part: "2042c01.dat", values: [30, 90] });
+    expect(h.ed.selectionProperties()!.movement!.joints.map((j) => j.value)).toEqual([30, 90]);
+    h.ed.setPoseShape("2042c01.dat");
+    await h.settle();
+    expect(h.refs()[0].file).toBe("2042c01.dat");
     expect(poseFiles(h)).toEqual([]);
   });
 

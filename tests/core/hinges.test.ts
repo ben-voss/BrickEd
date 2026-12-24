@@ -7,7 +7,8 @@ import { LibraryService } from "../../src/main/library/LibraryService";
 import { parseDocument } from "@core/document/io";
 import { refsOf, type Mat } from "@core/document/Document";
 import { transformPoint } from "@core/ldraw/matrix";
-import { HINGES, hingeMovement, turn } from "@core/move/hinges";
+import { HINGES, hingeMechanism, hingeMovement, turn } from "@core/move/hinges";
+import { posedMechanism, shapeAtValues, singleJoint } from "@core/move/mechanism";
 import { posed, shapeAt } from "@core/move/joints";
 import { posedPart } from "@core/move/poseFile";
 import { testLibraryDir } from "../../build/devPaths.ts";
@@ -46,7 +47,7 @@ describe("a hinge's movement, from the table", () => {
     expect(m.moving.map((p) => p.index)).toEqual([1]);
     expect(shapeAt(m, 0)).toBe("3937c01.dat");
     expect(shapeAt(m, 90)).toBeNull();
-    expect(posedPart(m, 90)).toEqual({ shape: null, value: 90 });
+    expect(posedPart(singleJoint(m), [90])).toEqual({ shape: null, values: [90] });
   });
 
   it("posed: the top turned about its pin, the base where it was", () => {
@@ -84,6 +85,31 @@ describe("a hinge's movement, from the table", () => {
   });
 });
 
+describe("a part with several hinges", () => {
+  // A made-up cupboard: its body, and two doors of the same piece (the right one turned over), as 2042c01's table entry has them.
+  const turned: Mat = [-1, 0, 0, 0, -1, 0, 0, 0, 1, 52, 135, -16];
+  const CUPBOARD = [
+    { file: "2042.dat", color: 16, m: I },
+    { file: "2043.dat", color: 16, m: [...I.slice(0, 9), -52, 135, -16] },
+    { file: "2043.dat", color: 16, m: turned },
+  ];
+
+  it("a joint for each door, each turning its own copy of the piece about its own edge", () => {
+    const m = hingeMechanism("2042c01.dat", CUPBOARD)!;
+    expect(m.joints.map((j) => j.name)).toEqual(["Left Door", "Right Door"]);
+    expect(m.joints.map((j) => j.movement.moving[0].index)).toEqual([1, 2]);
+    expect(m.shapes).toEqual([{ part: "2042c01.dat", values: [0, 0] }]);
+    expect(shapeAtValues(m, [0, 0])).toBe("2042c01.dat");
+    expect(shapeAtValues(m, [0, 30])).toBeNull();
+    // Only the right door open: the left as drawn.
+    const [body, left, right] = posedMechanism(m, [0, 90]);
+    expect(body.m).toEqual(I);
+    expect(left.m).toEqual(CUPBOARD[1].m);
+    close(transformPoint(right.m, [0, 0, 0]), [52, 135, -16]); // its hinge edge stays
+    close(transformPoint(right.m, [45, 0, 0]), [52, 135, -61]); // its far edge comes out (−Z)
+  });
+});
+
 describe("the table's hinges in the library", () => {
   it("each shortcut has the piece its entry turns", async () => {
     const s = new LibraryService(testLibraryDir);
@@ -94,7 +120,7 @@ describe("the table's hinges in the library", () => {
       const text = got[name]?.text;
       expect(text, name).toBeTruthy();
       const refs = refsOf(parseDocument(text!, name).files[0]).map((x) => ({ file: x.file, color: x.color, m: x.m }));
-      expect(hingeMovement(name, refs), name).not.toBeNull();
+      expect(hingeMechanism(name, refs), name).not.toBeNull();
     }
   });
 });

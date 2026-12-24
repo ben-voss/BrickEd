@@ -99,7 +99,7 @@ test("a pneumatic cylinder's rod is dragged by its handle along its way, one und
   await editor(page, `e.viewer.frameModel()`);
   // One handle, on the rod; its way drawn from the rod in to the rod out.
   await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(0)`)).not.toBeNull();
-  const way = (await editor(page, `e.poseHandle.points.map((p) => [p.x, p.y, p.z])`)) as number[][];
+  const way = (await editor(page, `e.poseHandle.joints[0].points.map((p) => [p.x, p.y, p.z])`)) as number[][];
   const onScreen = (p: number[]) =>
     editor(page, `e.viewer.modelPointOnScreen(${p.join(", ")})`) as Promise<{ clientX: number; clientY: number }>;
   const drag = async (to: { clientX: number; clientY: number }) => {
@@ -151,6 +151,28 @@ test("a hinge turns from Properties, and Reset puts it back as the library has i
   await panel.getByTestId("movement-shape-0").click();
   await expect(panel.getByTestId("movement-shape-0")).toHaveText("Reset");
   await expect.poll(() => selectedFile(page)).toBe("3937c01.dat");
+  expect(await poseFiles(page)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a cupboard's two doors each open from Properties, into one pose subfile; Reset shuts both", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("2042c01.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  const panel = page.locator(".properties");
+  await expect(panel.getByTestId("movement")).toContainText("Left Door");
+  await expect(panel.getByTestId("movement")).toContainText("Right Door");
+  const right = panel.getByTestId("movement-value-1");
+  await right.fill("90");
+  await right.press("Enter");
+  await expect.poll(() => selectedFile(page)).toBe("2042c01-pose-1.ldr");
+  const left = panel.getByTestId("movement-value");
+  await left.fill("30");
+  await left.press("Enter");
+  await expect.poll(() => poseFiles(page)).toEqual(["2042c01-pose-1.ldr"]);
+  await expect.poll(() => editor(page, `e.selectionProperties().movement.joints.map((j) => j.value)`)).toEqual([30, 90]);
+  await panel.getByTestId("movement-shape-0_0").click();
+  await expect.poll(() => selectedFile(page)).toBe("2042c01.dat");
   expect(await poseFiles(page)).toEqual([]);
   expect(errors).toEqual([]);
 });

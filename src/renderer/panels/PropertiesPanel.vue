@@ -53,6 +53,11 @@ const where = computed(() => {
 
 const flex = computed(() => sel.value?.flex ?? null);
 const movement = computed(() => sel.value?.movement ?? null);
+/** A shape's values, as its button's tip says them ("68 LDU"; "0 LDU, 90 degrees"). */
+function shapeValues(values: readonly number[]): string {
+  const joints = movement.value?.joints ?? [];
+  return values.map((v, j) => `${v} ${joints[j]?.unit === "deg" ? "degrees" : "LDU"}`).join(", ");
+}
 /** A shape's button: what its description says it is ("Extended"; "Up Position" from "Complete - Up Position"), else its part number. */
 function shapeLabel(part: string): string {
   const said = /\(([^()]+)\)\s*$/.exec(library.describe(part) ?? "");
@@ -237,39 +242,42 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
           </template>
         </div>
         <div v-if="movement" class="movement" data-testid="movement">
-          <h3 :title="`How far its pieces have moved from its first shape (${movement.unit === 'deg' ? 'a turn' : 'a slide'})`">
-            Movement <span class="unit">{{ movement.unit === "deg" ? "degrees" : "LDU" }}</span>
-          </h3>
-          <div class="row">
-            <input
-              class="slider"
-              type="range"
-              aria-label="Movement"
-              data-testid="movement-slider"
-              :min="movement.min"
-              :max="movement.max"
-              :step="0.5"
-              :value="movement.value"
-              @input="store.editor?.previewPose(Number(($event.target as HTMLInputElement).value))"
-              @change="store.editor?.endPose(true)"
-            />
-            <NumberField
-              class="amount"
-              :value="movement.value"
-              :step="1"
-              label="Movement"
-              data-testid="movement-value"
-              @commit="(v) => store.editor?.setPose(v)"
-            />
-          </div>
+          <template v-for="(joint, j) in movement.joints" :key="j">
+            <h3 :title="`How far its pieces have moved from its first shape (${joint.unit === 'deg' ? 'a turn' : 'a slide'})`">
+              {{ movement.joints.length > 1 ? joint.name : "Movement" }}
+              <span class="unit">{{ joint.unit === "deg" ? "degrees" : "LDU" }}</span>
+            </h3>
+            <div class="row">
+              <input
+                class="slider"
+                type="range"
+                :aria-label="movement.joints.length > 1 ? joint.name : 'Movement'"
+                :data-testid="j === 0 ? 'movement-slider' : `movement-slider-${j}`"
+                :min="joint.min"
+                :max="joint.max"
+                :step="0.5"
+                :value="joint.value"
+                @input="store.editor?.previewPose(Number(($event.target as HTMLInputElement).value), j)"
+                @change="store.editor?.endPose(true)"
+              />
+              <NumberField
+                class="amount"
+                :value="joint.value"
+                :step="1"
+                :label="movement.joints.length > 1 ? joint.name : 'Movement'"
+                :data-testid="j === 0 ? 'movement-value' : `movement-value-${j}`"
+                @commit="(v) => store.editor?.setPose(v, j)"
+              />
+            </div>
+          </template>
           <div class="shapes">
             <button
               v-for="s in movement.shapes"
               :key="s.part"
-              :class="{ on: Math.abs(s.value - movement.value) < 0.005 }"
-              :data-testid="`movement-shape-${s.value}`"
-              :title="`As the library has it: ${s.part} (${s.value} ${movement.unit === 'deg' ? 'degrees' : 'LDU'})`"
-              @click="store.editor?.setPose(s.value)"
+              :class="{ on: s.values.every((v, j) => Math.abs(v - movement!.joints[j].value) < 0.005) }"
+              :data-testid="`movement-shape-${s.values.join('_')}`"
+              :title="`As the library has it: ${s.part} (${shapeValues(s.values)})`"
+              @click="store.editor?.setPoseShape(s.part)"
             >
               {{ movement.shapes.length === 1 ? "Reset" : shapeLabel(s.part) }}
             </button>

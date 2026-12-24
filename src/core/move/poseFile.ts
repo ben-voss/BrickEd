@@ -12,37 +12,44 @@
  *   0 Name: 2793c01-pose-1.ldr
  *   0 Author: BrickEd
  *   0 !KEYWORDS movable
- *   0 !BRICKED POSE [part=2793c01-f1.dat] [value=34]
+ *   0 !BRICKED POSE [part=2793c01-f1.dat] [value=34]   (a value for each joint: [value=34 90])
  *   0 // (comment lines)
  *   1 16 …   (the part's pieces, posed: made again whenever the pose changes)
  *
  * Other programs draw the pieces; BrickEd reads the POSE line, counts the
- * subfile as its part and poses it again from its value. A pose that is one
+ * subfile as its part and poses it again from its values (one for each joint). A pose that is one
  * of the library's shapes is that shape's part (see posedPart), not a subfile.
  */
 
 import { newRefId, type DocLine, type ModelFile, type PartRef } from "../document/Document";
 import { normaliseName } from "../ldraw/parse";
-import { posed, shapeAt, type Movement, type YExtent } from "./joints";
+import type { YExtent } from "./joints";
+import { clampValues, posedMechanism, shapeAtValues, type Mechanism } from "./mechanism";
 import { formatPose, parsePose, readPose, tidy } from "./poseLine";
 
 export { isPoseFile, readPose, type Pose } from "./poseLine";
 
 /**
- * The part a reference shows `movement` at `value` as (kept within its
- * range): the library's shape when the value is one of the shapes' (`shape`
- * set), else a pose subfile is needed (`value` the one it would have).
+ * The part a reference shows `mechanism` at `values` as (each kept within
+ * its joint's range): the library's shape when they are one of the shapes'
+ * (`shape` set), else a pose subfile is needed (`values` the ones it would have).
  */
-export function posedPart(movement: Movement, value: number): { shape: string | null; value: number } {
-  const v = Math.max(movement.min, Math.min(movement.max, value));
-  return { shape: shapeAt(movement, v), value: v };
+export function posedPart(mechanism: Mechanism, values: readonly number[]): { shape: string | null; values: number[] } {
+  const v = clampValues(mechanism, values);
+  return { shape: shapeAtValues(mechanism, v), values: v };
 }
 
 /**
- * A new pose subfile named `name` for `movement` at `value` (kept within its
- * range), with `description` (the part's) as its first line.
+ * A new pose subfile named `name` for `mechanism` at `values` (each kept
+ * within its joint's range), with `description` (the part's) as its first line.
  */
-export function newPoseFile(movement: Movement, name: string, value: number, description: string, extent?: YExtent): ModelFile {
+export function newPoseFile(
+  mechanism: Mechanism,
+  name: string,
+  values: readonly number[],
+  description: string,
+  extent?: YExtent,
+): ModelFile {
   const raw = (text: string): DocLine => ({ kind: "raw", text });
   const header: ModelFile = {
     name,
@@ -53,22 +60,23 @@ export function newPoseFile(movement: Movement, name: string, value: number, des
       raw(`0 Name: ${name}`),
       raw("0 Author: BrickEd"),
       raw("0 !KEYWORDS movable"),
-      raw(formatPose({ part: movement.part, value })),
+      raw(formatPose({ part: mechanism.part, values: clampValues(mechanism, values) })),
     ],
     noFile: null,
   };
-  return { ...header, lines: reposed(header, movement, value, extent) };
+  return { ...header, lines: reposed(header, mechanism, values, extent) };
 }
 
 /**
- * A pose subfile's lines posed again at `value` (kept within the movement's
- * range): its lines up to its POSE line kept (that saying the new value),
- * then a note and the pieces made again (whatever followed the POSE line). Its lines as they are if it isn't a pose subfile.
+ * A pose subfile's lines posed again at `values` (each kept within its
+ * joint's range): its lines up to its POSE line kept (that saying the new
+ * values), then a note and the pieces made again (whatever followed the POSE
+ * line). Its lines as they are if it isn't a pose subfile.
  */
-export function reposed(file: ModelFile, movement: Movement, value: number, extent?: YExtent): DocLine[] {
+export function reposed(file: ModelFile, mechanism: Mechanism, values: readonly number[], extent?: YExtent): DocLine[] {
   const pose = readPose(file);
   if (!pose) return file.lines.slice();
-  const v = Math.max(movement.min, Math.min(movement.max, value));
+  const v = clampValues(mechanism, values);
   const out: DocLine[] = [];
   // The header: every line up to the POSE line (it saying the new value); after it, all is generated.
   for (const line of file.lines) {
@@ -77,16 +85,19 @@ export function reposed(file: ModelFile, movement: Movement, value: number, exte
       out.push(line);
       continue;
     }
-    out.push({ kind: "raw", text: formatPose({ part: pose.part, value: v }) });
+    out.push({ kind: "raw", text: formatPose({ part: pose.part, values: v }) });
     break;
   }
-  const unit = movement.unit === "deg" ? "°" : " LDU";
   out.push(
     { kind: "raw", text: "0 // The pieces below are generated from the POSE line above: made again" },
     { kind: "raw", text: "0 // whenever the pose changes, so any changes made here are lost." },
-    { kind: "raw", text: `0 // BrickEd: posed at ${tidy(v)}${unit} (from ${tidy(movement.min)} to ${tidy(movement.max)}).` },
   );
-  for (const r of posed(movement, v, extent)) {
+  mechanism.joints.forEach(({ name, movement }, j) => {
+    const unit = movement.unit === "deg" ? "°" : " LDU";
+    const what = mechanism.joints.length > 1 ? `${name} at` : "posed at";
+    out.push({ kind: "raw", text: `0 // BrickEd: ${what} ${tidy(v[j])}${unit} (from ${tidy(movement.min)} to ${tidy(movement.max)}).` });
+  });
+  for (const r of posedMechanism(mechanism, v, extent)) {
     const ref: PartRef = { kind: "ref", id: newRefId(), color: r.color, m: r.m.map(tidy), file: r.file, raw: null };
     out.push(ref);
   }
