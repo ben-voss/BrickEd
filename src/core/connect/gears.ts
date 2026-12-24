@@ -34,6 +34,8 @@
 
 import type { Port } from "../ldraw/ports";
 import { gearSpec, type GearKind } from "../parts/config";
+import type { Mat } from "../document/Document";
+import { mirrors } from "./connectors";
 import { apart, sides, socketOf, turningOn, type Graph, type Link } from "./graph";
 
 type V3 = [number, number, number];
@@ -83,6 +85,8 @@ export interface PlacedGear {
   radius: number;
   centre: V3;
   axis: V3;
+  /** A worm's thread: 1 right-handed (as every worm in the library is drawn), −1 placed mirrored. */
+  hand?: 1 | -1;
 }
 
 /** `shape` placed by `m` (a part's placement), as node `node`. */
@@ -98,6 +102,7 @@ export function placeGear(node: number, shape: GearShape, m: readonly number[]):
     radius: shape.radius,
     centre: [m[9], m[10], m[11]],
     axis: [a[0] / l, a[1] / l, a[2] / l],
+    ...(shape.kind === "worm" && mirrors(m as Mat) ? { hand: -1 as const } : {}),
   };
 }
 
@@ -182,12 +187,13 @@ function driven(a: PlacedGear, axis: V3, factor: number, b: PlacedGear, mesh: Me
     return { axis: b.axis, factor: (-factor * a.radius * sb) / (b.radius * sa) };
   }
   if (mesh.worm === "b") return null;
-  // A tooth a turn, pushed along the worm's axis (a right-handed screw) where it meets the gear.
+  // A tooth a turn. A right-handed thread turned about its axis goes back along it where it
+  // meets the gear (as a screw turned clockwise, seen from its head, goes in): the tooth with it.
   const [qw, qg] = nearest(a.centre, a.axis, b.centre, b.axis);
   const u = sub(qw, qg);
   const l = len(u) || 1;
   const way = dot(axis, cross(b.axis, [u[0] / l, u[1] / l, u[2] / l]));
-  return { axis: b.axis, factor: (factor * way) / b.teeth };
+  return { axis: b.axis, factor: (-factor * way * (a.hand ?? 1)) / b.teeth };
 }
 
 /** Whether a gear spins about the line through `at` along `axis` (unit). */

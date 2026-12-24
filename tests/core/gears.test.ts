@@ -134,7 +134,7 @@ describe("gears", () => {
     expect(Math.abs(t[0].factor)).toBeCloseTo(12 / 20);
   });
 
-  it("a worm turns a gear a tooth a turn; the gear can't turn the worm", () => {
+  it("a worm turns a gear a tooth a turn, the way its thread winds; the gear can't turn the worm", () => {
     // The gear on the bearing's axle as a worm (radius 10, its axle along Y); a 24 tooth gear across it, on its own, its axle along Z, 40 away.
     const { graph, gears, bearing } = train([8, 16], [0, 40]);
     const nodes = [...graph.nodes, { id: 99, m: I, connectors: [] }];
@@ -145,6 +145,13 @@ describe("gears", () => {
     expect(t[0].nodes).toEqual(new Set([nodes.length - 1]));
     expect(Math.abs(t[0].factor)).toBeCloseTo(1 / 24);
     expect(t[0].axis).toEqual([0, 0, 1]);
+    // Which way: a right-handed thread turned about its axis goes back along it where it meets the wheel
+    // (here at its −X side, moving along +Z × −X = −Y when the wheel turns forward about +Z).
+    const along = socketOf({ ...graph, nodes }, bearing(0)).m[4];
+    expect(Math.sign(t[0].factor)).toBe(Math.sign(along));
+    // Placed mirrored, a worm's thread is left-handed: the other way.
+    const left = gearTrain({ ...graph, nodes }, [{ ...worm, hand: -1 as const }, wheel], bearing(0))!;
+    expect(left[0].factor).toBeCloseTo(-t[0].factor);
     // A gear turning a worm: jams. (The 16 tooth gear on the second bearing's axle, radius 20; a worm on its own across it, 30 away.)
     const driver = gears[1];
     const free = placed(nodes.length - 1, 1, [driver.centre[0] + 30, driver.centre[1], 0], [0, 0, 1], "worm", 10);
