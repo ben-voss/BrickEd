@@ -195,6 +195,12 @@ const JOINT_SAMPLES = 72;
 const JOINT_STEP = 15;
 /** How near (LDU) a part's connector must come to one it fits, or the pointer to that one, for joint snapping. */
 const JOINT_REACH = 24;
+/**
+ * How far from the pointer a joint of the part under it may be, for a part
+ * dropped or dragged onto it (legs dropped on a torso's chest go on its
+ * waist): first, before any nearer part's.
+ */
+const OVER_REACH = 48;
 /** A stud's height, LDU. */
 const STUD_HEIGHT = 4;
 
@@ -1410,17 +1416,17 @@ export class Editor {
 
   /**
    * The selection and what goes with it when it moves: what hangs off it by
-   * its joints (an arm's hand, a torso's figure) and, with `stack`, what is
-   * stacked on it (see stackedOn), by id.
+   * its joints (an arm's hand, a torso's figure) and, with `stack`, all it
+   * is joined to and what is stacked on that (see connectedTo), by id.
    */
   private carried(stack: boolean): Set<number> {
     const graph = connect(this.jointNodes());
     const ids = this.withHangers(graph, new Set(this.selectedRefs().map((r) => r.id)));
-    if (stack) for (const id of this.stackedOn(graph, ids)) ids.add(id);
+    if (stack) for (const id of this.connectedTo(graph, ids)) ids.add(id);
     return ids;
   }
 
-  /** Adds what goes with the selection when it moves with ⇧ held to it: what hangs off it, and what is stacked on it (C). */
+  /** Adds what goes with the selection when it moves with ⇧ held to it: all it is joined to, and what is stacked on that (C). */
   selectConnected() {
     if (this.selectedRefs().length === 0) return;
     this.select(this.carried(true), "add");
@@ -1627,7 +1633,7 @@ export class Editor {
       edit.op = null;
       edit.value = 0;
       edit.shownPivot = edit.pivot.clone();
-      edit.stacked ??= this.stackedOn(edit.graph, edit.base);
+      edit.stacked ??= this.connectedTo(edit.graph, edit.base);
       const first = edit.refs[0].id;
       Object.assign(edit, this.gizmoMoving(stack ? new Set([...edit.base, ...edit.stacked]) : edit.base, first));
       void this.afterEdit();
@@ -3270,7 +3276,7 @@ export class Editor {
     edit.op = null;
     edit.moved = IDENTITY.slice();
     edit.shownPivot = edit.pivot.clone();
-    edit.stacked ??= this.stackedOn(edit.graph, edit.base);
+    edit.stacked ??= this.connectedTo(edit.graph, edit.base);
     const moving = stack ? new Set([...edit.base, ...edit.stacked]) : edit.base;
     Object.assign(edit, this.dragging(edit.graph, moving));
     void this.afterEdit();
@@ -3283,6 +3289,20 @@ export class Editor {
    */
   private stackedOn(graph: Graph, ids: ReadonlySet<number>): Set<number> {
     return stackedOn(this.stackables(), ids, this.joinedIn(graph));
+  }
+
+  /**
+   * What ⇧ brings with the parts `ids` (by id, those not among them): every
+   * part joined to them, either side of a joint (hips: the whole figure, its
+   * torso too), and what is stacked on any of those.
+   */
+  private connectedTo(graph: Graph, ids: ReadonlySet<number>): Set<number> {
+    const joined = this.joinedIn(graph);
+    const all = new Set(ids);
+    for (const id of ids) for (const j of joined(id)) all.add(j);
+    for (const id of this.stackedOn(graph, all)) all.add(id);
+    for (const id of ids) all.delete(id);
+    return all;
   }
 
   /** The edited file's parts as stackables (core/connect/stacking.ts: their studs and underside sockets, model space), but `skip`'s. */
@@ -3339,7 +3359,8 @@ export class Editor {
         if (!edit.joinedBlockers.has(joined)) edit.joinedBlockers.set(joined, this.movingBlocker(edit.moving, joined));
         return !edit.joinedBlockers.get(joined)?.(m);
       };
-      const snapped = this.jointSnap(edit.joints.mine, edit.joints.theirs, moved ?? edit.moved, near, true, accept);
+      const over = pick ? childInContext(pick.key, this.context) : null;
+      const snapped = this.jointSnap(edit.joints.mine, edit.joints.theirs, moved ?? edit.moved, near, true, accept, over);
       if (snapped) return this.previewDrag(edit, snapped);
     }
     if (moved) this.previewDrag(edit, moved);
@@ -3538,7 +3559,8 @@ export class Editor {
    * of them meets one of `theirs` it fits: the pair nearest each other, or
    * whose connector is nearest `near` (the pointer, on a part), within
    * JOINT_REACH, of those `accept` lets be (given the move and the part
-   * joined). It keeps its angle about the joint (`keep`), in the joint's
+   * joined). The part under the pointer (`over`, by id) comes first, its
+   * joints within OVER_REACH of the pointer. It keeps its angle about the joint (`keep`), in the joint's
    * steps; else (a part just added, or a fixed joint) it goes in as the
    * table has it. Null if none.
    */
@@ -3549,8 +3571,9 @@ export class Editor {
     near: readonly number[] | null,
     keep: boolean,
     accept?: (moved: Mat, joined: number) => boolean,
+    over: number | null = null,
   ): Mat | null {
-    const pairs: { a: Joinable; b: Joinable; id: number; d: number }[] = [];
+    const pairs: { a: Joinable; b: Joinable; id: number; d: number; first: boolean }[] = [];
     const origin = (m: Mat) => [m[9], m[10], m[11]];
     const dist = (p: readonly number[], q: readonly number[]) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
     for (const c of mine) {
@@ -3558,10 +3581,11 @@ export class Editor {
       for (const { c: b, id } of theirs) {
         if (a.kind !== b.kind || a.role === b.role) continue;
         const d = Math.min(dist(origin(a.m), origin(b.m)), near ? dist(near, origin(b.m)) : Infinity);
-        if (d <= JOINT_REACH) pairs.push({ a, b, id, d });
+        const first = id === over && !!near && dist(near, origin(b.m)) <= OVER_REACH;
+        if (first || d <= JOINT_REACH) pairs.push({ a, b, id, d, first });
       }
     }
-    pairs.sort((x, y) => x.d - y.d);
+    pairs.sort((x, y) => Number(y.first) - Number(x.first) || x.d - y.d);
     for (const { a, b, id } of pairs) {
       const socket = a.role === "socket" ? a : b;
       const peg = a.role === "socket" ? b : a;
@@ -4001,7 +4025,8 @@ export class Editor {
     const { theirs } = this.jointCandidates(connect(this.jointNodes()), new Set());
     const hit = this.viewer.pick(clientX, clientY);
     const near = hit ? transformPoint(inverse(ctx.m), hit.point.toArray()) : null;
-    m = this.jointSnap(this.connectorsFor(part), theirs, m, near, false) ?? m;
+    const over = hit ? childInContext(hit.key, this.context) : null;
+    m = this.jointSnap(this.connectorsFor(part), theirs, m, near, false, undefined, over) ?? m;
     // A flexible part goes in as a path of its own (see core/flex), straight, as the library's part is.
     const description = this.viewer.partDescription(part) ?? "";
     const kind = flexKindOf(part, description);

@@ -72,13 +72,13 @@ const stats = computed(() => {
       <h3>Keys</h3>
       <p class="keys">
         <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> move along the nearest axis · <kbd>PgUp</kbd><kbd>PgDn</kbd> up and down ·
-        <kbd>R</kbd>/<kbd>E</kbd> turn · <kbd>T</kbd>/<kbd>Y</kbd> tilt · with <kbd>⇧</kbd>: what is stacked on it too · with <kbd>⌥</kbd>:
+        <kbd>R</kbd>/<kbd>E</kbd> turn · <kbd>T</kbd>/<kbd>Y</kbd> tilt · with <kbd>⇧</kbd>: all that is connected too · with <kbd>⌥</kbd>:
         an LDU or a degree · <kbd>C</kbd> select connected · <kbd>G</kbd> snap to grid · <kbd>H</kbd>/<kbd>⇧H</kbd>/<kbd>⌥H</kbd> hide, hide
         others, show all · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> grid size · <kbd>Del</kbd> delete · <kbd>Esc</kbd> deselect ·
         <kbd>F</kbd>/<kbd>⇧F</kbd> frame selection, model · <kbd>O</kbd> orthographic · <kbd>[</kbd><kbd>]</kbd> step · <kbd>P</kbd>/<kbd
           >⌥P</kbd
         >
-        pick, clear pivot · drag a selected part: move it (<kbd>⇧</kbd>: with what is stacked on it) · double-click: orbit around that point
+        pick, clear pivot · drag a selected part: move it (<kbd>⇧</kbd>: with all that is connected) · double-click: orbit around that point
         · <kbd>⇧</kbd>-drag: box select (rightwards: inside; leftwards: touching; with <kbd>⌥</kbd>: deselect) · right-drag: pan
       </p>
     </template>

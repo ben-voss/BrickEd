@@ -51,7 +51,7 @@ async function model(...lines: string[]): Promise<Harness> {
 
 type DragListener = {
   start(point: Vector3, ray: LdrawRay, key: string): void;
-  drag(ray: LdrawRay, free: boolean): void;
+  drag(ray: LdrawRay, free: boolean, stack?: boolean): void;
   end(commit: boolean): void;
 };
 const dragger = (h: Harness) => (h.viewer as unknown as { partDragListener: DragListener }).partDragListener;
@@ -71,6 +71,21 @@ describe("joint snapping", () => {
     h.viewer.pickResult = { key: String(arm.id), point: new Vector3(...transformPoint(ARM_HAND, [0, 0, 0])) };
     await h.ed.addPartAt("3820.dat", 4, 500, 300);
     expectAt(h.refs()[2].m, ARM_HAND);
+  });
+
+  it("dropped anywhere on the part with the joint (past the usual reach), it goes in; on a part beside it, not", async () => {
+    const h = await model(line(I, "973.dat"), line([...I.slice(0, 9), 60, 0, 0], "3001.dat"));
+    h.viewer.planePoint = new Vector3(200, 0, 0);
+    // On the torso's far side, 32 LDU from its right shoulder (the reach is 24): the torso is under the pointer.
+    h.viewer.pickResult = { key: String(h.id(0)), point: new Vector3(10, 28, 0) };
+    await h.ed.addPartAt("3818.dat", 4, 500, 300);
+    expectAt(h.refs()[2].m, SHOULDER);
+    h.ed.undo();
+    await h.settle();
+    // The same distance away, on the brick: not into the torso's shoulder.
+    h.viewer.pickResult = { key: String(h.id(1)), point: new Vector3(10, 28, 0) };
+    await h.ed.addPartAt("3818.dat", 4, 500, 300);
+    expect(h.refs()[2].m.slice(9)).not.toEqual(SHOULDER.slice(9));
   });
 
   it("dropped away from any joint, or by one it doesn't fit: where it lands", async () => {
@@ -99,6 +114,41 @@ describe("joint snapping", () => {
     d.end(true);
     await h.settle();
     expect(h.ed.history.undoLabel).toBe("Move");
+  });
+
+  it("a hand ⇧-dragged takes the whole figure it is joined to (torso and arm too), the brick beside it stays; a key move with ⇧ too", async () => {
+    const h = await model(
+      line(I, "973.dat"),
+      line(SHOULDER, "3818.dat"),
+      line(ARM_HAND, "3820.dat"),
+      line([...I.slice(0, 9), 0, 200, 0], "3001.dat"),
+    );
+    const was = h.refs().map((r) => r.m.slice(9));
+    const d = dragger(h);
+    h.ed.select([h.id(2)]);
+    d.start(new Vector3(...ARM_HAND.slice(9)), down(ARM_HAND[9], ARM_HAND[11]), String(h.id(2)));
+    d.drag(down(ARM_HAND[9] + 100, ARM_HAND[11]), true, true);
+    await h.settle();
+    const dx = h.refs()[2].m[9] - was[2][0];
+    expect(dx).not.toBe(0);
+    for (const k of [0, 1, 2])
+      expect(h.refs()[k].m.slice(9)).toEqual(was[k].map((v, i) => (i === 0 ? v + dx : v)).map((v) => expect.closeTo(v, 6)));
+    expect(h.refs()[3].m.slice(9)).toEqual(was[3]);
+    // ⇧ let go: only the hand.
+    d.drag(down(ARM_HAND[9] + 100, ARM_HAND[11]), true, false);
+    await h.settle();
+    expect(h.refs()[0].m.slice(9)).toEqual(was[0]);
+    d.end(false);
+    await h.settle();
+    // An arrow key with ⇧ (selection: the hand): the figure.
+    h.ed.nudgeVertical(1, { stack: true });
+    await h.settle();
+    expect(h.refs()[0].m[10]).not.toBe(was[0][1]);
+    expect(h.refs()[3].m.slice(9)).toEqual(was[3]);
+    h.ed.undo();
+    await h.settle();
+    h.ed.selectConnected();
+    expect(h.ed.selection.size).toBe(3);
   });
 
   it("an arm dragged out of its shoulder takes its hand; a torso takes the whole figure", async () => {

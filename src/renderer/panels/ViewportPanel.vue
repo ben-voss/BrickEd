@@ -55,7 +55,7 @@ function onKey(e: KeyboardEvent) {
   if (!active.value) return;
   // A modal dialog (Settings) is open: its keys are its own (Esc closes it).
   if (window.document.querySelector("dialog[open]")) return;
-  // Modifiers mean what they mean for the pointer: ⇧ more (what is stacked on the selection comes too; frame the whole
+  // Modifiers mean what they mean for the pointer: ⇧ more (everything connected to the selection comes too; frame the whole
   // model; hide the rest), ⌥ less or fine (an LDU or a degree at a time; clear the pivot; show all).
   const how = { stack: e.shiftKey, fine: e.altKey };
   // Letters by the character typed (so other layouts keep their letters); with ⌥, by the key's place, since ⌥

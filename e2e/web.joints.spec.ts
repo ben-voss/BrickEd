@@ -156,3 +156,41 @@ test("a minifig standing on a plate: a drag of the plate leaves it, unless ⇧ i
   await expect.poll(() => editor(page, `e.selection.size`)).toBe(3);
   expect(errors).toEqual([]);
 });
+
+test("hips and legs dropped anywhere on a torso (its chest too) go onto its waist", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("973.dat", 4, ${box.x + box.width / 2}, ${box.y + box.height / 2})`);
+  await editor(page, `e.viewer.frameModel()`);
+  const [tx, ty, tz] = (await selected(page)).slice(9);
+  for (const p of [
+    [0, 5, -10],
+    [0, 14, -10],
+    [8, 28, -10],
+  ]) {
+    const at = await onScreen(page, [tx + p[0], ty + p[1], tz + p[2]]);
+    await editor(page, `e.addPartAt("3815c01.dat", 1, ${at.clientX}, ${at.clientY})`);
+    expect((await selected(page)).slice(9)).toEqual([tx, ty + 32, tz]);
+    await editor(page, `e.undo()`);
+  }
+  // The hips (just dropped), ⇧-dragged by their front: the torso comes too, the figure in one piece.
+  let at = await onScreen(page, [tx, ty + 14, tz - 10]);
+  await editor(page, `e.addPartAt("3815c01.dat", 1, ${at.clientX}, ${at.clientY})`);
+  const refs = () =>
+    editor(page, `e.resolved().file.lines.filter((l) => l.kind === "ref").map((l) => l.m.slice(9))`) as Promise<number[][]>;
+  const was = await refs();
+  at = await onScreen(page, [tx + 6, ty + 32 + 6, tz - 10]);
+  expect(await editor(page, `e.viewer.pick(${at.clientX}, ${at.clientY})?.key`)).toBe(String(await editor(page, `e.selectedRefs()[0].id`)));
+  await page.mouse.move(at.clientX, at.clientY);
+  await page.mouse.down();
+  await page.keyboard.down("Shift");
+  await page.mouse.move(at.clientX + 300, at.clientY, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  const now = await refs();
+  const d = now[1].map((v, k) => v - was[1][k]);
+  expect(d.some((v) => v !== 0)).toBe(true);
+  expect(now[0]).toEqual(was[0].map((v, k) => v + d[k]));
+  expect(errors).toEqual([]);
+});

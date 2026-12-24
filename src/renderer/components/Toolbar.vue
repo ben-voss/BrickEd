@@ -59,11 +59,11 @@ const none = computed(() => store.selection.length === 0);
 const noDoc = computed(() => !store.editor);
 
 /** Shift-click goes the other way, as ⇧R and ⇧T do. */
-/** A click's modifiers, as the keys': ⇧ brings what is stacked on the selection, ⌥ goes by an LDU or a degree. */
+/** A click's modifiers, as the keys': ⇧ brings everything connected to the selection, ⌥ goes by an LDU or a degree. */
 const how = (e: MouseEvent) => ({ stack: e.shiftKey, fine: e.altKey });
 const turn = (e: MouseEvent, dir: 1 | -1) => store.editor?.rotate(0, dir, 0, how(e));
 const tilt = (e: MouseEvent, dir: 1 | -1) => store.editor?.rotate(dir, 0, 0, how(e));
-const MODS = " · ⇧-click: with what is stacked on it · ⌥-click: by a degree";
+const MODS = " · ⇧-click: with all that is connected · ⌥-click: by a degree";
 
 const GRIDS: { value: GridSize; label: string; title: string }[] = [
   { value: "large", label: "Stud", title: "Large grid: a stud across, a brick up, 90° turns (1)" },
@@ -143,7 +143,7 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
       <button
         class="tool"
         :disabled="none"
-        title="Raise (PgUp) · ⇧-click: with what is stacked on it · ⌥-click: by an LDU"
+        title="Raise (PgUp) · ⇧-click: with all that is connected · ⌥-click: by an LDU"
         aria-label="Raise"
         @click="store.editor?.nudgeVertical(1, how($event))"
       >
@@ -152,7 +152,7 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
       <button
         class="tool"
         :disabled="none"
-        title="Lower (PgDn) · ⇧-click: with what is stacked on it · ⌥-click: by an LDU"
+        title="Lower (PgDn) · ⇧-click: with all that is connected · ⌥-click: by an LDU"
         aria-label="Lower"
         @click="store.editor?.nudgeVertical(-1, how($event))"
       >

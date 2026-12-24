@@ -27,15 +27,19 @@ export interface ShortcutGroup {
 export const SHORTCUTS: ShortcutGroup[] = [
   {
     title: "In a 3D view",
-    note: "These go to the active view: the last one clicked. ⇧ means more (with a move or turn: what is stacked on the selection comes too), ⌥ less or fine (a move or turn by an LDU or a degree).",
+    note: "These go to the active view: the last one clicked. ⇧ means more (with a move or turn: everything connected to the selection comes too), ⌥ less or fine (a move or turn by an LDU or a degree).",
     items: [
       { mac: "← → ↑ ↓", action: "Move the selection, and what hangs off it by its joints, along the nearest grid axis" },
       { mac: "PgUp / PgDn", action: "Raise / lower the selection" },
       { mac: "R / E", action: "Turn about the vertical / the other way" },
       { mac: "T / Y", action: "Tilt / the other way" },
-      { mac: "⇧ with a move or turn", other: "Shift with a move or turn", action: "What is stacked on the selection comes too" },
+      {
+        mac: "⇧ with a move or turn",
+        other: "Shift with a move or turn",
+        action: "Everything connected comes too: all it is joined to (a whole minifig) and what is stacked on that",
+      },
       { mac: "⌥ with a move or turn", other: "Alt with a move or turn", action: "By an LDU or a degree, off the grid" },
-      { mac: "C", action: "Select connected: what hangs off the selection and what is stacked on it" },
+      { mac: "C", action: "Select connected: all the selection is joined to (a whole minifig) and what is stacked on that" },
       { mac: "G", action: "Snap the selection to the grid" },
       { mac: "1 / 2 / 3", action: "Large, medium or small grid" },
       { mac: "H / ⇧H / ⌥H", action: "Hide the selection / hide the rest / show all" },
@@ -62,7 +66,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
       {
         mac: "⇧ dragging a part or the gizmo",
         other: "Shift dragging a part or the gizmo",
-        action: "Bring what is stacked on the selection too (held at the press or during the drag)",
+        action: "Bring everything connected too: all it is joined to and what is stacked on that (held at the press or during the drag)",
       },
       { mac: "⌥ dragging a part", other: "Alt dragging a part", action: "Move it without snapping onto studs or joints" },
       { mac: "Double-click", action: "On a submodel: edit it. On a part: orbit about it" },
