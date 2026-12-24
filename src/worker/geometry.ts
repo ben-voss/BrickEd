@@ -11,6 +11,8 @@ import { collisionBoxes } from "./collisionShape";
 import {
   axlesOf,
   barsOf,
+  centredHoles,
+  gearHoles,
   isAxleShape,
   isBarShape,
   isRound,
@@ -447,19 +449,32 @@ export function buildPartGeometry(
     logo: null,
     studs,
     connectors: connectorsOf(found),
-    ports: packPorts(
-      uniquePorts([
-        ...portsFound.ports,
-        ...nozzles,
-        ...(/pneumatic/i.test(part.description) ? [] : barsOf(portsFound.bars)),
-        ...axlesOf(
-          portsFound.axles,
-          portsFound.ports.filter((p) => p.kind === "axle"),
-        ),
-      ]),
-    ),
+    ports: packPorts(portsOf(part.description, f0, portsFound, nozzles)),
     collision: collisionOf(f0),
   };
+}
+
+/** A part's ports (see core/ldraw/ports.ts), from what flatten found (`f`: its triangles, for a gear's bounds). */
+function portsOf(description: string, f: Flat, portsFound: PortsFound, nozzles: Port[]): Port[] {
+  const found = centredHoles(
+    uniquePorts([
+      ...portsFound.ports,
+      ...nozzles,
+      ...(/pneumatic/i.test(description) ? [] : barsOf(portsFound.bars)),
+      ...axlesOf(
+        portsFound.axles,
+        portsFound.ports.filter((p) => p.kind === "axle"),
+      ),
+    ]),
+  );
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (let v = 0; v + 2 < f.tri.n; v += 3)
+    for (let c = 0; c < 3; c++) {
+      min[c] = Math.min(min[c], f.tri.a[v + c]);
+      max[c] = Math.max(max[c], f.tri.a[v + c]);
+    }
+  return min[0] <= max[0] ? [...found, ...gearHoles(description, min, max, found)] : found;
 }
 
 type Flat = ReturnType<typeof flatten>;

@@ -326,3 +326,75 @@ test("an axle dragged into a beam's hole goes along it; a gear held on it turns 
   }
   expect(errors).toEqual([]);
 });
+
+test("gears dragged onto axles go on them: one whose hole is drawn as teeth, one whose hole is drawn by hand", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  const lines = [
+    "1 4 -179 -10 55 1 0 0 0 1 0 0 0 1 3705.dat",
+    "1 4 -183 -10 155 1 0 0 0 1 0 0 0 1 3705.dat",
+    "1 4 -185 -10 115 0 -1 0 1 0 0 0 0 1 32524.dat",
+    "1 4 -158 -10 54 0 0 -1 0 1 0 1 0 0 4019.dat",
+    "1 4 -150 -8 156 0 0 -1 0 1 0 1 0 0 3648b.dat",
+  ];
+  await editor(page, `e.paste(${JSON.stringify(lines.join("\n") + "\n")}, null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  for (const [gear, axle, rim] of [
+    [3, 0, 14],
+    [4, 1, 22],
+  ]) {
+    const all = await parts(page);
+    const [g, a] = [all[gear], all[axle]];
+    await editor(page, `e.select([${g.id}])`);
+    // Grabbed by a point of its face clear of the gizmo.
+    const grab = (await editor(
+      page,
+      `(() => {
+        for (let r = ${rim}; r >= 4; r -= 2) for (let k = 0; k < 24; k++) {
+          const t = (k / 24) * Math.PI * 2;
+          const s = e.viewer.modelPointOnScreen(${g.m[9]}, ${g.m[10]} + r * Math.cos(t), ${g.m[11]} + r * Math.sin(t));
+          if (e.viewer.gizmoAt(e.viewer.active, s.clientX, s.clientY)) continue;
+          const hit = e.viewer.pick(s.clientX, s.clientY);
+          if (hit && String(hit.key).endsWith("${g.id}")) return s;
+        }
+        return null;
+      })()`,
+    )) as { clientX: number; clientY: number };
+    expect(grab).not.toBeNull();
+    const to = await onScreen(page, [a.m[9] + 20, a.m[10], a.m[11] + 5]);
+    await page.mouse.move(grab.clientX, grab.clientY);
+    await page.mouse.down();
+    for (let i = 1; i <= 12; i++)
+      await page.mouse.move(grab.clientX + ((to.clientX - grab.clientX) * i) / 12, grab.clientY + ((to.clientY - grab.clientY) * i) / 12);
+    await page.mouse.up();
+    // On the axle's line, square to it.
+    const on = (await parts(page))[gear].m;
+    expect([on[10], on[11]]).toEqual([a.m[10], a.m[11]]);
+    expect(Math.abs(on[2])).toBe(1);
+  }
+  // A gear on its axle dragged off again: it alone (not the axle, and the beam and all it holds).
+  const before = await parts(page);
+  const g = before[3];
+  const grab = (await editor(
+    page,
+    `(() => {
+      for (let r = 14; r >= 4; r -= 2) for (let k = 0; k < 24; k++) {
+        const t = (k / 24) * Math.PI * 2;
+        const s = e.viewer.modelPointOnScreen(${g.m[9]}, ${g.m[10]} + r * Math.cos(t), ${g.m[11]} + r * Math.sin(t));
+        if (e.viewer.gizmoAt(e.viewer.active, s.clientX, s.clientY)) continue;
+        const hit = e.viewer.pick(s.clientX, s.clientY);
+        if (hit && String(hit.key).endsWith("${g.id}")) return s;
+      }
+      return null;
+    })()`,
+  )) as { clientX: number; clientY: number };
+  await editor(page, `e.select([${g.id}])`);
+  await page.mouse.move(grab.clientX, grab.clientY);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(grab.clientX - 20 * i, grab.clientY - 12 * i);
+  await page.mouse.up();
+  const after = await parts(page);
+  expect(after[3].m).not.toEqual(before[3].m);
+  expect(after.filter((_, k) => k !== 3)).toEqual(before.filter((_, k) => k !== 3));
+  expect(errors).toEqual([]);
+});

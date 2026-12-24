@@ -162,7 +162,11 @@ export function beyond(graph: Graph, link: Link): { side: "socket" | "peg"; node
 /** How far off a line another joint's pivot may be, and still turn about it (LDU). */
 const ON_LINE = 0.5;
 
-/** `link` and the other joints that turn about the same line as it (bearings of one axle, or of one pin). */
+/**
+ * `link` and the other joints on the same line as it that turn (bearings of
+ * one axle, or of one pin), or that join the same two parts (an axle held
+ * at both faces of a gear's hole: one joint).
+ */
 export function coaxial(graph: Graph, link: Link): Set<Link> {
   const s = socketOf(graph, link).m;
   const axis = [s[1], s[4], s[7]];
@@ -170,7 +174,10 @@ export function coaxial(graph: Graph, link: Link): Set<Link> {
   for (const l of graph.links) {
     if (l === link) continue;
     const o = socketOf(graph, l);
-    if (!turns(o.motion)) continue;
+    const same =
+      (l.socket.node === link.socket.node && l.peg.node === link.peg.node) ||
+      (l.socket.node === link.peg.node && l.peg.node === link.socket.node);
+    if (!turns(o.motion) && !same) continue;
     if (Math.abs(Math.abs(o.m[1] * axis[0] + o.m[4] * axis[1] + o.m[7] * axis[2]) - 1) > 1e-4) continue;
     const d = [o.m[9] - s[9], o.m[10] - s[10], o.m[11] - s[11]];
     const a = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2];

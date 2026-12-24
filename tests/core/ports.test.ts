@@ -340,3 +340,34 @@ describe("Technic axles in library parts", async () => {
     expect(along("32523.dat").xs).toEqual([]);
   });
 });
+
+describe("gears' axle holes", async () => {
+  const ports = await portsOf(["4019.dat", "3648b.dat", "3647.dat", "3743.dat"]);
+  const holes = (n: string) =>
+    ports
+      .get(n)!
+      .filter((p) => p.kind === "axleHole")
+      .map(shown)
+      .sort();
+
+  it("a hole drawn as teeth each nudged off its middle (4019): one, on its middle, an opening each face", () => {
+    expect(holes("4019.dat")).toEqual(
+      [
+        ["axleHole", [0, 0, -10], [0, 0, -1]],
+        ["axleHole", [0, 0, 10], [0, 0, 1]],
+      ].sort(),
+    );
+  });
+
+  it("a hole drawn by hand (3648b): through its middle, along its thin side; one found isn't doubled; none in a rack", () => {
+    expect(holes("3648b.dat").map((h) => [h[0], (h[2] as number[]).join()])).toEqual(
+      [
+        ["axleHole", "0,0,-1"],
+        ["axleHole", "0,0,1"],
+      ].sort(),
+    );
+    expect(holes("3648b.dat").every((h) => (h[1] as number[])[0] === 0 && (h[1] as number[])[1] === 0)).toBe(true);
+    expect(holes("3647.dat").length).toBe(2);
+    expect(holes("3743.dat")).toEqual([]);
+  });
+});

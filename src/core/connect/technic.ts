@@ -15,8 +15,11 @@
  * Axles: each point along an axle (every 2 LDU, either way along it) is a
  * peg that fits an axle hole's openings, held by it in quarter turns (its
  * cross in the hole's) but free to slide along it; and a pin hole's faces,
- * where it turns and slides. The axle's side is the child: turning it in a
- * beam turns the axle and what is held on it (a gear), the beam staying.
+ * where it turns and slides. In a pin hole the axle's side is the child:
+ * turning it in a beam turns the axle and what is held on it (a gear), the
+ * beam staying. In an axle hole the hole's is: a gear hangs on its axle, so
+ * dragging the axle takes the gear, and dragging the gear takes it alone
+ * (not the axle, and all the axle is in).
  */
 
 import type { Mat } from "../document/Document";
@@ -58,7 +61,7 @@ export function technicConnectors(ports: readonly Port[]): Connector[] {
         { kind: "axle", role: "socket", m, motion: AXLE_FREE, name: "Axle" },
       );
     else if (p.kind === "pin") out.push({ kind: "pin", role: "peg", m: compose(m, BACK), motion: PIN_MOTION });
-    else if (p.kind === "axleHole") out.push({ kind: "axle", role: "socket", m, motion: AXLE_HELD, name: "Axle" });
+    else if (p.kind === "axleHole") out.push({ kind: "axle", role: "socket", m, motion: AXLE_HELD, name: "Axle", child: "socket" });
     else if (p.kind === "shaft")
       out.push({ kind: "axle", role: "peg", m, motion: AXLE_FREE }, { kind: "axle", role: "peg", m: compose(m, BACK), motion: AXLE_FREE });
   }

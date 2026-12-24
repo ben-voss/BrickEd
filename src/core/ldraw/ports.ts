@@ -15,7 +15,11 @@
  *             axl2/3/4hole; the perimeters of holes drawn in pieces,
  *             axl2/3/5hol8, and a hole's teeth, axlehol6): along its Y from
  *             0 to its length. (axlehol8 draws an axle's outside: see shaft.
- *             The other pieces are left out.)
+ *             The other pieces are left out.) Openings a little apart (a
+ *             hole's teeth each nudged off its middle: 4019) are one, at
+ *             their middle (centredHoles). A gear whose hole is drawn by
+ *             hand (3648b) has one where the library puts a gear's: along
+ *             its thin side through its middle (gearHoles).
  *   nozzle    a pneumatic part's nozzle, which the library draws plainly,
  *             with no primitive of its own: a 4-4con3 cone of about a
  *             nozzle's radius (2.3 to 4.6 LDU: stepped outlets narrow) at its tip, behind which
@@ -379,6 +383,76 @@ export function axlesOf(shapes: readonly BarShape[], tips: readonly Port[]): Por
     }
   }
   return out;
+}
+
+/** How far apart (across) openings of one hole may be found (LDU). */
+const SAME_HOLE = 1;
+
+/**
+ * Axle hole openings a little apart across the hole (each of its teeth
+ * nudged off its middle, as 4019 draws them), at the same depth and facing
+ * the same way, as one at their middle. Other ports as they are.
+ */
+export function centredHoles(ports: readonly Port[]): Port[] {
+  const groups: { first: Port; sum: V3; n: number }[] = [];
+  const out: Port[] = [];
+  for (const p of ports) {
+    if (p.kind !== "axleHole") {
+      out.push(p);
+      continue;
+    }
+    const at: V3 = [p.m[9], p.m[10], p.m[11]];
+    const axis = col(p.m, 1);
+    const g = groups.find((q) => {
+      if (dot(col(q.first.m, 1), axis) < 0.999) return false;
+      const d = sub(at, [q.first.m[9], q.first.m[10], q.first.m[11]]);
+      const along = dot(d, axis);
+      return Math.abs(along) < JOIN && len(sub(d, scale(axis, along))) <= SAME_HOLE;
+    });
+    if (g) {
+      g.sum = add(g.sum, at);
+      g.n++;
+    } else groups.push({ first: p, sum: at, n: 1 });
+  }
+  for (const g of groups) out.push({ ...g.first, m: [...g.first.m.slice(0, 9), ...scale(g.sum, 1 / g.n)] });
+  return out;
+}
+
+/** How far off a gear's middle its outline may be, and how nearly round, to have a hole through its middle (LDU; share). */
+const GEAR_CENTRED = 1;
+const GEAR_ROUND = 0.05;
+
+/**
+ * A gear's axle hole where none is found on its middle (drawn by hand, as
+ * 3648b's is): the library draws a gear round its origin, its axle along
+ * its thinnest side; an opening on each face there. `min` and `max`: the
+ * part's bounds. None for other parts, or a gear that isn't round about an
+ * axis through its origin.
+ */
+export function gearHoles(description: string, min: V3, max: V3, ports: readonly Port[]): Port[] {
+  if (!/^[=~_]?Technic Gear\b/i.test(description)) return [];
+  const size = sub(max, min);
+  const k = [0, 1, 2].reduce((a, b) => (size[b] < size[a] ? b : a));
+  const [i, j] = [0, 1, 2].filter((x) => x !== k);
+  if (Math.abs(size[i] - size[j]) > GEAR_ROUND * Math.max(size[i], size[j])) return [];
+  if ([i, j].some((x) => Math.abs(min[x] + max[x]) / 2 > GEAR_CENTRED)) return [];
+  // A hole already on its middle line: that one.
+  if (ports.some((p) => (p.kind === "axleHole" || p.kind === "pinHole") && Math.hypot(p.m[9 + i], p.m[9 + j]) <= SAME_HOLE)) return [];
+  const axis: V3 = [0, 0, 0];
+  axis[k] = 1;
+  const arm: V3 = [0, 0, 0];
+  arm[i] = 1;
+  const frame = (t: number, way: number): number[] => {
+    const y = scale(axis, way);
+    const z = cross(arm, y);
+    const p: V3 = [0, 0, 0];
+    p[k] = t;
+    return [arm[0], y[0], z[0], arm[1], y[1], z[1], arm[2], y[2], z[2], ...p];
+  };
+  return [
+    { kind: "axleHole", m: frame(min[k], 1) },
+    { kind: "axleHole", m: frame(max[k], -1) },
+  ];
 }
 
 /** Ports without repeats (a hole drawn twice over, say): by where they are and which way they point. */

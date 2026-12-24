@@ -115,6 +115,9 @@ describe("axle joints", () => {
     const graph = connect(nodes);
     const kinds = graph.links.map((l) => `${l.socket.node}-${l.peg.node}:${socketOf(graph, l).motion.kind}`).sort();
     expect(kinds).toEqual(["0-1:turnSlide", "0-1:turnSlide", "2-1:slide", "2-1:slide"]);
+    // The gear hangs on the axle (its side the child): the axle and the beam aren't beyond it.
+    const held = graph.links.find((l) => l.socket.node === 2)!;
+    expect([...beyond(graph, held)!.nodes]).toEqual([2]);
     const bearing = graph.links.find((l) => l.socket.node === 0)!;
     const side = beyond(graph, bearing)!;
     expect(side.side).toBe("peg");
