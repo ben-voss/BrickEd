@@ -41,7 +41,7 @@ test("a minifig's parts dropped by its joints go into them: arm, hand, head, hai
   expect(errors).toEqual([]);
 });
 
-test("an arm's shoulder turns from Properties, its hand with it, in one undo step", async ({ page }) => {
+test("an arm's shoulder turns from Properties, its hand with it, in one undo step; a pose sets the figure's joints", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   await editor(page, `(e.selectAll(), e.deleteSelection())`);
   const box = (await page.locator(".viewport canvas").boundingBox())!;
@@ -74,5 +74,13 @@ test("an arm's shoulder turns from Properties, its hand with it, in one undo ste
   );
   await editor(page, `e.undo()`);
   await expect.poll(hand).toEqual(before);
+
+  // The whole figure posed from any part of it: the torso selected, Arms Forward.
+  await editor(page, `e.select([${refs[0]}])`);
+  await panel.getByTestId("pose-Arms-Forward").click();
+  await expect.poll(() => editor(page, `e.history.undoLabel`)).toBe("Pose Minifig");
+  await editor(page, `e.select([${refs[1]}])`);
+  await expect(panel.getByTestId("joint-value-0")).toHaveValue("-45");
+  expect((await hand())[2]).toBeLessThan(before[2] - 5); // out in front
   expect(errors).toEqual([]);
 });

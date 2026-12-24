@@ -240,3 +240,26 @@ describe("turning joints", () => {
     ]);
   });
 });
+
+describe("minifig poses", () => {
+  it("any part of a figure selected: the poses; Arms Forward raises its arm, one undo step", async () => {
+    const h = await figure(line([...I.slice(0, 9), 200, 0, 0], "3001.dat"));
+    h.ed.select([h.id(2)]); // the hand
+    expect(h.ed.selectionProperties()!.poses!.map((p) => p.name)).toEqual(["Stand", "Arms Forward", "Wave", "Walk", "Sit", "Hands Turned"]);
+    h.ed.poseMinifig("Arms Forward");
+    await h.settle();
+    expect(h.ed.history.undoLabel).toBe("Pose Minifig");
+    h.ed.select([h.id(1)]);
+    expect(h.ed.selectionProperties()!.joints![0].value).toBe(-45);
+    handInArm(h).forEach((v) => expect(v).toBeCloseTo(0, 6));
+    expect(h.refs()[0].m).toEqual(I);
+    // Stand puts it back.
+    h.ed.poseMinifig("Stand");
+    await h.settle();
+    expectAt(h.refs()[1].m, SHOULDER);
+    expectAt(h.refs()[2].m, ARM_HAND);
+    // A brick that isn't part of a figure: none.
+    h.ed.select([h.id(3)]);
+    expect(h.ed.selectionProperties()!.poses).toBeNull();
+  });
+});

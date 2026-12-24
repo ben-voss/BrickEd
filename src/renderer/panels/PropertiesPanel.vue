@@ -320,6 +320,20 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
             </div>
           </template>
         </div>
+        <div v-if="sel.poses" class="movement" data-testid="poses">
+          <h3 title="Puts the whole figure the selected part is in into a pose">Pose</h3>
+          <div class="shapes">
+            <button
+              v-for="p in sel.poses"
+              :key="p.name"
+              :title="p.title"
+              :data-testid="`pose-${p.name.replace(/ /g, '-')}`"
+              @click="store.editor?.poseMinifig(p.name)"
+            >
+              {{ p.name }}
+            </button>
+          </div>
+        </div>
         <p class="same muted">
           Select all of the same
           <button

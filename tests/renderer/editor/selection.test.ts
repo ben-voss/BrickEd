@@ -122,6 +122,7 @@ describe("Editor selection", () => {
       point: null,
       movement: null,
       joints: null,
+      poses: null,
     });
     h.ed.select([h.id(0), h.id(2)]);
     expect(h.ed.selectionProperties()).toEqual({
@@ -135,6 +136,7 @@ describe("Editor selection", () => {
       point: null,
       movement: null,
       joints: null,
+      poses: null,
     });
   });
 

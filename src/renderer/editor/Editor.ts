@@ -123,7 +123,8 @@ import { posed, type Movement, type ShapePieces, type YExtent } from "@core/move
 import { HINGES, hingeMechanism, turn } from "@core/move/hinges";
 import { connectorsOf, isPart, placed, type Connector as Joinable, type PartInfo } from "@core/connect/connectors";
 import { barSockets, minifigConnectors } from "@core/connect/minifig";
-import { beyond, connect, socketOf, turnTo, type Graph, type Link, type Node as JointNode } from "@core/connect/graph";
+import { assembly, beyond, connect, socketOf, turnTo, type Graph, type Link, type Node as JointNode } from "@core/connect/graph";
+import { MINIFIG_POSES, posed as posedFigure } from "@core/connect/poses";
 import { clampValues, mechanismOf, posedMechanism, valuesOfShape, type Mechanism } from "@core/move/mechanism";
 import { freePoseName, newPoseFile, posedPart, readPose, reposed } from "@core/move/poseFile";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
@@ -1469,6 +1470,7 @@ export class Editor {
       point: this.pointProperties(),
       movement: this.movementProperties(),
       joints: this.jointProperties(),
+      poses: this.selectedFigure() ? MINIFIG_POSES.map(({ name, title }) => ({ name, title })) : null,
     };
   }
 
@@ -3353,6 +3355,33 @@ export class Editor {
     return i >= 0 && joints.length > 0 ? { graph, joints } : null;
   }
 
+  /** The figure the one part selected is in (everything joined to it), if it has joints a pose names; else null. */
+  private selectedFigure(): { graph: Graph; nodes: Set<number> } | null {
+    const refs = this.selectedRefs();
+    if (refs.length !== 1) return null;
+    const graph = connect(this.jointNodes());
+    const i = graph.nodes.findIndex((n) => n.id === refs[0].id);
+    if (i < 0) return null;
+    const nodes = assembly(graph, i);
+    const named = new Set(MINIFIG_POSES.flatMap((p) => Object.keys(p.angles)));
+    const posable = graph.links.some((l) => nodes.has(l.socket.node) && named.has(socketOf(graph, l).name ?? ""));
+    return posable ? { graph, nodes } : null;
+  }
+
+  /** Puts the figure the selected part is in into pose `name` (MINIFIG_POSES). One undo step ("Pose Minifig"). */
+  poseMinifig(name: string) {
+    const figure = this.selectedFigure();
+    const pose = MINIFIG_POSES.find((p) => p.name === name);
+    if (!figure || !pose) return;
+    const changes = new Map<number, Mat>();
+    for (const [n, m] of posedFigure(figure.graph, figure.nodes, pose.angles)) {
+      const was = figure.graph.nodes[n];
+      const now = m.map(clean);
+      if (now.some((v, k) => Math.abs(v - was.m[k]) > 1e-9)) changes.set(was.id, now);
+    }
+    if (changes.size > 0) this.apply(this.moveOp("Pose Minifig", changes));
+  }
+
   /** The selected part's joints, for the Properties panel, else null. */
   private jointProperties(): SelectionProperties["joints"] {
     const j = this.selectedJoints();
@@ -4213,6 +4242,8 @@ export interface SelectionProperties {
    * (not if what it would turn is joined back another way); else null.
    */
   joints: { name: string; min: number; max: number; value: number; turns: boolean }[] | null;
+  /** One part of a minifig selected: the poses the whole figure can be put in (see core/connect/poses), else null. */
+  poses: { name: string; title: string }[] | null;
 }
 
 /** The most shapes (-f1, -f2, …) read for a movable part. */
