@@ -70,14 +70,32 @@ describe("the links between a model's parts", () => {
     expect(g.links.filter((l) => l.peg.node === at("legR") || l.peg.node === at("legL"))).toHaveLength(1);
   });
 
-  it("beyond a joint: the smaller side, whichever part is selected", () => {
+  it("beyond a joint: its child's side (an arm and its hand), however much of the figure there is", () => {
     const { nodes, at } = minifig();
     const g = connect(nodes);
     const shoulder = g.links.find((l) => l.peg.node === at("armR"))!;
-    const side = beyond(g, shoulder, at("torso"))!;
+    const side = beyond(g, shoulder)!;
     expect(side.side).toBe("peg");
     expect([...side.nodes].sort()).toEqual([at("armR"), at("handR")].sort());
-    expect(beyond(g, shoulder, at("armR"))!.nodes).toEqual(side.nodes);
+    // Just a torso, an arm and a hand: still the arm's side, though the torso's is smaller.
+    const few = connect([at("torso"), at("armR"), at("handR")].map((i) => nodes[i]));
+    expect(
+      [
+        ...beyond(
+          few,
+          few.links.find((l) => l.peg.node === 1)!,
+        )!.nodes,
+      ].sort(),
+    ).toEqual([1, 2]);
+  });
+
+  it("a bar gripped: the bar's side turns, not the figure's", () => {
+    const { nodes, at } = minifig();
+    const grip = minifigConnectors("Minifig Hand").find((c) => c.kind === "grip")!;
+    const bar: Node = { id: 99, m: I, connectors: barSockets([{ kind: "bar", m: placed(grip, nodes[at("handR")].m).m }]) };
+    const g = connect([...nodes, bar]);
+    const held = g.links.find((l) => l.socket.node === nodes.length)!;
+    expect(beyond(g, held)).toEqual({ side: "socket", nodes: new Set([nodes.length]) });
   });
 
   it("turning a shoulder: the arm turns about it, the hand goes with it and stays on the wrist", () => {

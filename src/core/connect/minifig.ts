@@ -16,7 +16,9 @@
  *             turns about its own Z (its peg)
  *   waist     hips at the torso's (0, 32, 0); fixed
  *   hip       each leg at the hips' (0, 12, 0); it turns about X
- *   neck      head at the torso's (0, −24, 0); it turns about Y
+ *   neck      head at the torso's (0, −24, 0); it turns about Y, its pivot
+ *             where it meets the torso (the head's 0, 24, 0: its origin is
+ *             its top)
  *   headgear  hair, a hat or a helmet at the head's origin; it turns about Y
  *   grip      a hand's clip, centred at (0, −0.8229, −9.8948), its axis
  *             tilted 14.5° from the hand's Y: it goes round a bar
@@ -114,7 +116,7 @@ export const MINIFIG_JOINTS: readonly Joint[] = [
   { kind: "waist", name: "Waist", parent: "torso", child: "hips", place: frame([0, 32, 0]), axis: ALONG_Y, motion: { kind: "fixed" } },
   { kind: "hipRight", name: "Right Leg", parent: "hips", child: "legRight", place: frame([0, 12, 0]), axis: ALONG_X, motion: SWING },
   { kind: "hipLeft", name: "Left Leg", parent: "hips", child: "legLeft", place: frame([0, 12, 0]), axis: ALONG_X, motion: SWING },
-  { kind: "neck", name: "Neck", parent: "torso", child: "head", place: frame([0, -24, 0]), axis: ALONG_Y, motion: TURN },
+  { kind: "neck", name: "Neck", parent: "torso", child: "head", place: frame([0, -24, 0]), axis: frame([0, 24, 0]), motion: TURN },
   { kind: "headgear", name: "Headgear", parent: "head", child: "headgear", place: frame([0, 0, 0]), axis: ALONG_Y, motion: TURN },
   // A clip round a bar: the bars are found from geometry.
   {
@@ -130,7 +132,8 @@ export const MINIFIG_JOINTS: readonly Joint[] = [
 
 /**
  * Where a hand's grip can go round a bar: each bar port (ports.ts: every
- * 2 LDU along a bar, its Y along it), either way along it.
+ * 2 LDU along a bar, its Y along it), either way along it. The bar's side
+ * is the child: what turns in the hand.
  */
 export function barSockets(ports: readonly Port[]): Connector[] {
   const grip = MINIFIG_JOINTS.find((j) => j.kind === "grip")!;
@@ -138,7 +141,14 @@ export function barSockets(ports: readonly Port[]): Connector[] {
   return ports
     .filter((p) => p.kind === "bar")
     .flatMap((p) =>
-      [p.m, compose(p.m, back)].map((m) => ({ kind: "grip", role: "socket" as const, m, motion: grip.motion, name: grip.name })),
+      [p.m, compose(p.m, back)].map((m) => ({
+        kind: "grip",
+        role: "socket" as const,
+        m,
+        motion: grip.motion,
+        name: grip.name,
+        child: "socket" as const,
+      })),
     );
 }
 

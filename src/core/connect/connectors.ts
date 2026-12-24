@@ -38,6 +38,12 @@ export interface Connector {
   motion: Motion;
   /** What the joint is called ("Right Shoulder"), on the socket. */
   name?: string;
+  /**
+   * Which side of the joint is the child, the one that moves when it turns
+   * (on the socket): the peg's (an arm in a torso) unless this says the
+   * socket's (a bar a hand grips).
+   */
+  child?: "socket";
 }
 
 /** What connectorsOf needs of a part: its description (first line), and the parts it is made of. */
@@ -82,7 +88,7 @@ const key = (name: string) => name.toLowerCase().replace(/\//g, "\\");
  * primitive (by the names the library gives them: 4-4cyli.dat, stud.dat,
  * t04o6250.dat, …, wherever they're looked up).
  */
-const isPart = (name: string) => !/[\\/]/.test(name) && !PRIMITIVE.test(name);
+export const isPart = (name: string) => !/[\\/]/.test(name) && !PRIMITIVE.test(name);
 const PRIMITIVE =
   /^(\d+-\d+\w*|t\d\d[a-z]\d+|stu[d2]\w*|box\w*|rect\w*|tri\w*|con\d\w*|ring\d\w*|peghole\w*|axle\w*|axl\d\w*|connhole\w*|beamhole\w*)\.dat$/i;
 

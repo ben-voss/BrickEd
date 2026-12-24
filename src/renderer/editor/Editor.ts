@@ -120,7 +120,10 @@ import { flipped, quickShape, type QuickShape } from "@core/flex/shapes";
 import { getParam, matrixParam, readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
 import { posed, type Movement, type ShapePieces, type YExtent } from "@core/move/joints";
-import { HINGES, hingeMechanism } from "@core/move/hinges";
+import { HINGES, hingeMechanism, turn } from "@core/move/hinges";
+import { connectorsOf, isPart, placed, type Connector as Joinable, type PartInfo } from "@core/connect/connectors";
+import { barSockets, minifigConnectors } from "@core/connect/minifig";
+import { beyond, connect, type Graph, type Node as JointNode } from "@core/connect/graph";
 import { clampValues, mechanismOf, posedMechanism, valuesOfShape, type Mechanism } from "@core/move/mechanism";
 import { freePoseName, newPoseFile, posedPart, readPose, reposed } from "@core/move/poseFile";
 import { idsAt, pathFromPositions, pathToPositions, positionsOf } from "@core/document/viewState";
@@ -182,6 +185,8 @@ export function snapSteps(g: GridSettings): { across: number; vertical: number }
 
 /** How near a stud (LDU) the pointer must be on a part for stud snapping: about a stud and a half. */
 const STUD_REACH = 30;
+/** How near (LDU) a part's connector must come to one it fits, or the pointer to that one, for joint snapping. */
+const JOINT_REACH = 24;
 /** A stud's height, LDU. */
 const STUD_HEIGHT = 4;
 
@@ -337,6 +342,12 @@ export class Editor {
     /** Whether a move would run into something (collision detection on), else null. */
     blocked: Blocker | null;
     op: Operation | null;
+    /** The parts moving (ids): the selection and what hangs off it. */
+    moving: Set<number>;
+    /** Their free connectors and those they could join, for joint snapping; null if none. */
+    joints: { mine: Joinable[]; theirs: { c: Joinable; id: number }[] } | null;
+    /** Blockers that let them into the part they join (by its id), once asked. */
+    joinedBlockers: Map<number, Blocker | null>;
   } | null = null;
 
   /**
@@ -538,6 +549,7 @@ export class Editor {
     await this.sync.sync();
     this.updateFaded();
     this.updateSelectionBox();
+    this.readJointParts();
     this.changed();
   }
 
@@ -3004,6 +3016,10 @@ export class Editor {
   private startPartDrag(point: Vector3, ray: LdrawRay, key: string) {
     const refs = this.selectedRefs();
     if (refs.length === 0) return;
+    // What hangs off the selection goes with it; joints it could snap to.
+    const graph = connect(this.jointNodes());
+    const moving = this.withHangers(graph, new Set(refs.map((r) => r.id)));
+    const joints = this.jointCandidates(graph, moving);
     const m = this.resolved().m;
     const grab = new Vector3(...pointInContext(m, [point.x, point.y, point.z]));
     const view = new Vector3(...directionInContext(m, [ray.direction.x, ray.direction.y, ray.direction.z])).normalize();
@@ -3012,39 +3028,63 @@ export class Editor {
     const pivot = this.pivotOf(refs);
     const grabbed = this.sync.placements.find((p) => p.key === key);
     this.partDrag = {
-      refs: refs.map((r) => ({ id: r.id, m: r.m.slice() })),
+      refs: refsOf(this.resolved().file)
+        .filter((r) => moving.has(r.id))
+        .map((r) => ({ id: r.id, m: r.m.slice() })),
       grab,
       normal,
       placing: grabbed ? this.placing(grabbed.part, compose(inverse(m), grabbed.m), grab.toArray()) : null,
       pivot,
       shownPivot: pivot.clone(),
       moved: IDENTITY.slice(),
-      blocked: this.selectionBlocker(),
+      blocked: this.movingBlocker(moving),
       op: null,
+      moving,
+      joints: joints.mine.length > 0 && joints.theirs.length > 0 ? joints : null,
+      joinedBlockers: new Map(),
     };
+  }
+
+  /** Whether placement `key` is (in) one of the parts being dragged. */
+  private isDragged(key: string): boolean {
+    const child = childInContext(key, this.context);
+    return child !== null && !!this.partDrag?.moving.has(child);
   }
 
   private dragPart(ray: LdrawRay, free: boolean) {
     const edit = this.partDrag;
     if (!edit) return;
+    const pick = free ? null : this.viewer.pickAlong(ray, (key) => this.isDragged(key));
+    const moved = this.draggedTo(edit, ray, free, pick);
+    // Onto a joint it fits, near it or the pointer: from where it would go, or where it is.
+    if (!free && edit.joints) {
+      const near = pick ? transformPoint(inverse(this.resolved().m), pick.point.toArray()) : null;
+      const accept = (m: Mat, joined: number) => {
+        if (!edit.joinedBlockers.has(joined)) edit.joinedBlockers.set(joined, this.movingBlocker(edit.moving, joined));
+        return !edit.joinedBlockers.get(joined)?.(m);
+      };
+      const snapped = this.jointSnap(edit.joints.mine, edit.joints.theirs, moved ?? edit.moved, near, true, accept);
+      if (snapped) return this.previewDrag(edit, snapped);
+    }
+    if (moved) this.previewDrag(edit, moved);
+  }
+
+  /** Where a part drag puts the parts (a transform of the context's space): on studs, or along its plane on the grid; null to stay. */
+  private draggedTo(edit: NonNullable<Editor["partDrag"]>, ray: LdrawRay, free: boolean, pick: PickHit | null): Mat | null {
     if (!free && edit.placing) {
       const from = inverse(edit.placing.m);
       const blocked = edit.blocked;
       const accept = blocked ? (m: Mat) => !blocked(compose(m, from)) : undefined;
-      const onto = this.studSnap(
-        this.viewer.pickAlong(ray, (key) => this.inSelection(key)),
-        edit.placing,
-        accept,
-      );
-      if (onto) return this.previewDrag(edit, compose(onto, from).map(clean));
+      const onto = this.studSnap(pick, edit.placing, accept);
+      if (onto) return compose(onto, from).map(clean);
     }
     const m = this.resolved().m;
     const o = pointInContext(m, [ray.origin.x, ray.origin.y, ray.origin.z]);
     const d = directionInContext(m, [ray.direction.x, ray.direction.y, ray.direction.z]);
     const n = edit.normal;
-    if (Math.abs(d[n]) < 1e-6) return; // along the plane: no point on it
+    if (Math.abs(d[n]) < 1e-6) return null; // along the plane: no point on it
     const t = (edit.grab.getComponent(n) - o[n]) / d[n];
-    if (t < 0) return; // behind the camera
+    if (t < 0) return null; // behind the camera
     const hit = new Vector3(o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t);
     const g = this.grid;
     const across = g.snap ? g.across : FREE.move;
@@ -3053,8 +3093,8 @@ export class Editor {
     const raw = hit.sub(edit.grab);
     const delta = new Vector3(snap(raw.x, across), snap(raw.y, vertical), snap(raw.z, across)).setComponent(n, 0);
     const moved = translated(IDENTITY, delta.x, delta.y, delta.z);
-    if (edit.blocked?.(moved)) return; // collision detection: it stays at the last place it fitted
-    this.previewDrag(edit, moved);
+    if (edit.blocked?.(moved)) return null; // collision detection: it stays at the last place it fitted
+    return moved;
   }
 
   /** Shows the selection moved by `moved` (a transform of the context's space), unless it already is. */
@@ -3082,6 +3122,172 @@ export class Editor {
       if (this.pivotPoint) this.pivotPoint = new Vector3(...transformPoint(edit.moved, this.pivotPoint.toArray()));
     } else edit.op.revert(this.doc);
     void this.afterEdit();
+  }
+
+  // ---- Joints ----------------------------------------------------------------------
+  // Parts join where their connectors meet (core/connect: a minifig's arm in
+  // its shoulder, a hand on its wrist, a hand round a bar). Read from each
+  // part's description and pieces (the library's text, or the document's own
+  // file for a submodel), in the background. A part dragged or dropped near
+  // a connector it fits jumps into place (⌥: not); dragging a part takes
+  // what hangs off it (an arm its hand, a torso the whole figure).
+
+  /** Library parts' descriptions and pieces, by name, once read (null: not in the library). */
+  private readonly partInfos = new Map<string, PartInfo | null>();
+  private readonly readingInfos = new Set<string>();
+
+  /** Reads the library's `names` (and the parts they're made of) for their connectors; then changed. */
+  private async readPartInfos(names: readonly string[]) {
+    let want = [...new Set(names.map(normaliseName))].filter((n) => !this.partInfos.has(n) && !this.readingInfos.has(n));
+    if (want.length === 0) return;
+    while (want.length > 0) {
+      want.forEach((n) => this.readingInfos.add(n));
+      const texts = await this.partTexts(want).catch(() => new Map<string, string | null>());
+      const next = new Set<string>();
+      for (const n of want) {
+        this.readingInfos.delete(n);
+        const text = texts.get(n) ?? null;
+        if (!text) {
+          this.partInfos.set(n, null);
+          continue;
+        }
+        const refs = refsOf(parseDocument(text, n).files[0]).map((r) => ({ file: r.file, m: r.m }));
+        this.partInfos.set(n, { description: firstLine(text), refs });
+        for (const r of refs) {
+          const k = normaliseName(r.file);
+          if (isPart(k) && !this.partInfos.has(k) && !this.readingInfos.has(k)) next.add(k);
+        }
+      }
+      want = [...next];
+    }
+    this.changed();
+  }
+
+  /** Starts reading what the edited file's parts are made of, for their connectors. */
+  private readJointParts() {
+    const names = new Set<string>();
+    for (const r of refsOf(this.resolved().file)) if (!findFile(this.doc, r.file)) names.add(normaliseName(r.file));
+    const missing = [...names].filter((n) => !this.partInfos.has(n));
+    if (missing.length > 0) void this.readPartInfos(missing);
+  }
+
+  /** A part's connectors in its own space (a submodel's: its parts' free ones), as far as they're read yet. */
+  private connectorsFor(file: string): Joinable[] {
+    const missing: string[] = [];
+    const read = (name: string): PartInfo | null => {
+      const f = findFile(this.doc, name);
+      if (f) return { description: fileDescription(f), refs: refsOf(f).map((r) => ({ file: r.file, m: r.m })) };
+      const n = normaliseName(name);
+      const info = this.partInfos.get(n);
+      if (info === undefined) missing.push(n);
+      return info ?? null;
+    };
+    const out = [...connectorsOf(file, read, minifigConnectors)];
+    if (missing.length > 0) void this.readPartInfos(missing);
+    if (!findFile(this.doc, file)) out.push(...barSockets(this.viewer.partPorts(normaliseName(file))));
+    return out;
+  }
+
+  /** The edited file's parts as the joint graph's nodes (ids: the references'). */
+  private jointNodes(): JointNode[] {
+    return refsOf(this.resolved().file).map((r) => ({ id: r.id, m: r.m, connectors: this.connectorsFor(r.file) }));
+  }
+
+  /**
+   * `ids` and the parts that hang off them: on the far side of a joint of
+   * one of them, the side that turns with it (see beyond: an arm's hand, a
+   * torso's arms, head and legs; not the torso an arm is in).
+   */
+  private withHangers(graph: Graph, ids: ReadonlySet<number>): Set<number> {
+    const index = new Map(graph.nodes.map((n, i) => [n.id, i]));
+    const out = new Set(ids);
+    for (const id of ids) {
+      const i = index.get(id);
+      if (i === undefined) continue;
+      for (const l of graph.links) {
+        if (l.socket.node !== i && l.peg.node !== i) continue;
+        const side = beyond(graph, l);
+        if (side && !side.nodes.has(i)) for (const n of side.nodes) out.add(graph.nodes[n].id);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The free connectors of the moving parts (`moving`: ids; not joined to
+   * each other), and those of the rest they could join (not joined to any
+   * of the rest), placed (the context's space).
+   */
+  private jointCandidates(graph: Graph, moving: ReadonlySet<number>) {
+    const used = new Set<string>();
+    for (const l of graph.links) {
+      const a = moving.has(graph.nodes[l.socket.node].id);
+      const b = moving.has(graph.nodes[l.peg.node].id);
+      // Joined inside either group: taken. (A moving part leaving another lets go.)
+      if (a === b) {
+        used.add(`${l.socket.node}:${l.socket.connector}`);
+        used.add(`${l.peg.node}:${l.peg.connector}`);
+      }
+    }
+    const mine: Joinable[] = [];
+    const theirs: { c: Joinable; id: number }[] = [];
+    graph.nodes.forEach((n, i) =>
+      n.connectors.forEach((c, k) => {
+        if (used.has(`${i}:${k}`)) return;
+        if (moving.has(n.id)) mine.push(placed(c, n.m));
+        else theirs.push({ c: placed(c, n.m), id: n.id });
+      }),
+    );
+    return { mine, theirs };
+  }
+
+  /**
+   * Joint snapping: `moved` (a transform of the context's space, for parts
+   * whose free connectors are `mine`, placed before it) changed so that one
+   * of them meets one of `theirs` it fits: the pair nearest each other, or
+   * whose connector is nearest `near` (the pointer, on a part), within
+   * JOINT_REACH, of those `accept` lets be (given the move and the part
+   * joined). It keeps its angle about the joint (`keep`), in the joint's
+   * steps; else (a part just added, or a fixed joint) it goes in as the
+   * table has it. Null if none.
+   */
+  private jointSnap(
+    mine: readonly Joinable[],
+    theirs: readonly { c: Joinable; id: number }[],
+    moved: Mat,
+    near: readonly number[] | null,
+    keep: boolean,
+    accept?: (moved: Mat, joined: number) => boolean,
+  ): Mat | null {
+    const pairs: { a: Joinable; b: Joinable; id: number; d: number }[] = [];
+    const origin = (m: Mat) => [m[9], m[10], m[11]];
+    const dist = (p: readonly number[], q: readonly number[]) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+    for (const c of mine) {
+      const a = placed(c, moved);
+      for (const { c: b, id } of theirs) {
+        if (a.kind !== b.kind || a.role === b.role) continue;
+        const d = Math.min(dist(origin(a.m), origin(b.m)), near ? dist(near, origin(b.m)) : Infinity);
+        if (d <= JOINT_REACH) pairs.push({ a, b, id, d });
+      }
+    }
+    pairs.sort((x, y) => x.d - y.d);
+    for (const { a, b, id } of pairs) {
+      const socket = a.role === "socket" ? a : b;
+      const peg = a.role === "socket" ? b : a;
+      const rel = compose(inverse(socket.m), peg.m);
+      const motion = socket.motion;
+      let angle = 0;
+      if (keep && motion.kind !== "fixed") {
+        angle = Math.round((Math.atan2(rel[2], rel[0]) * 180) / Math.PI / motion.step) * motion.step;
+        if (motion.kind === "turn") angle = Math.min(motion.max, Math.max(motion.min, angle));
+      }
+      const r = turn([0, 1, 0], angle, [0, 0, 0]);
+      // Where the moving connector should be, and the change that puts it there.
+      const want = a === peg ? compose(socket.m, r) : compose(peg.m, inverse(r));
+      const snapped = compose(compose(want, inverse(a.m)), moved).map(clean);
+      if (!accept || accept(snapped, id)) return snapped;
+    }
+    return null;
   }
 
   // ---- Stud snapping ----------------------------------------------------------------
@@ -3172,6 +3378,19 @@ export class Editor {
     };
   }
 
+  /** A blocker (see blocker) for the parts `ids` (the context's references), but for part `joined` (one they're joined to). */
+  private movingBlocker(ids: ReadonlySet<number>, joined?: number): Blocker | null {
+    if (!this.grid.collide) return null;
+    const of = (key: string) => childInContext(key, this.context);
+    const isMoving = (key: string) => {
+      const c = of(key);
+      return c !== null && ids.has(c);
+    };
+    const all = this.placedSolids();
+    const moving = all.filter((p) => isMoving(p.key)).map((p) => p.solid);
+    return this.blocker(moving, (key) => isMoving(key) || (joined !== undefined && of(key) === joined), true, all);
+  }
+
   /** A blocker (see blocker) for the selection. */
   private selectionBlocker(): Blocker | null {
     if (!this.grid.collide) return null;
@@ -3252,7 +3471,7 @@ export class Editor {
    */
   async addPartAt(file: string, color: number, clientX: number, clientY: number) {
     const part = normaliseName(file);
-    await this.sync.prepare([part]);
+    await Promise.all([this.sync.prepare([part]), this.readPartInfos([part])]);
     const box = this.viewer.partBounds(part);
     const ctx = this.resolved();
     // On studs: the middle of its underside nearest the pointer.
@@ -3277,6 +3496,11 @@ export class Editor {
         liftStep(g.vertical),
       );
     }
+    // Onto a joint it fits, near the pointer or where it landed (an arm dropped by a shoulder).
+    const { theirs } = this.jointCandidates(connect(this.jointNodes()), new Set());
+    const hit = this.viewer.pick(clientX, clientY);
+    const near = hit ? transformPoint(inverse(ctx.m), hit.point.toArray()) : null;
+    m = this.jointSnap(this.connectorsFor(part), theirs, m, near, false) ?? m;
     // A flexible part goes in as a path of its own (see core/flex), straight, as the library's part is.
     const description = this.viewer.partDescription(part) ?? "";
     const kind = flexKindOf(part, description);
@@ -3704,6 +3928,23 @@ export class Editor {
 }
 
 const clean = (n: number) => Math.round(n * 1e9) / 1e9 || 0; // (no -0)
+
+/** A part's description: its text's first line, "0 " off. */
+const firstLine = (text: string) =>
+  text
+    .split(/\r?\n/)[0]
+    .replace(/^\s*0\s+/, "")
+    .trim();
+
+/** A document file's description: its first comment line (not a meta line such as Name:). */
+function fileDescription(f: ModelFile): string {
+  for (const l of f.lines) {
+    if (l.kind !== "raw") return "";
+    const m = /^\s*0\s+(.*)$/.exec(l.text);
+    if (m && !/^(Name:|Author:|!|FILE\b|NOFILE\b|BFC\b|STEP\b)/i.test(m[1])) return m[1].trim();
+  }
+  return "";
+}
 
 /** What a parts list counts (see Editor.partsList). */
 export type PartsListScope = "model" | "submodel" | "selection" | "step";

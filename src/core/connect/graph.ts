@@ -7,11 +7,13 @@
  * (the references of the file being edited, each with its connectors: see
  * connectors.ts), found from where they sit. Nothing is stored in the file.
  *
- * Turning a joint turns one side of its link about its axis: the side the
- * link leaves when it is cut, the smaller one (by parts), so that turning a
- * shoulder turns the arm and the hand, not the rest of the figure. If the
- * two sides are still joined another way (a figure holding a bar with both
- * hands), the joint can't turn on its own.
+ * Turning a joint turns its child's side of the link about its axis (the
+ * part the link leaves when it is cut, and what it is joined to beyond):
+ * the peg's (an arm in its shoulder, and its hand), or for a bar gripped
+ * the bar's. So turning a shoulder turns the arm and the hand, not the rest
+ * of the figure, however much of the figure there is. If the two sides are
+ * still joined another way (a figure holding a bar with both hands), the
+ * joint can't turn on its own.
  */
 
 import type { Mat } from "../document/Document";
@@ -136,16 +138,15 @@ export function assembly(graph: Graph, node: number): Set<number> {
 }
 
 /**
- * What turns when `link`'s joint turns: the nodes on one side of it, the
- * smaller (on a tie, the side with `selected`, else the peg's), and which
- * side that is. Null if the two sides are joined another way too.
+ * What turns when `link`'s joint turns: its child's side (see above), and
+ * which side that is. Null if the two sides are joined another way too.
  */
-export function beyond(graph: Graph, link: Link, selected = -1): { side: "socket" | "peg"; nodes: Set<number> } | null {
-  const pegSide = reach(graph, link.peg.node, link);
-  if (pegSide.has(link.socket.node)) return null;
-  const socketSide = reach(graph, link.socket.node, link);
-  const pegFirst = pegSide.size !== socketSide.size ? pegSide.size < socketSide.size : !socketSide.has(selected);
-  return pegFirst ? { side: "peg", nodes: pegSide } : { side: "socket", nodes: socketSide };
+export function beyond(graph: Graph, link: Link): { side: "socket" | "peg"; nodes: Set<number> } | null {
+  const side = socketOf(graph, link).child ?? "peg";
+  const from = side === "peg" ? link.peg.node : link.socket.node;
+  const nodes = reach(graph, from, link);
+  if (nodes.has(side === "peg" ? link.socket.node : link.peg.node)) return null;
+  return { side, nodes };
 }
 
 /** A link's socket, placed (model space). */
