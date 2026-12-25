@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import { stackedOn, type Stackable, type Vec3 } from "@core/connect/stacking";
+import { stackedOn, studNeighbours, type Stackable, type Vec3 } from "@core/connect/stacking";
 
 /** A made-up 1 x 2 brick at (x, y, z) (its top; 24 high), upright or upside down. */
 function brick(id: number, x: number, y: number, z: number, upsideDown = false): Stackable {
@@ -42,5 +42,17 @@ describe("what is stacked on a part", () => {
   it("a part drawn in pieces (a submodel) counts all its pieces' studs", () => {
     const items = [brick(1, 0, 0, 0), { ...brick(1, 200, 0, 0) }, brick(2, 200, -24, 0)];
     expect([...stackedOn(items, new Set([1]))]).toEqual([2]);
+  });
+});
+
+describe("what holds a part by studs", () => {
+  it("either way: what stands on it and what it stands on; not what is off its studs or the wrong way up", () => {
+    const items = [brick(1, 0, 0, 0), brick(2, 0, -24, 0), brick(0, 20, 24, 0), brick(3, 5, -48, 0), brick(4, 40, 24, 0, true)];
+    const n = studNeighbours(items);
+    expect([...n.get(1)!].sort()).toEqual([0, 2]);
+    expect([...n.get(0)!]).toEqual([1]);
+    expect([...n.get(2)!]).toEqual([1]);
+    expect(n.has(3)).toBe(false);
+    expect(n.has(4)).toBe(false);
   });
 });

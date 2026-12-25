@@ -90,3 +90,49 @@ export function stackedOn(
   }
   return out;
 }
+
+/**
+ * Which of `items` hold each other by studs, either way (one standing on
+ * the other's studs, the other under it): each part's, by id.
+ */
+export function studNeighbours(items: readonly Stackable[]): Map<number, Set<number>> {
+  const out = new Map<number, Set<number>>();
+  const link = (a: number, b: number) => {
+    if (a === b) return;
+    for (const [x, y] of [
+      [a, b],
+      [b, a],
+    ]) {
+      const s = out.get(x);
+      if (s) s.add(y);
+      else out.set(x, new Set([y]));
+    }
+  };
+  const cells = new Map<string, { item: Stackable; at: Vec3 }[]>();
+  for (const item of items)
+    for (const at of item.sockets) {
+      const k = cell(at);
+      const list = cells.get(k);
+      if (list) list.push({ item, at });
+      else cells.set(k, [{ item, at }]);
+    }
+  for (const item of items)
+    for (const s of item.studs) {
+      const len = Math.hypot(s[1], s[4], s[7]) || 1;
+      const up = [-s[1] / len, -s[4] / len, -s[7] / len];
+      const at = [s[9], s[10], s[11]];
+      const base = at.map((v) => Math.round(v / STUD));
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dz = -1; dz <= 1; dz++)
+            for (const c of cells.get(`${base[0] + dx},${base[1] + dy},${base[2] + dz}`) ?? []) {
+              if (c.item.id === item.id) continue;
+              if (Math.hypot(c.at[0] - at[0], c.at[1] - at[1], c.at[2] - at[2]) > NEAR) continue;
+              const u = c.item.up;
+              const n = Math.hypot(u[0], u[1], u[2]) || 1;
+              if ((u[0] * up[0] + u[1] * up[1] + u[2] * up[2]) / n < SAME_WAY) continue;
+              link(item.id, c.item.id);
+            }
+    }
+  return out;
+}

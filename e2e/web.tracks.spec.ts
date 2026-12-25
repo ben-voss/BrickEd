@@ -159,3 +159,37 @@ test("a train motor dragged over a track goes onto it, along it", async ({ page 
   expect(on.m[9]).toBeCloseTo(track.m[9], 1);
   expect(errors).toEqual([]);
 });
+
+test("a train's wheels turned take its wagons: coupled by magnets, with what they stand on, down to their bogies", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  // A 9V motor facing +X with a brick on it and two plates and a buffer beam behind; a second beam coupled to that
+  // one by their magnets, standing on a 2 x 6 brick down in a bogie's well.
+  const start = await model(page, [
+    "1 4 -173 -8 -9 1 0 0 0 1 0 0 0 1 53401.dat",
+    "1 4 -493 -8 -9 1 0 0 0 1 0 0 0 1 53401.dat",
+    "1 4 -142.644 -86 -9 0 0 1 0 1 0 -1 0 0 2894c01.dat",
+    "1 4 -52.644 -94 -9 0 0 1 0 1 0 -1 0 0 3010.dat",
+    "1 4 -232.644 -78 -9 0 0 1 0 1 0 -1 0 0 3710.dat",
+    "1 4 -232.644 -86 -9 0 0 1 0 1 0 -1 0 0 3710.dat",
+    "1 4 -222.644 -94 -9 0 0 1 0 1 0 -1 0 0 4022c01.dat",
+    "1 4 -370.644 -94 -9 0 0 -1 0 1 0 1 0 0 4022c01.dat",
+    "1 4 -410.644 -86 -9 1 0 0 0 1 0 0 0 1 2456.dat",
+    "1 4 -440.644 -78 -9 0 0 1 0 1 0 -1 0 0 2878c01.dat",
+  ]);
+  // (Once the beams' pieces, and so their magnets, are read.)
+  await expect.poll(() => editor(page, `e.connectorsFor("4022c01.dat").filter((c) => c.kind === "magnet").length`)).toBe(4);
+  await editor(page, `e.select([${start[2].id}])`);
+  const wheels = page.locator(".properties").getByTestId("train-wheels");
+  const shown = Number(await wheels.inputValue());
+  // A turn back: all of it 2 pi 20 along -X; the track stays.
+  await wheels.fill(String(shown - 360));
+  await wheels.press("Enter");
+  await wheels.press("Escape");
+  const now = await parts(page);
+  expect(now.slice(0, 2)).toEqual(start.slice(0, 2));
+  for (let i = 2; i < start.length; i++) {
+    expect(now[i].m[9] - start[i].m[9], start[i].file).toBeCloseTo(-2 * Math.PI * 20, 1);
+    expect(now[i].m.slice(10), start[i].file).toEqual(start[i].m.slice(10));
+  }
+  expect(errors).toEqual([]);
+});

@@ -95,7 +95,9 @@ Only outputs with axle holes are driven: motors with an axle sticking out
 
 Train track and train motors (see `core/connect/tracks.ts`). Track pieces
 snap end to end; a train motor on track rides along it when its wheels turn
-(Wheels in Properties, or Run), taking what is joined to it and stacked on it.
+(Wheels in Properties, or Run), taking all that holds to it by studs (either
+way: what is on it, and what that stands on, down to a wagon's bogies) or by
+joints (a coupling's magnets: the wagons behind), but not the track.
 
 - `systems`: each kind of track: `top` (its rails' tops' height), `gauge`
   (how far apart its rails are, centre to centre) and `joins` (tracks whose

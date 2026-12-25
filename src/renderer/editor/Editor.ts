@@ -122,7 +122,7 @@ import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/
 import { posed, type Movement, type ShapePieces, type YExtent } from "@core/move/joints";
 import { HINGES, hingeMechanism, turn } from "@core/move/hinges";
 import { assemblyMechanism } from "@core/connect/assembly";
-import { stackedOn, type Stackable, type Vec3 as StackVec } from "@core/connect/stacking";
+import { stackedOn, studNeighbours, type Stackable, type Vec3 as StackVec } from "@core/connect/stacking";
 import { connectorsOf, isPart, placed, turns, type Connector as Joinable, type PartInfo } from "@core/connect/connectors";
 import { barSockets, clipPegs, minifigConnectors } from "@core/connect/minifig";
 import { technicConnectors } from "@core/connect/technic";
@@ -4125,8 +4125,9 @@ export class Editor {
   // ---- Trains ---------------------------------------------------------------------
   // Track pieces snap end to end (core/connect/tracks: their ends are
   // connectors). A train motor on track rides along it: turning its wheels
-  // (Properties, or Run) moves it, and all joined to it and stacked on it,
-  // that far along; dragged or dropped by a track, it goes onto it.
+  // (Properties, or Run) moves it, and the rest of the train (trainParts:
+  // all held to it by studs or joints, the wagons coupled behind and their
+  // bogies too), that far along; dragged or dropped by a track, it goes onto it.
 
   /** A part's lanes (core/connect/tracks), in its own space, as far as they're read yet; none for a submodel. */
   private lanesFor(file: string): readonly Lane[] {
@@ -4156,17 +4157,16 @@ export class Editor {
   }
 
   /**
-   * Train motor `id` as it stands: what goes with it (all joined to it and
-   * stacked on it, but track), the track but those, and where on it it
-   * stands (null: it isn't on track). Null if it isn't a train motor.
+   * Train motor `id` as it stands: what goes with it (see trainParts), the
+   * track but those, and where on it it stands (null: it isn't on track).
+   * Null if it isn't a train motor.
    */
   private trainOn(id: number, graph = connect(this.jointNodes())): (Ride & { place: TrackPlace | null }) | null {
     const refs = refsOf(this.resolved().file);
     const ref = refs.find((r) => r.id === id);
     const spec = ref && this.trainSpecOf(ref);
     if (!ref || !spec) return null;
-    const ids = new Set([id, ...this.connectedTo(graph, new Set([id]))]);
-    for (const r of refs) if (r.id !== id && ids.has(r.id) && this.lanesFor(r.file).length > 0) ids.delete(r.id);
+    const ids = this.trainParts(id, refs, graph);
     const net = this.trackNetOf(ids);
     return {
       id,
@@ -4176,6 +4176,30 @@ export class Editor {
       m: ref.m.slice(),
       refs: refs.filter((r) => ids.has(r.id)).map((r) => ({ id: r.id, m: r.m.slice() })),
     };
+  }
+
+  /**
+   * The parts of the train motor `id` (and it): all that holds to it, by
+   * studs either way (what is on it, and what it or that is on: a wagon's
+   * bricks and its bogies) or by joints (a coupling's magnets: the wagons
+   * behind), and so on, but not through track (or the trains on it too).
+   */
+  private trainParts(id: number, refs: readonly { id: number; file: string }[], graph: Graph): Set<number> {
+    const files = new Map(refs.map((r) => [r.id, r.file]));
+    const track = (n: number) => n !== id && this.lanesFor(files.get(n) ?? "").length > 0;
+    const joined = this.joinedIn(graph);
+    const studs = studNeighbours(this.stackables());
+    const out = new Set([id]);
+    const todo = [id];
+    while (todo.length > 0) {
+      const n = todo.pop()!;
+      for (const m of [...joined(n), ...(studs.get(n) ?? [])])
+        if (!out.has(m) && files.has(m) && !track(m)) {
+          out.add(m);
+          todo.push(m);
+        }
+    }
+    return out;
   }
 
   /**
