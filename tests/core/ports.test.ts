@@ -299,7 +299,17 @@ describe("Technic axles in library parts", async () => {
 });
 
 describe("axle holes drawn with the other hole primitives", async () => {
-  const ports = await portsOf(["30361d.dat", "5256.dat", "60672.dat", "80295.dat", "6611.dat", "5057.dat"]);
+  const ports = await portsOf([
+    "30361d.dat",
+    "5256.dat",
+    "60672.dat",
+    "80295.dat",
+    "6611.dat",
+    "5057.dat",
+    "2975.dat",
+    "72631.dat",
+    "72631c01.dat",
+  ]);
   const holes = (n: string) =>
     ports
       .get(n)!
@@ -337,6 +347,12 @@ describe("axle holes drawn with the other hole primitives", async () => {
 
   it("the library's hint where a hole is drawn by hand (axlehol0)", () => {
     expect(holes("5057.dat").length).toBeGreaterThan(0);
+  });
+
+  it("a touch sensor's button, whose opening is drawn by hand: from ports.json, in the sensors that use it", () => {
+    expect(holes("2975.dat")).toEqual([["axleHole", [10, 0, 0], [1, 0, 0]]]);
+    expect(holes("72631.dat")).toEqual([["axleHole", [50, 10, 0], [1, 0, 0]]]);
+    expect(holes("72631c01.dat")).toEqual([["axleHole", [50, 10, 0], [1, 0, 0]]]);
   });
 });
 
