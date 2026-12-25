@@ -257,6 +257,8 @@ function flatten(
           if (ports) {
             const placed = compose(m, cmd.m);
             ports.ports.push(...portsOfPrimitive(name, placed));
+            // (And what ports.json says a piece has, as a shortcut's pieces: a buffer beam's coupling pin hole.)
+            ports.ports.push(...specPorts(partPortSpecs(name), placed));
             if (isRound(name)) ports.rounds.push({ name, m: placed });
             // Which way it faces (a bar out, a hole in): out unless inverted (flatten keeps a mirrored copy's
             // triangles facing as they did, so a mirrored cylinder faces as the cylinder does).

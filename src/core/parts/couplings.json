@@ -1,0 +1,132 @@
+{
+  "$comment": [
+    "Copyright (c) 2021-2026 Ben Voß. Licensed under the MIT License. See LICENCE in the project root. SPDX-License-Identifier: MIT",
+    "Train couplings (see core/connect/couplings.ts and README.md here): buffer beams and magnets.",
+    "undersides: parts whose underside, where they go onto studs, isn't their bottom (a buffer beam's is its tongue, a 2 x 2 plate, above its",
+    "buffers and coupling): its sockets, every pair of an X in 'xs' and a Z in 'zs', at height 'y' (part space), each where a stud goes in.",
+    "magnets: each magnet's faces, by part: 'at' (its middle) and 'out' (the way it faces), part space. Two magnets' faces meet face to face,",
+    "upright (LDraw -Y up). A part made of others with magnets (a coupling, a buffer beam) has theirs."
+  ],
+  "undersides": {
+    "4022.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "4022c01.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "4022c02.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "45708.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "64422.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "64424.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "64424c01.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "91968.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "91968c01.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "91994.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "29085.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "29085c01.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "29084.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "64414.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "64415.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    },
+    "64415c01.dat": {
+      "xs": [-10, 10],
+      "zs": [-10, 10],
+      "y": 8
+    }
+  },
+  "magnets": {
+    "2959c01.dat": [
+      {
+        "at": [0, 0, -8],
+        "out": [0, 0, -1]
+      },
+      {
+        "at": [0, 0, 8],
+        "out": [0, 0, 1]
+      }
+    ],
+    "2959bc01.dat": [
+      {
+        "at": [0, 0, -8.75],
+        "out": [0, 0, -1]
+      },
+      {
+        "at": [0, 0, 8.75],
+        "out": [0, 0, 1]
+      }
+    ],
+    "64417c01.dat": [
+      {
+        "at": [0, 16, -40],
+        "out": [0, 0, -1]
+      }
+    ],
+    "64422.dat": [
+      {
+        "at": [0, 16, -70],
+        "out": [0, 0, -1]
+      }
+    ],
+    "64414.dat": [
+      {
+        "at": [0, 16, -70],
+        "out": [0, 0, -1]
+      }
+    ]
+  }
+}

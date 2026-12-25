@@ -62,6 +62,27 @@ describe("snapToStuds", () => {
     expect(snapToStuds({ ...two, m: IDENTITY }, below.studs, [0, 0, 39])!.m.slice(9)).toEqual([0, -24, 40]);
   });
 
+  it("takes the studs at the height pointed at: down in a well, not on its rim; not on a side", () => {
+    // A train bogie's: studs along its sides at the top, four down a 16 LDU deep well between them,
+    // and one sticking out sideways (X out) at an end.
+    const side = [0, -1, 0, 1, 0, 0, 0, 0, 1];
+    const studs = [
+      ...[-20, 0, 20].flatMap((z) => [at(-30, 0, z), at(30, 0, z)]),
+      ...[-20, 20].flatMap((z) => [at(-10, 16, z), at(10, 16, z)]),
+      at(58, 34, 0, side),
+    ];
+    // A 1 x 2 brick pointed at a well's stud: down on the well's two, not on the rim with its end over the well.
+    const two = brick(2, 1);
+    expect(snapToStuds({ ...two, m: IDENTITY }, studs, [10, 16, 20])!.m.slice(9)).toEqual([0, -8, 20]);
+    // Pointed at the rim: on it.
+    expect(snapToStuds({ ...two, m: IDENTITY }, studs, [30, -4, 20])!.m[10]).toBe(-24);
+    // A 2 x 2 by its middle, pointed between the well's studs: in the well, not on the stud on the side.
+    expect(snapToStuds({ ...brick(2, 2), m: IDENTITY }, studs, [0, 16, 10])!.m[10]).toBe(-8);
+    // A 2 x 6 brick, along the well, pointed at a stud of it: on all four, not one row on them and one in the rim.
+    const long = snapToStuds({ ...brick(2, 6), m: IDENTITY }, studs, [10, 16, 20])!.m;
+    expect(long.slice(9, 11)).toEqual([0, -8]);
+  });
+
   it("keeps the part's quarter turn, and takes on the studs' own", () => {
     const turned = [0, 0, 1, 0, 1, 0, -1, 0, 0];
     const two = brick(1, 2);

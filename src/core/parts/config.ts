@@ -9,9 +9,11 @@
  * This module reads them, as typed values: what they say is used by
  * ldraw/ports.ts (ports.json), connect/minifig.ts (minifig.json),
  * move/hinges.ts (hinges.json), connect/gears.ts (gears.json) and
- * connect/motors.ts (motors.json) and connect/tracks.ts (tracks.json).
+ * connect/motors.ts (motors.json), connect/tracks.ts (tracks.json) and
+ * connect/couplings.ts (couplings.json).
  */
 
+import couplingsJson from "./couplings.json";
 import gearsJson from "./gears.json";
 import hingesJson from "./hinges.json";
 import minifigJson from "./minifig.json";
@@ -246,3 +248,33 @@ export const trackSpec = (part: string): TrackSpec | null => TRACKS.get(configKe
 
 /** A part's train motor (tracks.json "trains"), or null if it isn't one. */
 export const trainSpec = (part: string): TrainSpec | null => TRAINS.get(configKey(part)) ?? null;
+
+/** A part's underside where it goes onto studs (couplings.json "undersides"): a socket at every X and Z pair, at height y (part space). */
+export interface UndersideSpec {
+  xs: number[];
+  zs: number[];
+  y: number;
+}
+
+/** A magnet's face (couplings.json "magnets"): its middle, and the way it faces (part space). */
+export interface MagnetSpec {
+  at: V3;
+  out: V3;
+}
+
+interface CouplingsFile {
+  undersides: Record<string, UndersideSpec | string>;
+  magnets: Record<string, MagnetSpec[] | string>;
+}
+
+const COUPLINGS = couplingsJson as unknown as CouplingsFile;
+const byPart = <T>(table: Record<string, T | string>) =>
+  new Map(Object.entries(table).flatMap(([k, v]) => (k.startsWith("$") || typeof v === "string" ? [] : [[configKey(k), v] as const])));
+const UNDERSIDES = byPart(COUPLINGS.undersides);
+const MAGNETS = byPart(COUPLINGS.magnets);
+
+/** A part's underside, if couplings.json says where it is (else it is its bottom: see ldraw/studSnap.ts). */
+export const undersideSpec = (part: string): UndersideSpec | null => UNDERSIDES.get(configKey(part)) ?? null;
+
+/** A part's own magnets' faces (couplings.json); none if it isn't listed. */
+export const magnetSpecs = (part: string): readonly MagnetSpec[] => MAGNETS.get(configKey(part)) ?? [];

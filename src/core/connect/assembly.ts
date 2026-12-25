@@ -18,7 +18,7 @@ import type { Mat } from "../document/Document";
 import { compose } from "../ldraw/matrix";
 import type { Mechanism } from "../move/mechanism";
 import { isPart, mirrors, turns, type Connector } from "./connectors";
-import { beyond, connect, socketOf, turnTo, type Link } from "./graph";
+import { beyond, connect, socketOf, turnTo, type Graph, type Link } from "./graph";
 import { turnLinks } from "./poses";
 
 /** How many steps a joint's way is sampled in, either side of where the shortcut has it (for its handle). */
@@ -34,8 +34,8 @@ export function assemblyMechanism(
   refs: readonly { file: string; color: number; m: Mat }[],
   connectorsOf: (file: string) => readonly Connector[],
 ): Mechanism | null {
-  const graph = connect(
-    refs.map((r, id) => ({ id, m: r.m, connectors: isPart(r.file.toLowerCase()) && !mirrors(r.m) ? connectorsOf(r.file) : [] })),
+  const graph = holdingFirst(
+    connect(refs.map((r, id) => ({ id, m: r.m, connectors: isPart(r.file.toLowerCase()) && !mirrors(r.m) ? connectorsOf(r.file) : [] }))),
   );
   const joints = graph.links
     .map((link) => ({ link, socket: socketOf(graph, link), side: beyond(graph, link) }))
@@ -87,4 +87,20 @@ export function assemblyMechanism(
       return pieces.map((p, i) => ({ ...p, m: ms[i].slice() }));
     },
   };
+}
+
+/**
+ * `graph` with its joints turned round where the side that would turn has
+ * the shortcut's first piece, its base (a buffer beam, not the coupling on
+ * its pin): the other side turns, the base staying where the library has it.
+ */
+function holdingFirst(graph: Graph): Graph {
+  const flip = new Set(graph.links.filter((l) => beyond(graph, l)?.nodes.has(0)));
+  if (flip.size === 0) return graph;
+  const nodes = graph.nodes.map((n) => ({ ...n, connectors: n.connectors.slice() }));
+  for (const l of flip) {
+    const c = nodes[l.socket.node].connectors[l.socket.connector];
+    nodes[l.socket.node].connectors[l.socket.connector] = { ...c, child: c.child ? undefined : "socket" };
+  }
+  return { nodes, links: graph.links };
 }

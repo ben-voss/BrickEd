@@ -20,7 +20,7 @@
 import type { Mat } from "../document/Document";
 import { transformPoint } from "../ldraw/matrix";
 import { trackSpec, type TrackSpec, type TrainSpec } from "../parts/config";
-import { isPart, type Connector, type PartReader } from "./connectors";
+import { facing, isPart, type Connector, type PartReader } from "./connectors";
 
 export type V3 = [number, number, number];
 
@@ -180,18 +180,9 @@ export function endConnectors(lanes: readonly Lane[]): Connector[] {
     // (A switch's two lanes start at the same end.)
     if (seen.some((s) => length(sub(s.at, e.at)) < 0.01 && dot(s.out, e.out) > 0.999)) continue;
     seen.push(e);
-    const kind = trackKind(lanes[e.lane].joins);
-    out.push({ kind, role: "peg", m: frame(e.at, e.out), motion: { kind: "fixed" } });
-    out.push({ kind, role: "socket", m: frame(e.at, scale(e.out, -1)), motion: { kind: "fixed" } });
+    out.push(...facing(trackKind(lanes[e.lane].joins), e.at, e.out));
   }
   return out;
-}
-
-/** A connector's frame at `at`: its Y along `y` (level), its X up (LDraw −Y). */
-function frame(at: V3, y: V3): Mat {
-  const x: V3 = [0, -1, 0];
-  const z = cross(x, y);
-  return [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2], at[0], at[1], at[2]];
 }
 
 /** A lane placed in the model: whose it is (a reference's id), its points, how far along it each is, which way is up. */

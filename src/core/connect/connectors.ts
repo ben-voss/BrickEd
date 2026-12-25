@@ -91,6 +91,23 @@ export function jointAngle(socket: Connector, peg: Connector, within = MEET): nu
   return (Math.atan2(r[2], r[0]) * 180) / Math.PI;
 }
 
+/**
+ * A face that meets any other of its kind facing it (a track's end, a
+ * magnet's face): a peg, its Y out of the face (`out`), and a socket, its Y
+ * into it, both at `at` with their X up (`up`, across `out`), fixed. So any
+ * two meet face to face, upright, and a part's own faces never each other.
+ */
+export function facing(kind: string, at: readonly number[], out: readonly number[], up: readonly number[] = [0, -1, 0]): Connector[] {
+  const frame = (y: readonly number[]): Mat => {
+    const z = [up[1] * y[2] - up[2] * y[1], up[2] * y[0] - up[0] * y[2], up[0] * y[1] - up[1] * y[0]];
+    return [up[0], y[0], z[0], up[1], y[1], z[1], up[2], y[2], z[2], at[0], at[1], at[2]];
+  };
+  return [
+    { kind, role: "peg", m: frame(out), motion: { kind: "fixed" } },
+    { kind, role: "socket", m: frame(out.map((v) => -v)), motion: { kind: "fixed" } },
+  ];
+}
+
 /** A part's name as a lookup key. */
 const key = (name: string) => name.toLowerCase().replace(/\//g, "\\");
 

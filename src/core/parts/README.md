@@ -28,6 +28,9 @@ Ports the geometry doesn't show.
 - `parts`: ports particular parts have. A handle drawn so that the geometry
   doesn't see it as a bar (half a cylinder, or not quite a bar's radius) is
   a `bar` from `from` to `to`: a shield's handle, a sword's grip.
+  Where a part is a piece of a shortcut, its ports are the shortcut's too:
+  the pin hole of the buffer beam `4022.dat`, that its coupling's pin
+  (`4022c01.dat`) turns in.
 
 A port's kinds are those of `ports.ts`: `clip`, `bar`, and `pinHole`,
 `axleHole` and `barHole` (`at` a point, `along` into the hole).
@@ -120,6 +123,21 @@ The switches' branches were traced from their rails in the library. Ramps,
 the 4.5V motor (its wheels are separate parts) and wagons' own bogies (a
 wagon goes where the motor it is on goes) aren't handled yet.
 
+## couplings.json
+
+Train couplings (see `core/connect/couplings.ts`).
+
+- `undersides`: parts that go onto studs by something other than their
+  bottom: a buffer beam by its tongue, its sockets' `xs` and `zs` and
+  their height `y` (the tongue's underside, below its top at 0).
+- `magnets`: each coupling magnet's faces by part, `at` its middle and
+  `out` the way it faces: any face meets any other face to face, so two
+  wagons' couplings snap together. A part made of these (a buffer beam with
+  its coupling) has its pieces' faces, so it needn't be listed.
+
+A shortcut's first piece (the buffer beam, not the coupling) stays where the
+library has it as the others turn on their joints.
+
 ## Checking a change
 
 `npx vitest run tests/core/partConfig.test.ts` checks these files against
@@ -130,3 +148,5 @@ holes on its output's line.
 `npx vitest run tests/core/tracks.test.ts` checks that each track piece has
 rails at each of its ends, as far apart as its system's, and that the 9V and
 12V train motors' wheels touch the rails where it says.
+`npx vitest run tests/core/couplings.test.ts` checks that each magnet's face
+and each buffer beam's tongue are where the library draws them.

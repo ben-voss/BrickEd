@@ -160,3 +160,74 @@ test("a part's side studs take parts sideways (a brick with a stud on one side)"
   under.forEach((v: number, i: number) => expect(v).toBeCloseTo(result.studWorld[i], 6));
   expect(errors).toEqual([]);
 });
+
+test("a brick pointed into a train bogie's well goes down onto the well's studs, not its rim's or its sides'", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const result = await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    e.selectAll();
+    e.deleteSelection();
+    e.paste("1 4 0 -64 0 1 0 0 0 1 0 0 0 1 2878c01.dat\n", null);
+    await e.sync.prepare(["2878c01.dat", "2456.dat", "3004.dat"]);
+    const bogie = e.sync.placements.find((p: { part: string }) => p.part === "2878c01.dat");
+    const [x, y, z] = bogie.m.slice(9);
+    // At one of the four studs 16 down the well (x ±10, z ±20 of the bogie's own).
+    const pointer = { key: bogie.key, point: { toArray: () => [x + 10, y + 16, z + 20] } };
+    const place = (part: string, m: number[]) => {
+      const box = e.viewer.partBounds(part);
+      return e
+        .studSnap(pointer, e.placing(part, m, [0, box.max.y, 0]))
+        ?.slice(9)
+        .map((v: number, k: number) => v - [x, y, z][k]);
+    };
+    return {
+      wellStuds: e.viewer.partStuds("2878c01.dat").filter((s: number[]) => s[10] === 16).length,
+      // A 2 x 6 brick along the well; a 1 x 2 across it.
+      long: place("2456.dat", [0, 0, 1, 0, 1, 0, -1, 0, 0, 0, 0, 0]),
+      short: place("3004.dat", [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]),
+    };
+  });
+  expect(result.wellStuds).toBe(4);
+  // Their undersides (24 below their tops) on the well's studs: across its middle, along it on a pair of them.
+  expect(result.long.slice(0, 2)).toEqual([0, -8]);
+  expect(Math.abs(result.long[2])).toBe(10);
+  expect(result.short).toEqual([0, -8, 20]);
+  expect(errors).toEqual([]);
+});
+
+test("a long brick held by its end goes into a bogie's well once it is over it, the pointer off the bogie", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const result = await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    e.selectAll();
+    e.deleteSelection();
+    // A bogie turned so its well runs along X; a 2 x 6 brick along X beside it.
+    e.paste("1 4 0 -64 0 0 0 1 0 1 0 -1 0 0 2878c01.dat\n1 1 0 -64 150 1 0 0 0 1 0 0 0 1 2456.dat\n", null);
+    await e.sync.prepare(["2878c01.dat", "2456.dat"]);
+    const refs = e.doc.files[0].lines.filter((l: { kind: string }) => l.kind === "ref");
+    const [bogie, brick] = refs.map((r: { m: number[] }) => r.m.slice(9));
+    e.select([refs[1].id]);
+    const V = e.viewer.active.camera.position.constructor;
+    // Seen from straight above: the pointer's ray at x, z.
+    const ray = (x: number, z: number) => ({ origin: new V(x, -1000, z), direction: new V(0, 1, 0) });
+    const listener = e.viewer.partDragListener;
+    // Held near its end (57 along from its middle, off the gizmo), and brought over the bogie: its middle over the
+    // middle of the well, the pointer past the bogie's end.
+    const key = e.sync.placements.find((p: { part: string }) => p.part === "2456.dat").key;
+    listener.start(new V(brick[0] + 57, brick[1], brick[2] + 17), ray(brick[0] + 57, brick[2] + 17), key);
+    listener.drag(ray(bogie[0] + 57, bogie[2] + 60), false, false);
+    listener.drag(ray(bogie[0] + 57, bogie[2] + 17), false, false);
+    const over = e.viewer.pickAlong(ray(bogie[0] + 57, bogie[2] + 17), () => false);
+    listener.end(true);
+    const moved = e.doc.files[0].lines.filter((l: { kind: string }) => l.kind === "ref")[1].m.slice(9);
+    return { offBogie: over === null || over.key === key, at: moved.map((v: number, k: number) => v - bogie[k]) };
+  });
+  // (Nothing of the bogie under the pointer.)
+  expect(result.offBogie).toBe(true);
+  // On the well's four studs (16 down, the brick's underside 24 below its top): across the well's middle, half a stud along.
+  expect(result.at.slice(1)).toEqual([-8, 0]);
+  expect(Math.abs(result.at[0])).toBe(10);
+  expect(errors).toEqual([]);
+});

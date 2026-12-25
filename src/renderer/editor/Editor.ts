@@ -127,7 +127,8 @@ import { connectorsOf, isPart, placed, turns, type Connector as Joinable, type P
 import { barSockets, clipPegs, minifigConnectors } from "@core/connect/minifig";
 import { technicConnectors } from "@core/connect/technic";
 import { MOTOR_JOINT, motorConnectors } from "@core/connect/motors";
-import { motorSpec, trainSpec, type TrainSpec } from "@core/parts/config";
+import { motorSpec, trainSpec, undersideSpec, type TrainSpec } from "@core/parts/config";
+import { magnetConnectors } from "@core/connect/couplings";
 import {
   along,
   lanesOf,
@@ -220,6 +221,8 @@ export function snapSteps(g: GridSettings): { across: number; vertical: number }
 
 /** How near a stud (LDU) the pointer must be on a part for stud snapping: about a stud and a half. */
 const STUD_REACH = 30;
+/** How far above a dragged part its studsUnder looks down from (LDU): over all of it, and of what it is level with. */
+const UNDER_FROM = 1000;
 /** A joint's handle's ring: its radius (LDU) where what it turns is on its axis (a head), and how many steps it is drawn in. */
 const JOINT_RING = 24;
 const JOINT_SAMPLES = 72;
@@ -1860,7 +1863,11 @@ export class Editor {
           .trim();
       shapes.push({ part: name, refs: refsOf(file).map((r) => ({ file: r.file, color: r.color, m: r.m })) });
     }
-    if (assembly && shapes[0]) await this.readPartInfos(shapes[0].refs.map((r) => r.file));
+    // (Its pieces' joints: their tables', and their ports, from their geometry.)
+    if (assembly && shapes[0]) {
+      const pieces = shapes[0].refs.map((r) => r.file).filter((f) => isPart(normaliseName(f)));
+      await Promise.all([this.readPartInfos(pieces), this.sync.prepare(pieces.map(normaliseName))]);
+    }
     const mechanism = hinge
       ? shapes[0]
         ? hingeMechanism(stem, shapes[0].refs)
@@ -3398,7 +3405,10 @@ export class Editor {
     const socketsOfPart = (part: string) => {
       if (!sockets.has(part)) {
         const box = this.viewer.partBounds(part);
-        sockets.set(part, box.isEmpty() ? null : socketsOf(box.min.toArray(), box.max.toArray(), this.viewer.partStuds(part)));
+        sockets.set(
+          part,
+          undersideSpec(part) ?? (box.isEmpty() ? null : socketsOf(box.min.toArray(), box.max.toArray(), this.viewer.partStuds(part))),
+        );
       }
       return sockets.get(part)!;
     };
@@ -3468,7 +3478,47 @@ export class Editor {
       const accept = blocked ? (m: Mat) => !blocked(compose(m, from)) : undefined;
       const onto = this.studSnap(pick, edit.placing, accept);
       if (onto) return compose(onto, from).map(clean);
+      // Else onto the studs under the part itself, as the drag along its plane would put it: the pointer, where
+      // it was held, can be off what it is going onto (a long brick held by its end, over a small bogie). Only
+      // across a level plane: up and down (a view that looks level), it would go back onto what it was lifted off.
+      const along = edit.normal === 1 ? this.alongPlane(edit, ray) : null;
+      const under = along && this.studsUnder(edit.placing, compose(along, edit.placing.m), accept);
+      if (under) return compose(under, from).map(clean);
     }
+    const moved = this.alongPlane(edit, ray);
+    if (moved && edit.blocked?.(moved)) return null; // collision detection: it stays at the last place it fitted
+    return moved;
+  }
+
+  /**
+   * Where `placing` goes onto the studs under it, as it would sit at `m`
+   * (the context's space): of the highest thing straight below its
+   * underside (its own down: looking from its sockets at its corners, the
+   * middles of its sides and its middle), not counting what is being
+   * dragged. Null if that has no studs within reach.
+   */
+  private studsUnder(placing: Placing, m: Mat, accept?: (m: Mat) => boolean): Mat | null {
+    const { xs, zs, y } = placing.sockets;
+    const ctx = this.resolved().m;
+    const placed = compose(ctx, m);
+    const down = transformPoint([...placed.slice(0, 9), 0, 0, 0], [0, 1, 0]);
+    const length = Math.hypot(...down) || 1;
+    const d = new Vector3(down[0] / length, down[1] / length, down[2] / length);
+    const some = (list: number[]) => [...new Set([list[0], list[Math.floor((list.length - 1) / 2)], list[list.length - 1]])];
+    let best: { hit: PickHit; from: StackVec; distance: number } | null = null;
+    for (const sx of some(xs))
+      for (const sz of some(zs)) {
+        const from: StackVec = [sx, y, sz];
+        const origin = new Vector3(...transformPoint(placed, from)).addScaledVector(d, -UNDER_FROM);
+        const hit = this.viewer.pickAlong({ origin, direction: d }, (key) => this.isDragged(key));
+        const distance = hit ? hit.point.distanceTo(origin) : Infinity;
+        if (hit && (!best || distance < best.distance)) best = { hit, from, distance };
+      }
+    return best && this.studSnap(best.hit, { ...placing, handle: best.from }, accept);
+  }
+
+  /** Where a part drag along its plane puts the parts (a transform of the context's space), on the grid; null if the pointer is off the plane. */
+  private alongPlane(edit: NonNullable<Editor["partDrag"]>, ray: LdrawRay): Mat | null {
     const m = this.resolved().m;
     const o = pointInContext(m, [ray.origin.x, ray.origin.y, ray.origin.z]);
     const d = directionInContext(m, [ray.direction.x, ray.direction.y, ray.direction.z]);
@@ -3483,9 +3533,7 @@ export class Editor {
     const snap = (v: number, step: number) => clean(Math.round(v / step) * step);
     const raw = hit.sub(edit.grab);
     const delta = new Vector3(snap(raw.x, across), snap(raw.y, vertical), snap(raw.z, across)).setComponent(n, 0);
-    const moved = translated(IDENTITY, delta.x, delta.y, delta.z);
-    if (edit.blocked?.(moved)) return null; // collision detection: it stays at the last place it fitted
-    return moved;
+    return translated(IDENTITY, delta.x, delta.y, delta.z);
   }
 
   /** Shows the selection moved by `moved` (a transform of the context's space), unless it already is. */
@@ -3588,7 +3636,9 @@ export class Editor {
       if (info === undefined) missing.push(n);
       return info ?? null;
     };
-    const out = [...connectorsOf(file, read, (d, part) => [...minifigConnectors(d, part), ...trackConnectors(part)])];
+    const out = [
+      ...connectorsOf(file, read, (d, part) => [...minifigConnectors(d, part), ...trackConnectors(part), ...magnetConnectors(part)]),
+    ];
     if (missing.length > 0) void this.readPartInfos(missing);
     if (!findFile(this.doc, file)) {
       const ports = this.viewer.partPorts(normaliseName(file));
@@ -4354,7 +4404,7 @@ export class Editor {
     const box = this.viewer.partBounds(part);
     if (box.isEmpty()) return null;
     return {
-      sockets: socketsOf(box.min.toArray(), box.max.toArray(), this.viewer.partStuds(part)),
+      sockets: undersideSpec(part) ?? socketsOf(box.min.toArray(), box.max.toArray(), this.viewer.partStuds(part)),
       handle: transformPoint(inverse(m), handle),
       m,
     };

@@ -99,6 +99,14 @@ const TURNS = [
   [0, 0, -1, 0, 1, 0, 1, 0, 0],
 ];
 
+/**
+ * How much nearer the pointer (squared LDU) a place with all of a part's
+ * sockets on studs counts as being than one with none on them: between two
+ * places about as near, the one it sits on more studs at (a 2 x 6 brick
+ * pointed at a stud of a well 2 studs wide: down in it, not half in its side).
+ */
+const ON_STUDS = 200;
+
 /** How far (LDU, across the stud's surface) a free place may be from the pointer, when some are taken (see snapToStuds). */
 export const FREE_REACH = 60;
 
@@ -139,18 +147,31 @@ export function snapToStuds(
     // The point, in the part's space as it would sit with its origin on the stud.
     const q = transformPoint(inverse([...rot, s[9], s[10], s[11]]), point);
     // The socket that brings the handle nearest it, P = handle - q on the lattice (and, to pass over taken places, the next nearest).
-    const k = accept ? 3 : 1;
+    const k = accept ? 3 : 2;
+    // (And the studs at the height pointed at first: a well's, not the rim's above it; not a stud on a side.)
+    const off = q[1] * q[1];
     for (const sx of nearest(xs, part.handle[0] - q[0], k))
       for (const sz of nearest(zs, part.handle[2] - q[2], k)) {
         const dx = part.handle[0] - sx - q[0];
         const dz = part.handle[2] - sz - q[2];
         // Socket (sx, y, sz) onto the stud's origin: t = S - R P.
         const t = transformPoint([...rot, 0, 0, 0], [sx, y, sz]);
-        candidates.push({ cost: dx * dx + dz * dz, snap: { m: [...rot, s[9] - t[0], s[10] - t[1], s[11] - t[2]], stud: index } });
+        candidates.push({ cost: dx * dx + dz * dz + off, snap: { m: [...rot, s[9] - t[0], s[10] - t[1], s[11] - t[2]], stud: index } });
       }
   });
-  // Nearest first; the first of equals (the first stud) wins.
+  // Nearest first; of those about as near, the one on more studs (see ON_STUDS); the first of equals (the first stud) wins.
   candidates.sort((a, b) => a.cost - b.cost);
+  const near = candidates.filter((c) => c.cost <= candidates[0].cost + ON_STUDS);
+  if (near.length > 1) {
+    const at = (v: readonly number[]) => v.map((x) => Math.round(x * 10)).join(" ");
+    const taken = new Set(studs.map((s) => at(s.slice(9, 12))));
+    for (const c of near) {
+      let on = 0;
+      for (const sx of xs) for (const sz of zs) if (taken.has(at(transformPoint(c.snap.m, [sx, y, sz])))) on++;
+      c.cost -= (ON_STUDS * on) / (xs.length * zs.length);
+    }
+    candidates.sort((a, b) => a.cost - b.cost);
+  }
   if (!accept) return candidates[0]?.snap ?? null;
   for (const c of candidates) {
     if (c.cost > FREE_REACH * FREE_REACH) break;
