@@ -28,12 +28,13 @@ export type Vec3 = [number, number, number];
 
 /**
  * The stud primitives a brick goes on (p/): ordinary, open, side (stud2a,
- * studa), round-part, octagonal and patterned studs. Not the tubes and pins
+ * studa), round-part, octagonal and patterned studs, and those with a hole
+ * at their edge (studh, studhl, studhr: a window or door frame's end). Not the tubes and pins
  * underneath (stud3, stud4, ...), and not Duplo, Quatro or Scala studs, which
  * are another size.
  */
 const SNAP_STUDS: ReadonlySet<string> = new Set(
-  ["", "2", "2a", "6", "6a", "9", "10", "13", "15", "17", "17a", "26", "a", "el", "p01", "x"].map((s) => `stud${s}.dat`),
+  ["", "2", "2a", "6", "6a", "9", "10", "13", "15", "17", "17a", "26", "a", "el", "h", "hl", "hr", "p01", "x"].map((s) => `stud${s}.dat`),
 );
 
 /** Whether a stud primitive (as a type-1 line names it) takes a brick. The old "stu2…" names are moved to "stud…". */

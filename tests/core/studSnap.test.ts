@@ -76,6 +76,12 @@ describe("sockets of library parts", () => {
     return { sockets: socketsOf(min, max, unpack(g.connectors), unpack(g.tubes)), bottom: max[1] };
   };
 
+  it("a window frame's studs: its end ones too, which have a hole at the edge (each once, its logo's copy inside it)", async () => {
+    const frame = (await geometriesOf(["6798.dat"])).get("6798.dat")!;
+    const xs = Array.from({ length: frame.connectors.length / 12 }, (_, i) => frame.connectors[12 * i + 9]).sort((a, b) => a - b);
+    expect(xs).toEqual([-20, 0, 20]);
+  });
+
   it("are a plate's or a brick's thickness down, whatever hangs below", async () => {
     // Bricks and plates: at their bottom. A towball, a bar, a ladder and a train base's sides reach below their tubes.
     const thickness: Record<string, number> = {
@@ -172,7 +178,18 @@ describe("snapToStuds", () => {
 
 describe("isSnapStud", () => {
   it("takes the studs bricks go on, under old names too, and not tubes or Duplo", () => {
-    for (const n of ["stud.dat", "STUD2.DAT", "stud2a.dat", "studa.dat", "stud10.dat", "stu22.dat", "stu2a.dat"])
+    for (const n of [
+      "stud.dat",
+      "STUD2.DAT",
+      "stud2a.dat",
+      "studa.dat",
+      "stud10.dat",
+      "stu22.dat",
+      "stu2a.dat",
+      "studh.dat",
+      "studhl.dat",
+      "studhr.dat",
+    ])
       expect(isSnapStud(n)).toBe(true);
     for (const n of ["stud3.dat", "stud4.dat", "stud4a.dat", "stud20.dat", "stud14.dat", "studline.dat", "4-4cyli.dat"])
       expect(isSnapStud(n)).toBe(false);
