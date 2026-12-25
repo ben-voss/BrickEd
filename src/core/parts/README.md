@@ -88,6 +88,38 @@ what it holds and the gears they drive.
 Only outputs with axle holes are driven: motors with an axle sticking out
 (the 9V mini-motor, the old 4.5V and 12V ones) aren't listed yet.
 
+## tracks.json
+
+Train track and train motors (see `core/connect/tracks.ts`). Track pieces
+snap end to end; a train motor on track rides along it when its wheels turn
+(Wheels in Properties, or Run), taking what is joined to it and stacked on it.
+
+- `systems`: each kind of track: `top` (its rails' tops' height), `gauge`
+  (how far apart its rails are, centre to centre) and `joins` (tracks whose
+  systems join the same name meet end to end: 9V and RC track do; 4.5V and
+  12V track do; the two kinds don't).
+- `shapes`: the lines a train's wheels follow along a piece, in its own
+  space: `straight` (its length, along X, centred), `curve` (its radius and
+  angle, centred on the origin, heading along X, turning towards −Z),
+  `crossing` (two straights, along X and along Z), `switch` (a straight of
+  `length` and, from its start, a branch: a cubic Bézier's four X, Z points,
+  turning towards −Z) and `flexible` (two halves of `half`, the second turned
+  by up to `bend`).
+- `parts`: each track piece by part: its `shape`, and for a switch its
+  `side` (`right`, towards −Z, or `left`) and `set` (`branch` where it sends
+  a train onto its branch; else straight on), for a flexible piece its
+  `bend` (`left`, `right`, or straight). A part made of these (four curves
+  in one, a switch with its lever) has its pieces' lines and ends, so it
+  needn't be listed.
+- `trains`: each train motor by part: `name`, `rpm` (its wheels' speed,
+  roughly) and `wheels`: where its `axles` are along its Z (its front +Z),
+  how far below its origin their `contact` with the rails is, and their
+  `radius` there (how far a turn moves it).
+
+The switches' branches were traced from their rails in the library. Ramps,
+the 4.5V motor (its wheels are separate parts) and wagons' own bogies (a
+wagon goes where the motor it is on goes) aren't handled yet.
+
 ## Checking a change
 
 `npx vitest run tests/core/partConfig.test.ts` checks these files against
@@ -95,3 +127,6 @@ the library: that each part and piece they name is there, and that each
 primitive or part they give ports to has them.
 `npx vitest run tests/core/motors.test.ts` checks that each motor has axle
 holes on its output's line.
+`npx vitest run tests/core/tracks.test.ts` checks that each track piece has
+rails at each of its ends, as far apart as its system's, and that the 9V and
+12V train motors' wheels touch the rails where it says.

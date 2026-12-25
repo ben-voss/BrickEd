@@ -9,7 +9,7 @@
  * This module reads them, as typed values: what they say is used by
  * ldraw/ports.ts (ports.json), connect/minifig.ts (minifig.json),
  * move/hinges.ts (hinges.json), connect/gears.ts (gears.json) and
- * connect/motors.ts (motors.json).
+ * connect/motors.ts (motors.json) and connect/tracks.ts (tracks.json).
  */
 
 import gearsJson from "./gears.json";
@@ -17,6 +17,7 @@ import hingesJson from "./hinges.json";
 import minifigJson from "./minifig.json";
 import motorsJson from "./motors.json";
 import portsJson from "./ports.json";
+import tracksJson from "./tracks.json";
 
 type V3 = [number, number, number];
 
@@ -183,3 +184,65 @@ const MOTORS = new Map(
 
 /** A part's motor (motors.json), or null if it isn't one. */
 export const motorSpec = (part: string): MotorSpec | null => MOTORS.get(configKey(part)) ?? null;
+
+/** A kind of track (tracks.json "systems"): its rails' tops' height (part space), how far apart they are, and which tracks' ends its ends meet (the same name). */
+export interface TrackSystemSpec {
+  top: number;
+  gauge: number;
+  joins: string;
+}
+
+/** The lines along a track piece a train follows (tracks.json "shapes"): see the file's notes. */
+export type TrackShapeSpec =
+  | { straight: number }
+  | { curve: { radius: number; angle: number } }
+  | { crossing: number }
+  | { switch: { length: number; branch: [number, number][] } }
+  | { flexible: { half: number; bend: number } };
+
+/** A track piece as tracks.json says: its shape and system; a switch's side and how it is set, a flexible piece's bend. */
+export interface TrackSpec {
+  shape: TrackShapeSpec;
+  system: TrackSystemSpec;
+  side?: "left" | "right";
+  set?: "branch";
+  bend?: "left" | "right";
+}
+
+/** A train motor as tracks.json says: its name, its wheels' speed (rpm), and its wheels: axles along its Z, where and how big they touch the rails. */
+export interface TrainSpec {
+  name: string;
+  rpm: number;
+  wheels: { axles: [number, number]; contact: number; radius: number };
+}
+
+interface TracksFile {
+  systems: Record<string, TrackSystemSpec>;
+  shapes: Record<string, TrackShapeSpec & { system: string }>;
+  parts: Record<string, { shape: string; side?: "left" | "right"; set?: "branch"; bend?: "left" | "right" } | string>;
+  trains: Record<string, TrainSpec | string>;
+}
+
+const TRACKS_FILE = tracksJson as unknown as TracksFile;
+
+const TRACKS = new Map(
+  Object.entries(TRACKS_FILE.parts).flatMap(([k, v]) => {
+    if (k.startsWith("$") || typeof v === "string") return [];
+    const shape = TRACKS_FILE.shapes[v.shape];
+    if (!shape) throw new Error(`tracks.json: part ${k} has an unknown shape ${v.shape}`);
+    const system = TRACKS_FILE.systems[shape.system];
+    if (!system) throw new Error(`tracks.json: shape ${v.shape} has an unknown system ${shape.system}`);
+    const spec: TrackSpec = { shape, system, side: v.side, set: v.set, bend: v.bend };
+    return [[configKey(k), spec] as const];
+  }),
+);
+
+const TRAINS = new Map(
+  Object.entries(TRACKS_FILE.trains).flatMap(([k, v]) => (k.startsWith("$") || typeof v === "string" ? [] : [[configKey(k), v] as const])),
+);
+
+/** A part's track (tracks.json), or null if it isn't one of its own (a piece made of them has theirs: see connect/tracks.ts). */
+export const trackSpec = (part: string): TrackSpec | null => TRACKS.get(configKey(part)) ?? null;
+
+/** A part's train motor (tracks.json "trains"), or null if it isn't one. */
+export const trainSpec = (part: string): TrainSpec | null => TRAINS.get(configKey(part)) ?? null;

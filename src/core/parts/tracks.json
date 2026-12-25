@@ -1,0 +1,482 @@
+{
+  "$comment": [
+    "Copyright (c) 2021-2026 Ben Voß. Licensed under the MIT License. See LICENCE in the project root. SPDX-License-Identifier: MIT",
+    "Train track and train motors (see core/connect/tracks.ts and README.md here). Track pieces snap end to end, and a train motor on",
+    "track rides along it when its wheels turn (Properties' Wheels, or Run).",
+    "systems: each kind of track: 'top' (the height of its rails' tops, part space: LDraw Y, down), 'gauge' (how far apart its rails are,",
+    "centre to centre) and 'joins' (the ends of tracks whose systems join the same name meet; others don't).",
+    "shapes: the lines a train's wheels follow along a piece, in its own space (X and Z, at its system's 'top'): 'straight' (its length, along X,",
+    "centred), 'curve' (its radius and angle: centred on the origin, heading along X, turning towards -Z), 'crossing' (two straights of a length,",
+    "along X and Z), 'switch' (a straight of 'length' along X, centred, and from its start a branch: a cubic Bezier's four points, turning",
+    "towards -Z; a part's 'side' left mirrors it), 'flexible' (two halves of 'half' each, the second turned by 'bend' degrees, at most).",
+    "parts: by part: its 'shape'; a switch's 'side' (right: towards -Z; left: +Z) and 'set' (branch: a train goes onto the branch; else",
+    "straight on), a flexible piece's 'bend' (left: towards +Z, right: -Z; else straight). A part made of these (four curves, a switch",
+    "with its lever) has its pieces' lines and ends.",
+    "trains: train motors, by part: 'name' (as Properties shows it), 'rpm' (its wheels' speed: approximate, a starting speed), and its",
+    "wheels: 'axles' (where its axles are along its Z, its front +Z), 'contact' (how far below its origin, along its Y, they touch the rails'",
+    "tops) and 'radius' (how far that is from the axles: how far it goes for a turn of them)."
+  ],
+  "systems": {
+    "9V": {
+      "top": -16,
+      "joins": "9V",
+      "gauge": 100
+    },
+    "12V": {
+      "top": 0,
+      "joins": "12V",
+      "gauge": 100
+    },
+    "4-wide": {
+      "top": -16,
+      "joins": "4-wide",
+      "gauge": 60
+    }
+  },
+  "shapes": {
+    "9V straight": {
+      "system": "9V",
+      "straight": 320
+    },
+    "9V curve": {
+      "system": "9V",
+      "curve": {
+        "radius": 800,
+        "angle": 22.5
+      }
+    },
+    "9V crossing": {
+      "system": "9V",
+      "crossing": 320
+    },
+    "9V switch": {
+      "system": "9V",
+      "switch": {
+        "length": 640,
+        "branch": [
+          [-320, 0],
+          [20, 0],
+          [149.077, -182.567],
+          [333.853, -259.104]
+        ]
+      }
+    },
+    "9V flexible": {
+      "system": "9V",
+      "flexible": {
+        "half": 40,
+        "bend": 5.625
+      }
+    },
+    "12V straight": {
+      "system": "12V",
+      "straight": 320
+    },
+    "12V curve": {
+      "system": "12V",
+      "curve": {
+        "radius": 800,
+        "angle": 22.5
+      }
+    },
+    "12V crossing": {
+      "system": "12V",
+      "crossing": 320
+    },
+    "12V points": {
+      "system": "12V",
+      "switch": {
+        "length": 640,
+        "branch": [
+          [-320, 0],
+          [-20, 0],
+          [20, -160],
+          [320, -160]
+        ]
+      }
+    },
+    "4-wide curve": {
+      "system": "4-wide",
+      "curve": {
+        "radius": 480,
+        "angle": 45
+      }
+    }
+  },
+  "parts": {
+    "74746.dat": {
+      "shape": "9V straight"
+    },
+    "53401.dat": {
+      "shape": "9V straight"
+    },
+    "74747.dat": {
+      "shape": "9V curve"
+    },
+    "53400.dat": {
+      "shape": "9V curve"
+    },
+    "32087.dat": {
+      "shape": "9V crossing"
+    },
+    "76049.dat": {
+      "shape": "9V crossing"
+    },
+    "64022.dat": {
+      "shape": "9V flexible"
+    },
+    "64022c01.dat": {
+      "shape": "9V flexible",
+      "bend": "left"
+    },
+    "64022c02.dat": {
+      "shape": "9V flexible",
+      "bend": "right"
+    },
+    "75541-f1.dat": {
+      "shape": "9V switch",
+      "side": "right"
+    },
+    "75541-f2.dat": {
+      "shape": "9V switch",
+      "side": "right",
+      "set": "branch"
+    },
+    "75542-f1.dat": {
+      "shape": "9V switch",
+      "side": "left"
+    },
+    "75542-f2.dat": {
+      "shape": "9V switch",
+      "side": "left",
+      "set": "branch"
+    },
+    "53404.dat": {
+      "shape": "9V switch",
+      "side": "right"
+    },
+    "53404c00.dat": {
+      "shape": "9V switch",
+      "side": "right"
+    },
+    "53404c01.dat": {
+      "shape": "9V switch",
+      "side": "right"
+    },
+    "53404c02.dat": {
+      "shape": "9V switch",
+      "side": "right",
+      "set": "branch"
+    },
+    "53407.dat": {
+      "shape": "9V switch",
+      "side": "left"
+    },
+    "53407c00.dat": {
+      "shape": "9V switch",
+      "side": "left"
+    },
+    "53407c01.dat": {
+      "shape": "9V switch",
+      "side": "left"
+    },
+    "53407c02.dat": {
+      "shape": "9V switch",
+      "side": "left",
+      "set": "branch"
+    },
+    "3228ac01.dat": {
+      "shape": "12V straight"
+    },
+    "3228ac02.dat": {
+      "shape": "12V straight"
+    },
+    "3228bc01.dat": {
+      "shape": "12V straight"
+    },
+    "3228bc02.dat": {
+      "shape": "12V straight"
+    },
+    "3240ac01.dat": {
+      "shape": "12V straight"
+    },
+    "3240ac02.dat": {
+      "shape": "12V straight"
+    },
+    "3240bc01.dat": {
+      "shape": "12V straight"
+    },
+    "3240bc02.dat": {
+      "shape": "12V straight"
+    },
+    "861c01.dat": {
+      "shape": "12V straight"
+    },
+    "861c02.dat": {
+      "shape": "12V straight"
+    },
+    "862ac01.dat": {
+      "shape": "12V straight"
+    },
+    "862ac02.dat": {
+      "shape": "12V straight"
+    },
+    "813c02-f1.dat": {
+      "shape": "12V straight"
+    },
+    "813c02-f2.dat": {
+      "shape": "12V straight"
+    },
+    "813c03-f1.dat": {
+      "shape": "12V straight"
+    },
+    "813c03-f2.dat": {
+      "shape": "12V straight"
+    },
+    "304c03.dat": {
+      "shape": "12V straight"
+    },
+    "304c04.dat": {
+      "shape": "12V straight"
+    },
+    "304c07.dat": {
+      "shape": "12V straight"
+    },
+    "304c08.dat": {
+      "shape": "12V straight"
+    },
+    "3229ac01.dat": {
+      "shape": "12V curve"
+    },
+    "3229bc01.dat": {
+      "shape": "12V curve"
+    },
+    "3241ac01.dat": {
+      "shape": "12V curve"
+    },
+    "866c01.dat": {
+      "shape": "12V curve"
+    },
+    "3231a.dat": {
+      "shape": "12V crossing"
+    },
+    "3231b.dat": {
+      "shape": "12V crossing"
+    },
+    "73698.dat": {
+      "shape": "12V crossing"
+    },
+    "948ac01.dat": {
+      "shape": "12V points",
+      "side": "left"
+    },
+    "948ac02.dat": {
+      "shape": "12V points",
+      "side": "left",
+      "set": "branch"
+    },
+    "948bc01.dat": {
+      "shape": "12V points",
+      "side": "left"
+    },
+    "948bc02.dat": {
+      "shape": "12V points",
+      "side": "left",
+      "set": "branch"
+    },
+    "948cc01.dat": {
+      "shape": "12V points",
+      "side": "left"
+    },
+    "948cc02.dat": {
+      "shape": "12V points",
+      "side": "left",
+      "set": "branch"
+    },
+    "949ac01.dat": {
+      "shape": "12V points",
+      "side": "right"
+    },
+    "949ac02.dat": {
+      "shape": "12V points",
+      "side": "right",
+      "set": "branch"
+    },
+    "949bc01.dat": {
+      "shape": "12V points",
+      "side": "right"
+    },
+    "949bc02.dat": {
+      "shape": "12V points",
+      "side": "right",
+      "set": "branch"
+    },
+    "949cc01.dat": {
+      "shape": "12V points",
+      "side": "right"
+    },
+    "949cc02.dat": {
+      "shape": "12V points",
+      "side": "right",
+      "set": "branch"
+    },
+    "73696c01.dat": {
+      "shape": "12V points",
+      "side": "left"
+    },
+    "73696c02.dat": {
+      "shape": "12V points",
+      "side": "left",
+      "set": "branch"
+    },
+    "73696c03.dat": {
+      "shape": "12V points",
+      "side": "left"
+    },
+    "73696c04.dat": {
+      "shape": "12V points",
+      "side": "left",
+      "set": "branch"
+    },
+    "73697c01.dat": {
+      "shape": "12V points",
+      "side": "right"
+    },
+    "73697c02.dat": {
+      "shape": "12V points",
+      "side": "right",
+      "set": "branch"
+    },
+    "73697c03.dat": {
+      "shape": "12V points",
+      "side": "right"
+    },
+    "73697c04.dat": {
+      "shape": "12V points",
+      "side": "right",
+      "set": "branch"
+    },
+    "73696ac01-f1.dat": {
+      "shape": "12V points",
+      "side": "right"
+    },
+    "73696ac01-f2.dat": {
+      "shape": "12V points",
+      "side": "right",
+      "set": "branch"
+    },
+    "73696ac02-f1.dat": {
+      "shape": "12V points",
+      "side": "right"
+    },
+    "73696ac02-f2.dat": {
+      "shape": "12V points",
+      "side": "right",
+      "set": "branch"
+    },
+    "73697ac01-f1.dat": {
+      "shape": "12V points",
+      "side": "left"
+    },
+    "73697ac01-f2.dat": {
+      "shape": "12V points",
+      "side": "left",
+      "set": "branch"
+    },
+    "73697ac02-f1.dat": {
+      "shape": "12V points",
+      "side": "left"
+    },
+    "73697ac02-f2.dat": {
+      "shape": "12V points",
+      "side": "left",
+      "set": "branch"
+    },
+    "85976.dat": {
+      "shape": "4-wide curve"
+    }
+  },
+  "trains": {
+    "2894c01.dat": {
+      "name": "9V Train Motor",
+      "rpm": 300,
+      "wheels": {
+        "axles": [-60, 60],
+        "contact": 62,
+        "radius": 20
+      }
+    },
+    "70358a.dat": {
+      "name": "9V Train Motor",
+      "rpm": 300,
+      "wheels": {
+        "axles": [-60, 60],
+        "contact": 62,
+        "radius": 20
+      }
+    },
+    "87574.dat": {
+      "name": "Power Functions Train Motor",
+      "rpm": 300,
+      "wheels": {
+        "axles": [-60, 60],
+        "contact": 62,
+        "radius": 21
+      }
+    },
+    "87574c01.dat": {
+      "name": "Power Functions Train Motor",
+      "rpm": 300,
+      "wheels": {
+        "axles": [-60, 60],
+        "contact": 62,
+        "radius": 21
+      }
+    },
+    "54754.dat": {
+      "name": "9V RC Train Motor",
+      "rpm": 300,
+      "wheels": {
+        "axles": [-60, 60],
+        "contact": 62,
+        "radius": 21
+      }
+    },
+    "54754p01.dat": {
+      "name": "9V RC Train Motor",
+      "rpm": 300,
+      "wheels": {
+        "axles": [-60, 60],
+        "contact": 62,
+        "radius": 21
+      }
+    },
+    "501ac01.dat": {
+      "name": "12V Train Motor",
+      "rpm": 250,
+      "wheels": {
+        "axles": [-60, 60],
+        "contact": 62,
+        "radius": 22
+      }
+    },
+    "501bc01.dat": {
+      "name": "12V Train Motor",
+      "rpm": 250,
+      "wheels": {
+        "axles": [-60, 60],
+        "contact": 62,
+        "radius": 22
+      }
+    },
+    "501cc01.dat": {
+      "name": "12V Train Motor",
+      "rpm": 250,
+      "wheels": {
+        "axles": [-60, 60],
+        "contact": 62,
+        "radius": 22
+      }
+    }
+  }
+}

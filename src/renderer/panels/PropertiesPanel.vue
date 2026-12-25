@@ -47,6 +47,8 @@ const AXES = [
 
 /** Up and down (Y) step by a brick, across by a stud, as the arrow keys do. */
 const moveStep = (axis: number) => (axis === 1 ? steps.value.vertical : steps.value.across);
+/** An angle (degrees) turned by whole turns into −180 to 180: where a slider within a turn shows it. */
+const withinTurn = (a: number) => ((((a + 180) % 360) + 360) % 360) - 180;
 
 const colours = computed(() => library.colors.filter((c) => c.code !== 16 && c.code !== 24));
 const colour = computed(() => (sel.value?.color == null ? undefined : library.colorOf(sel.value.color)));
@@ -346,6 +348,61 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
                 running ? 'Stops the motors, and puts back what they turned' : 'Runs every motor with an axle in it, each at its speed'
               "
               data-testid="motor-run"
+              @click="running ? store.editor?.stopMotors() : store.editor?.runMotors()"
+            >
+              {{ running ? "Stop" : "Run" }}
+            </button>
+          </div>
+        </div>
+        <div v-if="sel.train" class="movement" data-testid="train">
+          <h3
+            :title="
+              sel.train.wheels === null
+                ? 'Put it on a track to turn its wheels'
+                : 'How far its wheels have turned from the end of the track behind it: turning them moves it, and what is joined to it and on it, along the track'
+            "
+          >
+            Wheels <span class="unit">degrees</span>
+          </h3>
+          <div class="row">
+            <input
+              class="slider"
+              type="range"
+              aria-label="Wheels"
+              data-testid="train-wheels-slider"
+              min="-180"
+              max="180"
+              step="1"
+              :value="withinTurn(sel.train.wheels ?? 0)"
+              :disabled="sel.train.wheels === null"
+              @input="store.editor?.previewWheels(Number(($event.target as HTMLInputElement).value))"
+              @change="store.editor?.endWheels(true)"
+            />
+            <NumberField
+              class="amount"
+              :value="sel.train.wheels ?? 0"
+              :step="90"
+              label="Wheels"
+              :disabled="sel.train.wheels === null"
+              data-testid="train-wheels"
+              @commit="(v) => store.editor?.setWheels(v)"
+            />
+          </div>
+          <h3 title="How fast its wheels turn when it runs (negative: backwards); it isn't saved with the model">
+            Speed <span class="unit">rpm</span>
+          </h3>
+          <div class="row">
+            <NumberField
+              class="amount"
+              :value="sel.train.rpm"
+              :step="10"
+              label="Speed"
+              data-testid="train-speed"
+              @commit="(v) => store.editor?.setMotorSpeed(v)"
+            />
+            <button
+              :title="running ? 'Stops the motors, and puts back what they moved' : 'Runs every motor: train motors along their track'"
+              data-testid="train-run"
               @click="running ? store.editor?.stopMotors() : store.editor?.runMotors()"
             >
               {{ running ? "Stop" : "Run" }}

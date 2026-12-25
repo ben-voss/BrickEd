@@ -127,7 +127,22 @@ import { connectorsOf, isPart, placed, turns, type Connector as Joinable, type P
 import { barSockets, clipPegs, minifigConnectors } from "@core/connect/minifig";
 import { technicConnectors } from "@core/connect/technic";
 import { MOTOR_JOINT, motorConnectors } from "@core/connect/motors";
-import { motorSpec } from "@core/parts/config";
+import { motorSpec, trainSpec, type TrainSpec } from "@core/parts/config";
+import {
+  along,
+  lanesOf,
+  locate,
+  placeLanes,
+  trackConnectors,
+  trackNet,
+  trainPlace,
+  trainPose,
+  travelled,
+  type Lane,
+  type PlacedLane,
+  type TrackNet,
+  type TrackPlace,
+} from "@core/connect/tracks";
 import { clashes, gearShape, gearTrain, placeGear, type GearShape } from "@core/connect/gears";
 import {
   apart,
@@ -220,6 +235,10 @@ const JOINT_REACH = 24;
 const OVER_REACH = 48;
 /** A stud's height, LDU. */
 const STUD_HEIGHT = 4;
+/** How far a train motor's wheels may be from the track's rails' tops (LDU) and it still be on it (a turn of them moves it along). */
+const TRAIN_REACH = 24;
+/** How far from the track under the pointer (LDU) a train motor dragged or dropped onto it may go onto it. */
+const TRAIN_SNAP = 60;
 
 /** Whether moving parts by a transform (of the context's space) would put them into others: see Editor.blocker. */
 type Blocker = (moved: Mat) => boolean;
@@ -407,6 +426,8 @@ export class Editor {
     joinedBlockers: Map<number, Blocker | null>;
     /** Whether a move would put a gear dragged into another (always checked when snapping to a joint), if any is dragged. */
     gearClash: ((moved: Mat) => boolean) | null;
+    /** A train motor dragged (the selection's one), where it was, and the track but what moves: it goes onto that, if near. */
+    train: { spec: TrainSpec; m: Mat; net: TrackNet } | null;
   } | null = null;
 
   /**
@@ -467,6 +488,9 @@ export class Editor {
   } | null = null;
   /** The angle a joint was last turned to, as Properties shows it (−180 left at −180, not 180), by its parts' ids ("socket:peg"). */
   private jointShown: { key: string; value: number } | null = null;
+  /** A train motor's wheels being turned (Properties): it, where they were (degrees), where they're going; the edit so far. */
+  private wheelEdit: { ride: Ride & { place: TrackPlace }; from: number; target: number; op: Operation | null; stopped: boolean } | null =
+    null;
   /** Each motor's speed (rpm, by its reference's id; the way: its output's), where it isn't its own (motors.json). */
   private motorSpeeds = new Map<number, number>();
   /**
@@ -485,6 +509,8 @@ export class Editor {
       driven: { ids: Set<number>; centre: number[]; axis: number[]; factor: number }[];
       angle: number;
     }[];
+    /** The train motors on track: each with what goes with it, and how far it has gone. */
+    trains: (Ride & { place: TrackPlace; gone: number })[];
     last: number | null;
     op: Operation | null;
     frame: number;
@@ -1591,6 +1617,7 @@ export class Editor {
       joints: this.jointProperties(),
       poses: this.selectedFigure() ? MINIFIG_POSES.map(({ name, title }) => ({ name, title })) : null,
       motor: this.motorProperties(),
+      train: this.trainProperties(),
     };
   }
 
@@ -3321,6 +3348,7 @@ export class Editor {
       joints: joints.mine.length > 0 && joints.theirs.length > 0 ? joints : null,
       joinedBlockers: new Map<number, Blocker | null>(),
       gearClash: joints.mine.length > 0 ? this.gearClash(graph, moving) : null,
+      train: this.trainDragged(moving),
     };
   }
 
@@ -3411,6 +3439,11 @@ export class Editor {
     if (stack !== edit.stack) this.setStack(edit, stack);
     const pick = free ? null : this.viewer.pickAlong(ray, (key) => this.isDragged(key));
     const moved = this.draggedTo(edit, ray, free, pick);
+    // A train motor onto the track, near it or under the pointer.
+    if (!free && edit.train) {
+      const onto = this.trainSnap(edit.train, moved ?? edit.moved, pick);
+      if (onto) return this.previewDrag(edit, onto);
+    }
     // Onto a joint it fits, near it or the pointer: from where it would go, or where it is.
     if (!free && edit.joints) {
       const near = pick ? transformPoint(inverse(this.resolved().m), pick.point.toArray()) : null;
@@ -3555,7 +3588,7 @@ export class Editor {
       if (info === undefined) missing.push(n);
       return info ?? null;
     };
-    const out = [...connectorsOf(file, read, minifigConnectors)];
+    const out = [...connectorsOf(file, read, (d, part) => [...minifigConnectors(d, part), ...trackConnectors(part)])];
     if (missing.length > 0) void this.readPartInfos(missing);
     if (!findFile(this.doc, file)) {
       const ports = this.viewer.partPorts(normaliseName(file));
@@ -3909,7 +3942,7 @@ export class Editor {
   motorSpeed(id: number): number {
     const ref = refsOf(this.resolved().file).find((r) => r.id === id);
     const spec = ref && !findFile(this.doc, ref.file) ? motorSpec(normaliseName(ref.file)) : null;
-    return this.motorSpeeds.get(id) ?? spec?.rpm ?? 0;
+    return this.motorSpeeds.get(id) ?? spec?.rpm ?? (ref && this.trainSpecOf(ref)?.rpm) ?? 0;
   }
 
   /** The selected motor, for the Properties panel, else null. */
@@ -3922,7 +3955,7 @@ export class Editor {
   /** Sets the selected motor's speed (rpm; negative: the other way). Running, it changes at once. Not an edit: it isn't saved. */
   setMotorSpeed(rpm: number) {
     const refs = this.selectedRefs();
-    if (refs.length !== 1 || !Number.isFinite(rpm) || !this.motorProperties()) return;
+    if (refs.length !== 1 || !Number.isFinite(rpm) || (!this.motorProperties() && !this.trainSpecOf(refs[0]))) return;
     this.motorSpeeds.set(refs[0].id, rpm);
     this.changed();
   }
@@ -3940,6 +3973,7 @@ export class Editor {
   runMotors(): boolean {
     if (this.motorRun) return true;
     this.endJoint(true);
+    this.endWheels(true);
     const graph = connect(this.jointNodes());
     const files = new Map(refsOf(this.resolved().file).map((r) => [r.id, r.file]));
     const drives: NonNullable<Editor["motorRun"]>["drives"] = [];
@@ -3967,11 +4001,26 @@ export class Editor {
       const way = s[1] * along[0] + s[4] * along[1] + s[7] * along[2] < 0 ? -1 : 1;
       drives.push({ id: motor.id, link, side: side.side, way, ids: this.turnedWith(graph, link, side.nodes), driven, angle: 0 });
     }
-    if (drives.length === 0) {
-      this.onBlocked(jammed ? "It can't turn: the gears it turns are held." : "No motor has an axle in its output to turn.");
+    // Train motors on track: along it.
+    const trains: NonNullable<Editor["motorRun"]>["trains"] = [];
+    let offTrack = false;
+    for (const r of refsOf(this.resolved().file)) {
+      if (!this.trainSpecOf(r)) continue;
+      const t = this.trainOn(r.id, graph);
+      if (t?.place) trains.push({ ...t, place: t.place, gone: 0 });
+      else offTrack = true;
+    }
+    if (drives.length === 0 && trains.length === 0) {
+      this.onBlocked(
+        jammed
+          ? "It can't turn: the gears it turns are held."
+          : offTrack
+            ? "No train motor is on a track, and no motor has an axle in its output to turn."
+            : "No motor has an axle in its output to turn.",
+      );
       return false;
     }
-    this.motorRun = { graph, drives, last: null, op: null, frame: requestAnimationFrame((t) => this.runFrame(t)) };
+    this.motorRun = { graph, drives, trains, last: null, op: null, frame: requestAnimationFrame((t) => this.runFrame(t)) };
     this.changed();
     return true;
   }
@@ -3996,6 +4045,14 @@ export class Editor {
         for (const n of run.graph.nodes) if (g.ids.has(n.id) && !changes.has(n.id)) changes.set(n.id, compose(r, n.m).map(clean));
       }
     }
+    for (const t of run.trains) {
+      // (rpm: 6° a second; a degree moves it a degree's worth of its wheels' round. At the track's end, it stays there.)
+      t.gone += ((6 * this.motorSpeed(t.id) * dt * Math.PI) / 180) * t.spec.wheels.radius;
+      const went = this.trainAlong(t, t.gone);
+      if (!went) continue;
+      t.gone = went.ds;
+      this.trainChanges(t, went.pose, changes);
+    }
     if (changes.size > 0) {
       run.op = this.moveOp("Run Motors", changes, false);
       this.unrested = null;
@@ -4013,6 +4070,180 @@ export class Editor {
     cancelAnimationFrame(run.frame);
     run.op?.revert(this.doc);
     if (update) void this.afterEdit();
+  }
+
+  // ---- Trains ---------------------------------------------------------------------
+  // Track pieces snap end to end (core/connect/tracks: their ends are
+  // connectors). A train motor on track rides along it: turning its wheels
+  // (Properties, or Run) moves it, and all joined to it and stacked on it,
+  // that far along; dragged or dropped by a track, it goes onto it.
+
+  /** A part's lanes (core/connect/tracks), in its own space, as far as they're read yet; none for a submodel. */
+  private lanesFor(file: string): readonly Lane[] {
+    if (findFile(this.doc, file)) return [];
+    const missing: string[] = [];
+    const read = (name: string): PartInfo | null => {
+      const n = normaliseName(name);
+      const info = this.partInfos.get(n);
+      if (info === undefined) missing.push(n);
+      return info ?? null;
+    };
+    const out = lanesOf(file, read);
+    if (missing.length > 0) void this.readPartInfos(missing);
+    return out;
+  }
+
+  /** The track in the file being edited, but the parts `skip` (by id), placed. */
+  private trackNetOf(skip: ReadonlySet<number>): TrackNet {
+    const lanes: PlacedLane[] = [];
+    for (const r of refsOf(this.resolved().file)) if (!skip.has(r.id)) lanes.push(...placeLanes(r.id, r.m, this.lanesFor(r.file)));
+    return trackNet(lanes);
+  }
+
+  /** A reference's train motor (tracks.json), if it is one (a library part). */
+  private trainSpecOf(ref: { file: string }): TrainSpec | null {
+    return findFile(this.doc, ref.file) ? null : trainSpec(normaliseName(ref.file));
+  }
+
+  /**
+   * Train motor `id` as it stands: what goes with it (all joined to it and
+   * stacked on it, but track), the track but those, and where on it it
+   * stands (null: it isn't on track). Null if it isn't a train motor.
+   */
+  private trainOn(id: number, graph = connect(this.jointNodes())): (Ride & { place: TrackPlace | null }) | null {
+    const refs = refsOf(this.resolved().file);
+    const ref = refs.find((r) => r.id === id);
+    const spec = ref && this.trainSpecOf(ref);
+    if (!ref || !spec) return null;
+    const ids = new Set([id, ...this.connectedTo(graph, new Set([id]))]);
+    for (const r of refs) if (r.id !== id && ids.has(r.id) && this.lanesFor(r.file).length > 0) ids.delete(r.id);
+    const net = this.trackNetOf(ids);
+    return {
+      id,
+      spec,
+      net,
+      place: trainPlace(net, ref.m, spec.wheels, TRAIN_REACH),
+      m: ref.m.slice(),
+      refs: refs.filter((r) => ids.has(r.id)).map((r) => ({ id: r.id, m: r.m.slice() })),
+    };
+  }
+
+  /**
+   * Where train `t` stands gone `ds` (LDU, negative: back) along the track
+   * from where it stood: its pose, and how far it went (less, if it stopped
+   * at the track's end). Null if it can't stand anywhere on it.
+   */
+  private trainAlong(t: Ride & { place: TrackPlace }, ds: number): { pose: Mat; ds: number } | null {
+    const at = (d: number) => {
+      const a = along(t.net, t.place, d);
+      return a.short > 1e-6 ? null : trainPose(t.net, a.place, t.spec.wheels);
+    };
+    const pose = at(ds);
+    if (pose) return { pose, ds };
+    // Short of the end: as far as both its axles stay on.
+    let ok = 0;
+    let bad = ds;
+    for (let i = 0; i < 30; i++) {
+      const mid = (ok + bad) / 2;
+      if (at(mid)) ok = mid;
+      else bad = mid;
+    }
+    const last = at(ok);
+    return last && { pose: last, ds: ok };
+  }
+
+  /** `changes` with train `t`'s parts where `pose` puts it (but those already in them). */
+  private trainChanges(t: Ride, pose: Mat, changes = new Map<number, Mat>()): Map<number, Mat> {
+    const by = compose(pose, inverse(t.m));
+    for (const r of t.refs) if (!changes.has(r.id)) changes.set(r.id, compose(by, r.m).map(clean));
+    return changes;
+  }
+
+  /** How far train `t`'s wheels have turned (degrees, not within a turn): how far along the track it is (see travelled). */
+  private wheelAngle(t: Ride & { place: TrackPlace }): number {
+    return ((travelled(t.net, t.place) / t.spec.wheels.radius) * 180) / Math.PI;
+  }
+
+  /** The selected train motor, for the Properties panel, else null. */
+  private trainProperties(): SelectionProperties["train"] {
+    const refs = this.selectedRefs();
+    if (refs.length !== 1 || !this.trainSpecOf(refs[0])) return null;
+    const t = this.trainOn(refs[0].id)!;
+    const wheels = t.place ? Math.round(this.wheelAngle({ ...t, place: t.place }) * 100) / 100 || 0 : null;
+    return { name: t.spec.name, rpm: this.motorSpeed(t.id), wheels };
+  }
+
+  /**
+   * Turns the selected train motor's wheels to `angle` degrees (see
+   * trainProperties), moving it along the track, and what goes with it; with
+   * `nearest` (a slider, within a turn), to the angle nearest where they were
+   * of those a whole number of turns from it (179 to -179: on by 2). Shown at
+   * once, one undo step when endWheels commits it; at the track's end, it
+   * stops.
+   */
+  previewWheels(angle: number, nearest = true) {
+    if (!Number.isFinite(angle)) return;
+    this.stopMotors();
+    if (!this.wheelEdit) {
+      const refs = this.selectedRefs();
+      const t = refs.length === 1 ? this.trainOn(refs[0].id) : null;
+      if (!t?.place) return;
+      const ride = { ...t, place: t.place };
+      const from = this.wheelAngle(ride);
+      this.wheelEdit = { ride, from, target: from, op: null, stopped: false };
+    }
+    const edit = this.wheelEdit;
+    edit.op?.revert(this.doc);
+    edit.op = null;
+    edit.target = nearest ? angle + 360 * Math.round((edit.target - angle) / 360) : angle;
+    const ds = (((edit.target - edit.from) * Math.PI) / 180) * edit.ride.spec.wheels.radius;
+    const went = this.trainAlong(edit.ride, ds);
+    edit.stopped = !went || Math.abs(went.ds - ds) > 1e-6;
+    if (went) {
+      edit.op = this.moveOp("Turn Wheels", this.trainChanges(edit.ride, went.pose), false);
+      edit.op.apply(this.doc);
+    }
+    void this.afterEdit();
+  }
+
+  /** Ends turning a train motor's wheels: kept as one undo step (`commit`), or put back. */
+  endWheels(commit: boolean) {
+    const edit = this.wheelEdit;
+    this.wheelEdit = null;
+    if (!edit?.op) return;
+    if (commit) this.history.record(this.restAfterDrag(edit.op));
+    else edit.op.revert(this.doc);
+    void this.afterEdit();
+  }
+
+  /** Turns the selected train motor's wheels to `angle` degrees: by the difference (see previewWheels). One undo step; a notice at the track's end. */
+  setWheels(angle: number) {
+    this.previewWheels(angle, false);
+    const stopped = this.wheelEdit?.stopped;
+    this.endWheels(true);
+    if (stopped) this.onBlocked("It stopped at the end of the track.");
+  }
+
+  /** The train motor of the parts dragged (`moving`: the selection's one, if only one is), and the track but them; null if none. */
+  private trainDragged(moving: ReadonlySet<number>): NonNullable<Editor["partDrag"]>["train"] {
+    const trains = this.selectedRefs().filter((r) => this.trainSpecOf(r));
+    if (trains.length !== 1) return null;
+    return { spec: this.trainSpecOf(trains[0])!, m: trains[0].m.slice(), net: this.trackNetOf(moving) };
+  }
+
+  /**
+   * A train motor dragged by `moved` (a change of the context's space) onto
+   * the track: where the pointer is on it (`pick`), or where it would stand
+   * near it; the change that puts it there, facing along it the way nearest
+   * it was. Null if it isn't near track.
+   */
+  private trainSnap(train: NonNullable<NonNullable<Editor["partDrag"]>["train"]>, moved: Mat, pick: PickHit | null): Mat | null {
+    const m = compose(moved, train.m);
+    const near = pick ? transformPoint(inverse(this.resolved().m), pick.point.toArray()) : null;
+    const place =
+      (near && locate(train.net, near, [m[2], m[5], m[8]], TRAIN_SNAP)) ?? trainPlace(train.net, m, train.spec.wheels, TRAIN_REACH);
+    const pose = place && trainPose(train.net, place, train.spec.wheels);
+    return pose && compose(pose, inverse(train.m)).map(clean);
   }
 
   /**
@@ -4322,6 +4553,14 @@ export class Editor {
     const gears = shape ? this.gearsOf(graph).map((g) => placeGear(g.node, g.shape, graph.nodes[g.node].m)) : [];
     const clear = shape && gears.length > 0 ? (at: Mat) => !gears.some((b) => clashes(placeGear(-1, shape, at), b)) : undefined;
     m = this.jointSnap(this.connectorsFor(part), theirs, m, near, false, clear, over) ?? m;
+    // A train motor dropped on track: on it, along it.
+    const train = findFile(this.doc, part) ? null : trainSpec(name);
+    if (train && near) {
+      const net = this.trackNetOf(new Set());
+      const place = locate(net, near, [m[2], m[5], m[8]], TRAIN_SNAP);
+      const pose = place && trainPose(net, place, train.wheels);
+      if (pose) m = pose.map(clean);
+    }
     // A flexible part goes in as a path of its own (see core/flex), straight, as the library's part is.
     const description = this.viewer.partDescription(part) ?? "";
     const kind = flexKindOf(part, description);
@@ -4817,6 +5056,21 @@ export interface SelectionProperties {
   poses: { name: string; title: string }[] | null;
   /** One motor selected: its name, and its speed (rpm; negative: the other way); else null. */
   motor: { name: string; rpm: number } | null;
+  /**
+   * One train motor selected: its name, its speed (rpm), and how far its
+   * wheels have turned (degrees: how far along the track it is, from its end
+   * behind it; null if it isn't on track); else null.
+   */
+  train: { name: string; rpm: number; wheels: number | null } | null;
+}
+
+/** A train motor riding the track: its id and spec, the track but what goes with it, where it was, and what goes with it (ids, where they were). */
+interface Ride {
+  id: number;
+  spec: TrainSpec;
+  net: TrackNet;
+  m: Mat;
+  refs: { id: number; m: Mat }[];
 }
 
 /** An angle (degrees) within ±180 as a joint's is shown: as it is if it is (−180 and 180 both kept), else turned by whole turns into it. */
