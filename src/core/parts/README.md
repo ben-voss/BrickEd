@@ -134,8 +134,9 @@ their wagons (a wagon's are held as it is) aren't handled yet.
 Train couplings (see `core/connect/couplings.ts`).
 
 - `undersides`: parts that go onto studs by something other than their
-  bottom: a buffer beam by its tongue, its sockets' `xs` and `zs` and
-  their height `y` (the tongue's underside, below its top at 0).
+  bottom, or their tubes' open ends (see socketsOf in
+  core/ldraw/studSnap.ts): a buffer beam by its tongue, its sockets' `xs`
+  and `zs` and their height `y` (the tongue's underside, below its top at 0).
 - `magnets`: each coupling magnet's faces by part, `at` its middle and
   `out` the way it faces: any face meets any other face to face, so two
   wagons' couplings snap together. A part made of these (a buffer beam with

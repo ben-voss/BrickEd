@@ -1507,11 +1507,15 @@ export class Viewer {
    * its geometry isn't loaded.
    */
   partStuds(part: string): number[][] {
-    const c = this.partData.get(part)?.connectors;
-    if (!c) return [];
-    const out: number[][] = [];
-    for (let i = 0; i + 12 <= c.length; i += 12) out.push(Array.from(c.subarray(i, i + 12)));
-    return out;
+    return transforms(this.partData.get(part)?.connectors);
+  }
+
+  /**
+   * The tubes under a part (PartGeometryData.tubes), as LDraw transforms in
+   * part space, as drawn. Empty if its geometry isn't loaded.
+   */
+  partTubes(part: string): number[][] {
+    return transforms(this.partData.get(part)?.tubes);
   }
 
   /**
@@ -2866,4 +2870,12 @@ interface Stamped {
 
 function sameRgb(a: readonly number[], b: readonly number[]): boolean {
   return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+/** Transforms packed 12 numbers each (PartGeometryData.connectors, .tubes), unpacked; empty for none. */
+function transforms(c: Float32Array | undefined): number[][] {
+  const out: number[][] = [];
+  if (!c) return out;
+  for (let i = 0; i + 12 <= c.length; i += 12) out.push(Array.from(c.subarray(i, i + 12)));
+  return out;
 }

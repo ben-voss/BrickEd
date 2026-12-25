@@ -4,7 +4,8 @@
 
 import { describe, expect, it } from "vitest";
 import { compose, IDENTITY, inverse, transformPoint } from "../../src/core/ldraw/matrix";
-import { isSnapStud, snapToStuds, socketsOf, type Vec3 } from "../../src/core/ldraw/studSnap";
+import { isSnapStud, isTube, snapToStuds, socketsOf, type Vec3 } from "../../src/core/ldraw/studSnap";
+import { geometriesOf } from "./libraryPorts";
 
 const at = (x: number, y: number, z: number, r: readonly number[] = IDENTITY) => [...r.slice(0, 9), x, y, z];
 const close = (a: readonly number[], b: readonly number[]) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i], 6));
@@ -41,6 +42,57 @@ describe("socketsOf", () => {
     // A 1 x 2 plate with a clip sticking out at one side: its bounds run 6 LDU further, its studs don't.
     const s = socketsOf([-20, -4, -10], [26, 8, 10], [at(-10, 0, 0), at(10, 0, 0)]);
     expect(s.xs).toEqual([-10, 10]);
+  });
+  it("puts them at the open ends of the tubes underneath, where something hangs below them", () => {
+    // A 2 x 2 plate with a towball 4 below its underside: its tube drawn down from y 4, 4 long.
+    const studs = [at(-10, 0, -10), at(10, 0, -10), at(-10, 0, 10), at(10, 0, 10)];
+    const tube = at(0, 4, 0, [1, 0, 0, 0, -1, 0, 0, 0, 1]);
+    expect(socketsOf([-20, -4, -20], [20, 12, 20], studs, [tube])).toEqual({ xs: [-10, 10], zs: [-10, 10], y: 8 });
+    // The lowest of them; a tube on its side (on a bracket's face) doesn't count.
+    const lower = at(0, 4, 20, [1, 0, 0, 0, -5, 0, 0, 0, 1]);
+    const side = at(0, 40, 0, [0, 1, 0, -1, 0, 0, 0, 0, 1]);
+    expect(socketsOf([-20, -4, -20], [20, 50, 20], studs, [tube, lower, side]).y).toBe(24);
+    expect(socketsOf([-20, -4, -20], [20, 50, 20], studs, [side]).y).toBe(50);
+  });
+  it("knows the tubes from the other stud primitives", () => {
+    for (const n of ["stud3.dat", "stud4.dat", "stud4a.dat", "stud4f2w.dat", "stud12.dat", "stud16a.dat", "stu24.dat", "STUD23D.DAT"])
+      expect(isTube(n), n).toBe(true);
+    for (const n of ["stud.dat", "stud2.dat", "stud8.dat", "stud11.dat", "stud7.dat", "stud14.dat", "stud25.dat"])
+      expect(isTube(n), n).toBe(false);
+  });
+});
+
+describe("sockets of library parts", () => {
+  /** Where its sockets are, from its geometry as the worker builds it. */
+  const underside = (g: { connectors: Float32Array; tubes: Float32Array; positions: Float32Array }) => {
+    const unpack = (c: Float32Array) => Array.from({ length: c.length / 12 }, (_, i) => Array.from(c.subarray(12 * i, 12 * i + 12)));
+    const min: Vec3 = [Infinity, Infinity, Infinity];
+    const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < g.positions.length; i += 3)
+      for (let k = 0; k < 3; k++) {
+        min[k] = Math.min(min[k], g.positions[i + k]);
+        max[k] = Math.max(max[k], g.positions[i + k]);
+      }
+    return { sockets: socketsOf(min, max, unpack(g.connectors), unpack(g.tubes)), bottom: max[1] };
+  };
+
+  it("are a plate's or a brick's thickness down, whatever hangs below", async () => {
+    // Bricks and plates: at their bottom. A towball, a bar, a ladder and a train base's sides reach below their tubes.
+    const thickness: Record<string, number> = {
+      "3001.dat": 24,
+      "3020.dat": 8,
+      "3731.dat": 8,
+      "3184.dat": 8,
+      "3661.dat": 8,
+      "4175.dat": 8,
+      "6584.dat": 8,
+    };
+    const geometry = await geometriesOf(Object.keys(thickness));
+    for (const [part, y] of Object.entries(thickness)) {
+      const { sockets, bottom } = underside(geometry.get(part)!);
+      expect(sockets.y, part).toBeCloseTo(y, 3);
+      if (!["3001.dat", "3020.dat"].includes(part)) expect(bottom, part).toBeGreaterThan(y);
+    }
   });
 });
 

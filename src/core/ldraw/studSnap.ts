@@ -17,7 +17,10 @@
  * its own studs. For bricks, plates, tiles and slopes these are exactly where
  * the studs below go in. It is a guess from the part's shape, since parts
  * don't record their sockets: a part narrower than a stud gets one socket in
- * the middle.
+ * the middle. Where the part has tubes underneath (stud3.dat, stud4.dat and
+ * their kin, see isTube), the sockets are at the tubes' open ends instead: a
+ * plate with a towball, a dish turned over or a train base with buffers
+ * reaches below the place its tubes stand on the studs.
  */
 import { compose, inverse, transformPoint } from "./matrix";
 
@@ -38,6 +41,20 @@ export function isSnapStud(name: string): boolean {
   return SNAP_STUDS.has(name.toLowerCase().replace(/^stu2/, "stud"));
 }
 
+/**
+ * The tubes under a part that studs go in beside (p/): solid (stud3) and open
+ * (stud4), with their variants (no base edges, sloped, filleted, split,
+ * square, snap, slot), and the underside cross (stud12). Each is drawn from
+ * its top (where it meets the part, at the origin) down its -Y to its open
+ * end 4 units along. Not Duplo's (stud8, stud11 and kin).
+ */
+const TUBE = /^stud(3|3a|4[a-z0-9]*|12|16[a-z]*|18a|21a|22a|23[a-z]*)\.dat$/;
+
+/** Whether a primitive (as a type-1 line names it) is a tube under a part (see TUBE). The old "stu2…" names are moved to "stud…". */
+export function isTube(name: string): boolean {
+  return TUBE.test(name.toLowerCase().replace(/^stu2/, "stud"));
+}
+
 /** One stud apart, LDU. */
 export const STUD = 20;
 
@@ -49,11 +66,18 @@ export interface Sockets {
 }
 
 /**
- * A part's sockets from its bounds (part space, studs included) and its
- * studs (part space). The lattice lines up with its upright studs (those
- * pointing up the part's -Y); without any, with its bounds' edges.
+ * A part's sockets from its bounds (part space, studs included), its studs
+ * and its tubes (part space, as drawn: see isTube). The lattice lines up with
+ * its upright studs (those pointing up the part's -Y); without any, with its
+ * bounds' edges. It is at the open ends of its upright tubes (those reaching
+ * down its +Y), the lowest of them; without any, at its bottom.
  */
-export function socketsOf(min: Vec3, max: Vec3, studs: readonly (readonly number[])[]): Sockets {
+export function socketsOf(
+  min: Vec3,
+  max: Vec3,
+  studs: readonly (readonly number[])[],
+  tubes: readonly (readonly number[])[] = [],
+): Sockets {
   const upright = studs.find((s) => {
     const len = Math.hypot(s[1], s[4], s[7]);
     return len > 0 && s[4] / len > 0.99;
@@ -69,7 +93,10 @@ export function socketsOf(min: Vec3, max: Vec3, studs: readonly (readonly number
     if (out.length === 0) out.push(upright ? phase + STUD * Math.round(((lo + hi) / 2 - phase) / STUD) : (lo + hi) / 2);
     return out;
   };
-  return { xs: axis(min[0], max[0], phaseX), zs: axis(min[2], max[2], phaseZ), y: max[1] };
+  // A tube's open end: 4 along its -Y, which points down the part's +Y.
+  const ends = tubes.filter((t) => -t[4] / (Math.hypot(t[1], t[4], t[7]) || 1) > 0.99).map((t) => t[10] - 4 * t[4]);
+  const y = ends.length ? Math.min(max[1], Math.max(...ends)) : max[1];
+  return { xs: axis(min[0], max[0], phaseX), zs: axis(min[2], max[2], phaseZ), y };
 }
 
 /** The part being placed. */

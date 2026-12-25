@@ -145,7 +145,15 @@ async function buildParts(id: number, request: PartsRequest): Promise<PartsResul
 function transferables(r: PartsResult): Transferable[] {
   const out: Transferable[] = [];
   for (const p of [...r.parts, ...r.studKinds.map((k) => k.data)]) {
-    out.push(p.studs.kind.buffer, p.studs.matrix.buffer, p.studs.color.buffer, p.connectors.buffer, p.ports.buffer, p.collision.buffer);
+    out.push(
+      p.studs.kind.buffer,
+      p.studs.matrix.buffer,
+      p.studs.color.buffer,
+      p.connectors.buffer,
+      p.tubes.buffer,
+      p.ports.buffer,
+      p.collision.buffer,
+    );
     for (const l of [p, p.lod1, p.lod2, p.logo]) {
       if (!l) continue;
       out.push(

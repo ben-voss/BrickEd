@@ -5,7 +5,7 @@
 import type { LDrawFile } from "@core/ldraw/parse";
 import { finishOf, resolveColor } from "@core/ldraw/colors";
 import type { ColorDef, LineData, LodData, PartGeometryData, PartStuds } from "@core/types";
-import { isSnapStud } from "@core/ldraw/studSnap";
+import { isSnapStud, isTube } from "@core/ldraw/studSnap";
 import { isJoint } from "@core/ldraw/collision";
 import { collisionBoxes } from "./collisionShape";
 import {
@@ -34,6 +34,8 @@ interface PortsFound {
   bars: BarShape[];
   /** Axles' stretches, wherever drawn (axleend20, a primitive, draws one), certified (see axlesOf). */
   axles: BarShape[];
+  /** The tubes under it (see isTube), as drawn. */
+  tubes: number[][];
 }
 
 /**
@@ -260,6 +262,7 @@ function flatten(
             // (And what ports.json says a piece has, as a shortcut's pieces: a buffer beam's coupling pin hole.)
             ports.ports.push(...specPorts(partPortSpecs(name), placed));
             if (isRound(name)) ports.rounds.push({ name, m: placed });
+            if (isTube(name)) ports.tubes.push(placed);
             // Which way it faces (a bar out, a hole in): out unless inverted (flatten keeps a mirrored copy's
             // triangles facing as they did, so a mirrored cylinder faces as the cylinder does).
             if (cert && !file.primitive && isBarShape(name)) ports.bars.push({ name, m: placed, outward: invert === cmd.invert });
@@ -385,6 +388,7 @@ export function buildStudGeometry(
     logo: logoFile ? levelOf(flatten(logoFile, resolve, missing, 3)) : null,
     studs: noStuds(),
     connectors: new Float32Array(0),
+    tubes: new Float32Array(0),
     ports: new Float32Array(0),
     collision: new Float32Array(0),
   };
@@ -417,7 +421,7 @@ export function buildPartGeometry(
 ): PartGeometryData {
   const studRefs: StudRef[] = [];
   const found: number[][] = [];
-  const portsFound: PortsFound = { ports: [], rounds: [], bars: [], axles: [] };
+  const portsFound: PortsFound = { ports: [], rounds: [], bars: [], axles: [], tubes: [] };
   const f0 = flatten(part, resolve, missing, 0, studRefs, found, portsFound);
   // Nozzles are drawn plainly: looked for only in pneumatic parts, where they are (not in tubes: their bulged ends look alike).
   const pneumatic = /pneumatic/i.test(part.description) && !/pneumatic tube/i.test(part.description);
@@ -452,6 +456,7 @@ export function buildPartGeometry(
     logo: null,
     studs,
     connectors: connectorsOf(found),
+    tubes: connectorsOf(portsFound.tubes),
     ports: packPorts(portsOf(part.name, part.description, f0, portsFound, nozzles)),
     collision: collisionOf(f0),
   };

@@ -196,6 +196,34 @@ test("a brick pointed into a train bogie's well goes down onto the well's studs,
   expect(errors).toEqual([]);
 });
 
+test("a plate with a towball under it goes onto the studs by its tubes, the towball hanging past them", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const result = await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    e.selectAll();
+    e.deleteSelection();
+    e.paste("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat\n", null);
+    await e.sync.prepare(["3020.dat", "3731.dat"]);
+    const plate = e.sync.placements.find((p: { part: string }) => p.part === "3020.dat");
+    const [x, y, z] = plate.m.slice(9);
+    // On the plate's top, by its studs at x ±10, z 10 and 30.
+    const pointer = { key: plate.key, point: { toArray: () => [x, y, z + 20] } };
+    const box = e.viewer.partBounds("3731.dat");
+    return {
+      hangs: box.max.y,
+      at: e
+        .studSnap(pointer, e.placing("3731.dat", [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], [0, 8, 0]))
+        ?.slice(9)
+        .map((v: number, k: number) => v - [x, y, z][k]),
+    };
+  });
+  // The towball reaches 4 below the plate's underside; the plate sits a plate's height up, on the studs.
+  expect(result.hangs).toBeGreaterThan(8);
+  expect(result.at).toEqual([0, -8, 20]);
+  expect(errors).toEqual([]);
+});
+
 test("a long brick held by its end goes into a bogie's well once it is over it, the pointer off the bogie", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   const result = await page.evaluate(async () => {

@@ -12,9 +12,16 @@ import { compose, transformPoint } from "../../src/core/ldraw/matrix";
 import { refsOf } from "../../src/core/document/Document";
 import { parseDocument } from "../../src/core/document/io";
 import type { PartReader } from "../../src/core/connect/connectors";
+import type { PartGeometryData } from "../../src/core/types";
 
 /** The ports of library parts, found as the geometry worker finds them. */
 export async function portsOf(names: string[]): Promise<Map<string, Port[]>> {
+  const geometry = await geometriesOf(names);
+  return new Map(names.map((n) => [n, unpackPorts(geometry.get(n)!.ports)]));
+}
+
+/** Library parts' geometry, as the geometry worker builds it. */
+export async function geometriesOf(names: string[]): Promise<Map<string, PartGeometryData>> {
   const s = new LibraryService(testLibraryDir);
   const files = new Map<string, LDrawFile | null>();
   let pending = new Set(names);
@@ -35,18 +42,16 @@ export async function portsOf(names: string[]): Promise<Map<string, Port[]>> {
     }
   }
   const colors = parseLDConfig((await s.ldconfig()) ?? "");
-  const out = new Map<string, Port[]>();
+  const out = new Map<string, PartGeometryData>();
   for (const n of names)
     out.set(
       n,
-      unpackPorts(
-        buildPartGeometry(
-          files.get(n)!,
-          (x) => files.get(x),
-          colors,
-          new Set(),
-          () => 0,
-        ).ports,
+      buildPartGeometry(
+        files.get(n)!,
+        (x) => files.get(x),
+        colors,
+        new Set(),
+        () => 0,
       ),
     );
   return out;

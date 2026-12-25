@@ -3418,7 +3418,10 @@ export class Editor {
         const box = this.viewer.partBounds(part);
         sockets.set(
           part,
-          undersideSpec(part) ?? (box.isEmpty() ? null : socketsOf(box.min.toArray(), box.max.toArray(), this.viewer.partStuds(part))),
+          undersideSpec(part) ??
+            (box.isEmpty()
+              ? null
+              : socketsOf(box.min.toArray(), box.max.toArray(), this.viewer.partStuds(part), this.viewer.partTubes(part))),
         );
       }
       return sockets.get(part)!;
@@ -4716,7 +4719,8 @@ export class Editor {
     const box = this.viewer.partBounds(part);
     if (box.isEmpty()) return null;
     return {
-      sockets: undersideSpec(part) ?? socketsOf(box.min.toArray(), box.max.toArray(), this.viewer.partStuds(part)),
+      sockets:
+        undersideSpec(part) ?? socketsOf(box.min.toArray(), box.max.toArray(), this.viewer.partStuds(part), this.viewer.partTubes(part)),
       handle: transformPoint(inverse(m), handle),
       m,
     };

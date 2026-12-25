@@ -74,6 +74,12 @@ export interface PartGeometryData extends LodData {
    */
   connectors: Float32Array;
   /**
+   * The tubes under it that studs go in beside (see isTube in
+   * core/ldraw/studSnap.ts), as LDraw transforms in part space as drawn, 12
+   * numbers each. For where its underside's sockets are.
+   */
+  tubes: Float32Array;
+  /**
    * Where a flexible part's end can go on this one beyond its studs: pin
    * holes, axle holes, pneumatic nozzles, axles and bars (core/ldraw/ports.ts), packed as
    * packPorts writes them (13 numbers each).
