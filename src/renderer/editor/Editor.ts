@@ -70,7 +70,7 @@ import { parseDocument, writeDocument } from "@core/document/io";
 import { partNumber, partsList, type PartsListEntry } from "@core/document/partsList";
 import type { ExportSource } from "@render/modelExport";
 import { compose, IDENTITY, inverse, toColumnMajor, transformPoint, translated } from "@core/ldraw/matrix";
-import { snapToStuds, socketsOf, type Placing } from "@core/ldraw/studSnap";
+import { DUPLO_STUD, snapToStuds, socketsOf, type Placing } from "@core/ldraw/studSnap";
 import { Obstacles, type Solid } from "@core/ldraw/collision";
 import { clipboardText, filesUsedBy, planPaste, readClipboard, wouldContainItself } from "@core/document/clipboard";
 import { flatten } from "@core/document/flatten";
@@ -224,6 +224,8 @@ export function snapSteps(g: GridSettings): { across: number; vertical: number }
 
 /** How near a stud (LDU) the pointer must be on a part for stud snapping: about a stud and a half. */
 const STUD_REACH = 30;
+/** The same for a Duplo part onto Duplo studs: about a Duplo stud and a half. */
+const DUPLO_REACH = 60;
 /** How far above a dragged part its studsUnder looks down from (LDU): over all of it, and of what it is level with. */
 const UNDER_FROM = 1000;
 /** A joint's handle's ring: its radius (LDU) where what it turns is on its axis (a head), and how many steps it is drawn in. */
@@ -4724,9 +4726,12 @@ export class Editor {
   private placing(part: string, m: Mat, handle: readonly number[]): Placing | null {
     const box = this.viewer.partBounds(part);
     if (box.isEmpty()) return null;
+    const [min, max] = [box.min.toArray(), box.max.toArray()];
+    const duplo = this.viewer.partDuploStuds(part);
     return {
-      sockets:
-        undersideSpec(part) ?? socketsOf(box.min.toArray(), box.max.toArray(), this.viewer.partStuds(part), this.viewer.partTubes(part)),
+      sockets: undersideSpec(part) ?? socketsOf(min, max, this.viewer.partStuds(part), this.viewer.partTubes(part)),
+      // A Duplo part (its studs Duplo's): its underside a Duplo stud apart too, for Duplo studs.
+      ...(duplo.length > 0 ? { duplo: socketsOf(min, max, duplo, [], DUPLO_STUD) } : {}),
       handle: transformPoint(inverse(m), handle),
       m,
     };
@@ -4742,10 +4747,14 @@ export class Editor {
     const on = this.sync.placements.find((p) => p.key === hit.key);
     if (!on) return null;
     const toContext = inverse(this.resolved().m);
-    const studs = this.viewer.partStuds(on.part).map((s) => compose(toContext, compose(on.m, s)));
+    // A Duplo part onto Duplo studs, by its Duplo underside; else onto ordinary studs (a Duplo part too, over four of them).
+    const duplo = placing.duplo ? this.viewer.partDuploStuds(on.part) : [];
+    const [own, sockets] = placing.duplo && duplo.length > 0 ? [duplo, placing.duplo] : [this.viewer.partStuds(on.part), placing.sockets];
+    const studs = own.map((s) => compose(toContext, compose(on.m, s)));
     const point = transformPoint(toContext, hit.point.toArray());
-    if (!studs.some((s) => Math.hypot(s[9] - point[0], s[10] - point[1], s[11] - point[2]) <= STUD_REACH)) return null;
-    const snap = snapToStuds(placing, studs, point, accept);
+    const reach = duplo.length > 0 ? DUPLO_REACH : STUD_REACH;
+    if (!studs.some((s) => Math.hypot(s[9] - point[0], s[10] - point[1], s[11] - point[2]) <= reach)) return null;
+    const snap = snapToStuds({ ...placing, sockets }, studs, point, accept);
     return snap ? snap.m.map(clean) : null;
   }
 

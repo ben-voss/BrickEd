@@ -37,6 +37,20 @@ const SNAP_STUDS: ReadonlySet<string> = new Set(
   ["", "2", "2a", "6", "6a", "9", "10", "13", "15", "17", "17a", "26", "a", "el", "h", "hl", "hr", "p01", "x"].map((s) => `stud${s}.dat`),
 );
 
+/**
+ * Duplo's studs (p/): open and plain ones, the hollow middle one and the
+ * one on a tube's top. Twice a stud apart (DUPLO_STUD), and drawn as the
+ * others are (origin at its base, -Y along it); a Duplo part goes on them
+ * (see Placing.duplo), and on ordinary studs as Duplo does, over four of
+ * them.
+ */
+const DUPLO_STUDS: ReadonlySet<string> = new Set(["7", "7a", "20", "27", "27a", "28", "28a"].map((s) => `stud${s}.dat`));
+
+/** Whether a stud primitive (as a type-1 line names it) is a Duplo one (see DUPLO_STUDS). */
+export function isDuploStud(name: string): boolean {
+  return DUPLO_STUDS.has(name.toLowerCase().replace(/^stu2/, "stud"));
+}
+
 /** Whether a stud primitive (as a type-1 line names it) takes a brick. The old "stu2…" names are moved to "stud…". */
 export function isSnapStud(name: string): boolean {
   return SNAP_STUDS.has(name.toLowerCase().replace(/^stu2/, "stud"));
@@ -58,6 +72,8 @@ export function isTube(name: string): boolean {
 
 /** One stud apart, LDU. */
 export const STUD = 20;
+/** One Duplo stud apart, LDU. */
+export const DUPLO_STUD = 40;
 
 /** A part's sockets, in its own space: every (x, z) pair of the two lists, at height y. */
 export interface Sockets {
@@ -71,27 +87,29 @@ export interface Sockets {
  * and its tubes (part space, as drawn: see isTube). The lattice lines up with
  * its upright studs (those pointing up the part's -Y); without any, with its
  * bounds' edges. It is at the open ends of its upright tubes (those reaching
- * down its +Y), the lowest of them; without any, at its bottom.
+ * down its +Y), the lowest of them; without any, at its bottom. `pitch`:
+ * how far apart they are (Duplo's: DUPLO_STUD, with its Duplo studs).
  */
 export function socketsOf(
   min: Vec3,
   max: Vec3,
   studs: readonly (readonly number[])[],
   tubes: readonly (readonly number[])[] = [],
+  pitch = STUD,
 ): Sockets {
   const upright = studs.find((s) => {
     const len = Math.hypot(s[1], s[4], s[7]);
     return len > 0 && s[4] / len > 0.99;
   });
-  const mod = (v: number) => ((v % STUD) + STUD) % STUD;
-  const phaseX = upright ? mod(upright[9]) : mod(min[0] + STUD / 2);
-  const phaseZ = upright ? mod(upright[11]) : mod(min[2] + STUD / 2);
+  const mod = (v: number) => ((v % pitch) + pitch) % pitch;
+  const phaseX = upright ? mod(upright[9]) : mod(min[0] + pitch / 2);
+  const phaseZ = upright ? mod(upright[11]) : mod(min[2] + pitch / 2);
   const axis = (lo: number, hi: number, phase: number) => {
     const out: number[] = [];
     // Socket centres half a stud in from the edges (1 LDU of slack for parts a little under size).
-    for (let v = phase + STUD * Math.ceil((lo + STUD / 2 - 1 - phase) / STUD); v <= hi - STUD / 2 + 1; v += STUD) out.push(v);
+    for (let v = phase + pitch * Math.ceil((lo + pitch / 2 - 1 - phase) / pitch); v <= hi - pitch / 2 + 1; v += pitch) out.push(v);
     // Narrower than a stud: in the middle (in line with its studs, if it has any).
-    if (out.length === 0) out.push(upright ? phase + STUD * Math.round(((lo + hi) / 2 - phase) / STUD) : (lo + hi) / 2);
+    if (out.length === 0) out.push(upright ? phase + pitch * Math.round(((lo + hi) / 2 - phase) / pitch) : (lo + hi) / 2);
     return out;
   };
   // A tube's open end: 4 along its -Y, which points down the part's +Y.
@@ -110,6 +128,8 @@ export interface Placing {
   handle: Vec3;
   /** Its transform now: the result keeps the turn about the stud closest to it. */
   m: readonly number[];
+  /** A Duplo part's: its sockets for Duplo studs, a Duplo stud apart (`sockets`: for ordinary ones). */
+  duplo?: Sockets;
 }
 
 export interface Snap {

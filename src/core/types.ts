@@ -80,6 +80,12 @@ export interface PartGeometryData extends LodData {
    */
   tubes: Float32Array;
   /**
+   * Its Duplo studs (see isDuploStud in core/ldraw/studSnap.ts), as LDraw
+   * transforms in part space, 12 numbers each, as connectors are. For stud
+   * snapping Duplo parts onto Duplo.
+   */
+  duploStuds: Float32Array;
+  /**
    * Where a flexible part's end can go on this one beyond its studs: pin
    * holes, axle holes, pneumatic nozzles, axles and bars (core/ldraw/ports.ts), packed as
    * packPorts writes them (13 numbers each).

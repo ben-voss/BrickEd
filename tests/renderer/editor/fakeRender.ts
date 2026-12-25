@@ -145,6 +145,9 @@ export class FakeViewer {
   partTubes(): number[][] {
     return [];
   }
+  partDuploStuds(): number[][] {
+    return [];
+  }
   partPorts(part: string): Port[] {
     return this.ports[part] ?? [];
   }

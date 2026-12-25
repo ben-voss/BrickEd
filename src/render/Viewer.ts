@@ -1518,6 +1518,11 @@ export class Viewer {
     return transforms(this.partData.get(part)?.tubes);
   }
 
+  /** A part's Duplo studs (PartGeometryData.duploStuds), as partStuds gives studs. Empty if its geometry isn't loaded. */
+  partDuploStuds(part: string): number[][] {
+    return transforms(this.partData.get(part)?.duploStuds);
+  }
+
   /**
    * Where a flexible part's end can go on a part beyond its studs
    * (PartGeometryData.ports): pin holes, axle holes, pneumatic nozzles, axles, bars, pins. Empty

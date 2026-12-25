@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compose, IDENTITY, inverse, transformPoint } from "../../src/core/ldraw/matrix";
-import { isSnapStud, isTube, snapToStuds, socketsOf, type Vec3 } from "../../src/core/ldraw/studSnap";
+import { DUPLO_STUD, isDuploStud, isSnapStud, isTube, snapToStuds, socketsOf, type Vec3 } from "../../src/core/ldraw/studSnap";
 import { geometriesOf } from "./libraryPorts";
 
 const at = (x: number, y: number, z: number, r: readonly number[] = IDENTITY) => [...r.slice(0, 9), x, y, z];
@@ -75,6 +75,22 @@ describe("sockets of library parts", () => {
       }
     return { sockets: socketsOf(min, max, unpack(g.connectors), unpack(g.tubes)), bottom: max[1] };
   };
+
+  it("Duplo's: a Duplo brick's studs, a Duplo stud apart, and none of them ordinary ones; its underside's lattice the same", async () => {
+    const brick = (await geometriesOf(["3437.dat"])).get("3437.dat")!;
+    const unpack = (c: Float32Array) => Array.from({ length: c.length / 12 }, (_, i) => Array.from(c.subarray(12 * i, 12 * i + 12)));
+    const duplo = unpack(brick.duploStuds);
+    expect(duplo.map((s) => [s[9], s[10], s[11]]).sort()).toEqual(
+      [
+        [-20, 0, -20],
+        [-20, 0, 20],
+        [20, 0, -20],
+        [20, 0, 20],
+      ].sort(),
+    );
+    expect(brick.connectors.length).toBe(0);
+    expect(socketsOf([-40, -11, -40], [40, 48, 40], duplo, [], DUPLO_STUD)).toEqual({ xs: [-20, 20], zs: [-20, 20], y: 48 });
+  });
 
   it("a window frame's studs: its end ones too, which have a hole at the edge (each once, its logo's copy inside it)", async () => {
     const frame = (await geometriesOf(["6798.dat"])).get("6798.dat")!;
@@ -173,6 +189,13 @@ describe("snapToStuds", () => {
 
   it("gives nothing without studs", () => {
     expect(snapToStuds({ ...brick(1, 1), m: IDENTITY }, [], [0, 0, 0])).toBeNull();
+  });
+});
+
+describe("isDuploStud", () => {
+  it("takes Duplo's studs, not its tubes, nor ordinary studs", () => {
+    for (const n of ["stud7.dat", "stud7a.dat", "stud20.dat", "STUD27.DAT", "stud28a.dat"]) expect(isDuploStud(n), n).toBe(true);
+    for (const n of ["stud8.dat", "stud8a.dat", "stud11.dat", "stud.dat", "stud2.dat"]) expect(isDuploStud(n), n).toBe(false);
   });
 });
 

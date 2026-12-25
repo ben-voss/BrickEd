@@ -151,6 +151,7 @@ function transferables(r: PartsResult): Transferable[] {
       p.studs.color.buffer,
       p.connectors.buffer,
       p.tubes.buffer,
+      p.duploStuds.buffer,
       p.ports.buffer,
       p.collision.buffer,
     );

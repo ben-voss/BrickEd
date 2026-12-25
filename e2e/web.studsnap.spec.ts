@@ -224,6 +224,35 @@ test("a plate with a towball under it goes onto the studs by its tubes, the towb
   expect(errors).toEqual([]);
 });
 
+test("a Duplo brick goes onto a Duplo brick's studs, a Duplo stud at a time; onto ordinary studs over four of them", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const result = await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    e.selectAll();
+    e.deleteSelection();
+    // A Duplo 2 x 4 and, well away from it, a 4 x 4 plate.
+    await e.paste("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3011.dat\n1 1 200 0 0 1 0 0 0 1 0 0 0 1 3031.dat\n", null);
+    await e.sync.prepare(["3011.dat", "3031.dat", "3437.dat"]);
+    const [duplo, plate] = ["3011.dat", "3031.dat"].map((n) => e.sync.placements.find((p: { part: string }) => p.part === n));
+    const onto = (base: { key: string; m: number[] }, dx: number, dz: number) => {
+      const [x, y, z] = base.m.slice(9);
+      const pointer = { key: base.key, point: { toArray: () => [x + dx, y, z + dz] } };
+      return e
+        .studSnap(pointer, e.placing("3437.dat", [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], [0, 48, 0]))
+        ?.slice(9)
+        .map((v: number, k: number) => v - [x, y, z][k]);
+    };
+    // On the Duplo brick, pointed near its middle and then near one end; on the plate, near its middle.
+    return { middle: onto(duplo, 3, 2), end: onto(duplo, 37, 0), plate: onto(plate, 3, 2) };
+  });
+  // Its underside (48 below its top) on the Duplo studs, a Duplo stud (40) at a time; on the plate, over four studs.
+  expect(result.middle).toEqual([0, -48, 0]);
+  expect(result.end).toEqual([40, -48, 0]);
+  expect(result.plate).toEqual([0, -48, 0]);
+  expect(errors).toEqual([]);
+});
+
 test("a long brick held by its end goes into a bogie's well once it is over it, the pointer off the bogie", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   const result = await page.evaluate(async () => {
