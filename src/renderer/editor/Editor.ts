@@ -123,7 +123,16 @@ import { posed, type Movement, type ShapePieces, type YExtent } from "@core/move
 import { HINGES, hingeMechanism, turn } from "@core/move/hinges";
 import { assemblyMechanism } from "@core/connect/assembly";
 import { stackedOn, studNeighbours, type Stackable, type Vec3 as StackVec } from "@core/connect/stacking";
-import { connectorsOf, isPart, placed, turns, type Connector as Joinable, type PartInfo } from "@core/connect/connectors";
+import {
+  connectorsOf,
+  isPart,
+  MEET,
+  placed,
+  snappedAngle,
+  turns,
+  type Connector as Joinable,
+  type PartInfo,
+} from "@core/connect/connectors";
 import { barSockets, clipPegs, minifigConnectors } from "@core/connect/minifig";
 import { technicConnectors } from "@core/connect/technic";
 import { clickHingeConnectors } from "@core/connect/clickHinges";
@@ -488,6 +497,8 @@ export class Editor {
     /** The gears it drives (core/connect/gears): each group's ids, the line it turns about, and by how much of the joint's turn; null if they jam. */
     driven: { ids: Set<number>; centre: number[]; axis: number[]; factor: number }[] | null;
     range: [number, number];
+    /** Where it clicks (a click hinge: degrees), if it only stays there: turned to the nearest. */
+    stops?: readonly number[];
     /** Where it was last turned to (degrees): for a joint that goes right round, not kept within ±180, so a turn past 180 goes on. */
     target: number;
     fits: ((to: number) => number) | null;
@@ -3690,6 +3701,16 @@ export class Editor {
         used.add(`${l.peg.node}:${l.peg.connector}`);
       }
     }
+    // (A click hinge's fork's sockets either way up are one: one taken, both are. Not a pin's halves, which are both at its middle.)
+    for (const key of [...used]) {
+      const [i, k] = key.split(":").map(Number);
+      const c = graph.nodes[i].connectors[k];
+      if (c.kind !== "clickHinge") continue;
+      graph.nodes[i].connectors.forEach((o, j) => {
+        const at = Math.hypot(o.m[9] - c.m[9], o.m[10] - c.m[10], o.m[11] - c.m[11]);
+        if (j !== k && o.kind === c.kind && o.role === c.role && at <= MEET) used.add(`${i}:${j}`);
+      });
+    }
     const mine: Joinable[] = [];
     const theirs: { c: Joinable; id: number }[] = [];
     graph.nodes.forEach((n, i) =>
@@ -3734,8 +3755,10 @@ export class Editor {
         const own = dist(origin(a.m), origin(b.m));
         const d = Math.min(own, near ? dist(near, origin(b.m)) : Infinity);
         const first = id === over && !!near && dist(near, origin(b.m)) <= OVER_REACH;
-        // (How far it would tip over to join: its axis's angle to theirs, as 1 - cos.)
-        const tilt = 1 - (a.m[1] * b.m[1] + a.m[4] * b.m[4] + a.m[7] * b.m[7]);
+        // (How far it would tip over to join: its axis's angle to theirs, as 1 - cos; a click hinge's, whose axis lies
+        // across it, its Z's, up it: so it goes onto a fork's socket either way up by the one that keeps it as it was.)
+        const k = a.kind === "clickHinge" ? 2 : 1;
+        const tilt = 1 - (a.m[k] * b.m[k] + a.m[3 + k] * b.m[3 + k] + a.m[6 + k] * b.m[6 + k]);
         if (first || d <= JOINT_REACH) pairs.push({ a, b, id, d, own, tilt, first });
       }
     }
@@ -3750,10 +3773,7 @@ export class Editor {
       const rel = compose(inverse(socket.m), peg.m);
       const motion = socket.motion;
       let angle = 0;
-      if (keep && motion.kind !== "fixed") {
-        angle = Math.round((Math.atan2(rel[2], rel[0]) * 180) / Math.PI / motion.step) * motion.step;
-        if (motion.kind === "turn") angle = Math.min(motion.max, Math.max(motion.min, angle));
-      }
+      if (keep && motion.kind !== "fixed") angle = snappedAngle(motion, (Math.atan2(rel[2], rel[0]) * 180) / Math.PI);
       const r = turn([0, 1, 0], angle, [0, 0, 0]);
       // Where the moving connector should be, and the change that puts it there.
       const want = a === peg ? compose(socket.m, r) : compose(peg.m, inverse(r));
@@ -3777,7 +3797,7 @@ export class Editor {
    */
   private selectedJoints(): {
     graph: Graph;
-    joints: { link: Link; name: string; min: number; max: number; side: ReturnType<typeof beyond> }[];
+    joints: { link: Link; name: string; min: number; max: number; stops?: readonly number[]; side: ReturnType<typeof beyond> }[];
   } | null {
     const refs = this.selectedRefs();
     if (refs.length !== 1) return null;
@@ -3799,7 +3819,8 @@ export class Editor {
       .map((link) => {
         const { name, kind, motion } = socketOf(graph, link);
         const [min, max] = motion.kind === "turn" ? [motion.min, motion.max] : [-180, 180];
-        return { link, name: name ?? kind, min, max, side: turns(motion) ? beyond(graph, link) : null, fixed: !turns(motion) };
+        const stops = motion.kind === "turn" ? motion.stops : undefined;
+        return { link, name: name ?? kind, min, max, stops, side: turns(motion) ? beyond(graph, link) : null, fixed: !turns(motion) };
       })
       .filter((j) => !j.fixed)
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -3874,7 +3895,8 @@ export class Editor {
 
   /**
    * Turns joint `joint` (of the selected part's, in Properties' order) to
-   * `angle` degrees (kept within its range), as far as it fits: shown at
+   * `angle` degrees (kept within its range; a click hinge, its nearest
+   * click), as far as it fits: shown at
    * once, one undo step when endJoint commits it.
    */
   previewJoint(angle: number, joint = 0) {
@@ -3893,6 +3915,7 @@ export class Editor {
         ids: this.turnedWith(found.graph, j.link, j.side.nodes),
         driven: this.drivenBy(found.graph, j.link),
         range: [j.min, j.max],
+        stops: j.stops,
         target: j.link.angle,
         fits: null,
         op: null,
@@ -3906,7 +3929,12 @@ export class Editor {
     edit.op = null;
     // Right round: the way nearest where it was (179 to -179 is on by 2, not back by 358: what it drives would jump); else within its range.
     const round = edit.range[1] - edit.range[0] >= 360;
-    const target = round ? angle + 360 * Math.round((edit.target - angle) / 360) : Math.min(edit.range[1], Math.max(edit.range[0], angle));
+    const [min, max] = edit.range;
+    const target = round
+      ? angle + 360 * Math.round((edit.target - angle) / 360)
+      : edit.stops
+        ? snappedAngle({ kind: "turn", min, max, step: 1, stops: edit.stops }, angle)
+        : Math.min(max, Math.max(min, angle));
     edit.target = target;
     // (Gears it drives that jam: it stays.)
     const to = edit.driven ? (edit.fits?.(target) ?? target) : edit.link.angle;

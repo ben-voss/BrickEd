@@ -80,7 +80,8 @@
  *             clh7, clh10, clh11, clh14: drawn twice, mirrored across the
  *             finger between them): its origin on the pivot, its Y along
  *             the axis, its X from the pivot out, away from the part; and
- *             how far apart its clicks are (`clicks`, degrees). Both halves
+ *             the joint's angles at its clicks (`clicks`, degrees, 0
+ *             straight: see HINGE_CLICKS). Both halves
  *             give the same one. Either kind's axis points the way that
  *             puts its Z up the part (its -Y), so a finger between a fork's
  *             halves, the two parts in line and the same way up, has the
@@ -118,8 +119,8 @@ export interface Port {
    * tip's sleeve (a tube over it). 0 (or absent) for the rest.
    */
   reach?: number;
-  /** A click hinge's fork's: how far apart its clicks are (degrees). */
-  clicks?: number;
+  /** A click hinge's fork's: the joint's angles at its clicks (degrees, 0 straight, about its Y; one of HINGE_CLICKS or that turned round). */
+  clicks?: readonly number[];
 }
 
 /** A primitive's name as a type-1 line names it, without its folder ("48\", "p/8/"…), lower case. */
@@ -133,9 +134,7 @@ const PIN_HOLE = /^peghole\d*\.dat$/;
 /**
  * Click hinges' fingers, by primitive: where the pivot is (its own space,
  * the axis along its X), which way the part is from it, and, for a fork's
- * half, how far apart its clicks are (degrees: most have a click every
- * 22.5°, nine across a half turn; 7-position ones some of those; a
- * 3-position one every 90°).
+ * half, its clicks (HINGE_CLICKS).
  */
 const HINGE_FINGERS: Record<string, { pivot: V3; part: V3 }> = {
   "clh1.dat": { pivot: [0, 0, -10], part: [0, 0, 1] },
@@ -150,14 +149,35 @@ const HINGE_FINGERS: Record<string, { pivot: V3; part: V3 }> = {
   "clh12.dat": { pivot: [0, -7, 0], part: [0, 1, 0] },
   "clh13.dat": { pivot: [0, -7, 0], part: [0, 1, 0] },
 };
-const HINGE_FORKS: Record<string, { pivot: V3; part: V3; clicks: number }> = {
-  "clh4.dat": { pivot: [0, 0, 4], part: [0, 0, -1], clicks: 22.5 },
-  "clh7.dat": { pivot: [0, 0, 4], part: [0, 0, -1], clicks: 90 },
-  "clh10.dat": { pivot: [0, 0, 4], part: [0, 0, -1], clicks: 22.5 },
-  "clh11.dat": { pivot: [0, 0, 4], part: [0, 0, -1], clicks: 22.5 },
-  "clh5.dat": { pivot: [0, 0, 10], part: [0, 0, -1], clicks: 22.5 },
-  "clh14.dat": { pivot: [0, 0, 10], part: [0, 0, -1], clicks: 22.5 },
+/** Clicks every `every` degrees across a half turn, a quarter turn either way of straight. */
+const evenClicks = (every: number) => Array.from({ length: 180 / every + 1 }, (_, k) => k * every - 90);
+/**
+ * The fork's clicks, as the joint's angles there (degrees, 0 straight), the
+ * way a hinge frame turns with its Z along the primitive's Y. The library
+ * draws a tooth at each (clh-finger: turned θ about X from -Y, so at angle
+ * θ - 90): most every 22.5°, nine across a half turn; the 7-position fork
+ * (clh10) without those either side of straight; the one missing clicks 2
+ * and 4 (clh11) without two on one side; the 3-position one (clh7) every
+ * 90°.
+ */
+export const HINGE_CLICKS = {
+  every: evenClicks(22.5),
+  three: evenClicks(90),
+  seven: [-90, -67.5, -45, 0, 45, 67.5, 90],
+  missing2and4: [-90, -45, 0, 22.5, 45, 67.5, 90],
+} as const satisfies Record<string, readonly number[]>;
+const CLICK_SETS: readonly (readonly number[])[] = Object.values(HINGE_CLICKS);
+const HINGE_FORKS: Record<string, { pivot: V3; part: V3; clicks: readonly number[] }> = {
+  "clh4.dat": { pivot: [0, 0, 4], part: [0, 0, -1], clicks: HINGE_CLICKS.every },
+  "clh7.dat": { pivot: [0, 0, 4], part: [0, 0, -1], clicks: HINGE_CLICKS.three },
+  "clh10.dat": { pivot: [0, 0, 4], part: [0, 0, -1], clicks: HINGE_CLICKS.seven },
+  "clh11.dat": { pivot: [0, 0, 4], part: [0, 0, -1], clicks: HINGE_CLICKS.missing2and4 },
+  "clh5.dat": { pivot: [0, 0, 10], part: [0, 0, -1], clicks: HINGE_CLICKS.every },
+  "clh14.dat": { pivot: [0, 0, 10], part: [0, 0, -1], clicks: HINGE_CLICKS.every },
 };
+
+/** Clicks the other way round (a joint's angles, its axis turned round). */
+export const turnedClicks = (clicks: readonly number[]): number[] => clicks.map((a) => -a || 0).reverse();
 
 /** A pin's length into a hole (connect.dat, …) and the 2L one (confric3.dat), by primitive; a collar at a pin's tip. */
 const PIN = /^(connect|confric)\d*\.dat$/;
@@ -218,7 +238,12 @@ export function portsOfPrimitive(name: string, m: readonly number[]): Port[] {
   const finger = HINGE_FINGERS[n];
   if (finger) return [{ kind: "hingeFinger", m: hingeFrame(m, finger.pivot, finger.part) }];
   const fork = HINGE_FORKS[n];
-  if (fork) return [{ kind: "hingeFork", m: hingeFrame(m, fork.pivot, scale(fork.part, -1)), clicks: fork.clicks }];
+  if (fork) {
+    const f = hingeFrame(m, fork.pivot, scale(fork.part, -1));
+    // (Its Z the primitive's Y, as the clicks are given, or that turned round.)
+    const along = dot([f[2], f[5], f[8]], col(m, 1)) >= 0;
+    return [{ kind: "hingeFork", m: f, clicks: along ? fork.clicks : turnedClicks(fork.clicks) }];
+  }
   // A primitive ports.json knows (a clip): its ports there.
   return specPorts(primitivePortSpecs(n), m);
 }
@@ -809,13 +834,29 @@ export function uniquePorts(ports: readonly Port[]): Port[] {
 /** Numbers per port in PartGeometryData.ports. */
 const PACKED = 14;
 
-/** Ports packed as PartGeometryData.ports: PACKED numbers each, the kind's code (PORT_CODES), the transform, then its reach (a hinge fork's: its clicks). */
+/** A fork's clicks as a number: 1 + twice its set's place in CLICK_SETS, plus 1 if turned round; 0, none. */
+function clicksCode(clicks: readonly number[] | undefined): number {
+  const same = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+  for (let k = 0; clicks && k < CLICK_SETS.length; k++) {
+    if (same(clicks, CLICK_SETS[k])) return 1 + 2 * k;
+    if (same(clicks, turnedClicks(CLICK_SETS[k]))) return 2 + 2 * k;
+  }
+  return 0;
+}
+
+/** A fork's clicks from clicksCode's number. */
+function clicksOfCode(code: number): readonly number[] {
+  const set = CLICK_SETS[Math.floor((code - 1) / 2)];
+  return code % 2 === 1 ? set : turnedClicks(set);
+}
+
+/** Ports packed as PartGeometryData.ports: PACKED numbers each, the kind's code (PORT_CODES), the transform, then its reach (a hinge fork's: its clicks, clicksCode). */
 export function packPorts(ports: readonly Port[]): Float32Array {
   const out = new Float32Array(ports.length * PACKED);
   ports.forEach((p, i) => {
     out[i * PACKED] = PORT_CODES.indexOf(p.kind);
     out.set(p.m, i * PACKED + 1);
-    out[i * PACKED + 13] = (p.kind === "hingeFork" ? p.clicks : p.reach) ?? 0;
+    out[i * PACKED + 13] = p.kind === "hingeFork" ? clicksCode(p.clicks) : (p.reach ?? 0);
   });
   return out;
 }
@@ -826,7 +867,7 @@ export function unpackPorts(data: ArrayLike<number>): Port[] {
   for (let i = 0; i + PACKED <= data.length; i += PACKED) {
     const kind = PORT_CODES[data[i]];
     const last = data[i + 13];
-    const more = last > 0 ? (kind === "hingeFork" ? { clicks: last } : { reach: last }) : {};
+    const more = last > 0 ? (kind === "hingeFork" ? { clicks: clicksOfCode(last) } : { reach: last }) : {};
     out.push({ kind, m: Array.from({ length: 12 }, (_, k) => data[i + 1 + k]), ...more });
   }
   return out;

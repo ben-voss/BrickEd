@@ -682,6 +682,9 @@ test("a click hinge's dual finger dropped by a single finger goes onto it in lin
   await expect(panel.getByTestId("joints")).toContainText("Hinge");
   const value = () => editor(page, `e.jointProperties()[0].value`) as Promise<number>;
   expect(await value()).toBe(0);
+  // (Between clicks: the nearest.)
+  await editor(page, `e.setJoint(30, 0)`);
+  expect(Math.abs(await value())).toBe(22.5);
   await editor(page, `e.setJoint(45, 0)`);
   expect(Math.abs(await value())).toBe(45);
   await editor(page, `e.setJoint(${(await value()) * 4}, 0)`);
@@ -693,5 +696,26 @@ test("a click hinge's dual finger dropped by a single finger goes onto it in lin
   expect(pivotOf(a.m, [30, 2, 0])).toEqual(pivot);
   expect(pivotOf(b.m, [30, 2, 0])).toEqual(pivot);
   expect(Math.abs(a.m[0] * b.m[0] + a.m[3] * b.m[3] + a.m[6] * b.m[6])).toBeLessThan(1e-6);
+  expect(errors).toEqual([]);
+});
+
+test("a dual finger dropped by a single finger upside down stays the right way up, joined to it, and turns there", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  // The finger's plate upside down (turned over about its length), its pivot (30, 2, 0) 30 along it, 2 up.
+  await editor(page, `e.paste("1 4 0 0 0 1 0 0 0 -1 0 0 0 -1 44301a.dat\\n", null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  const [finger] = await parts(page);
+  const pivot = [finger.m[9] + 30, finger.m[10] - 2, finger.m[11]];
+  const at = await onScreen(page, [pivot[0] + 4, pivot[1] - 4, pivot[2]]);
+  // (Stud snapping off: on, pointing at the finger's plate's underside, turned up, puts the fork onto it upside down.)
+  await editor(page, `(e.grid.studs = false, e.addPartAt("44302a.dat", 1, ${at.clientX}, ${at.clientY}))`);
+  const [, fork] = await parts(page);
+  // Facing it, the way up it was dropped (its pivot 2 down from its top, so 4 below the finger's plate's).
+  expect(fork.m).toEqual([-1, 0, 0, 0, 1, 0, 0, 0, -1, finger.m[9] + 60, finger.m[10] - 4, finger.m[11]]);
+  const joints = () => editor(page, `e.jointProperties()`) as Promise<{ name: string; value: number }[] | null>;
+  expect((await joints())?.map((j) => [j.name, j.value])).toEqual([["Hinge", 0]]);
+  await editor(page, `e.setJoint(45, 0)`);
+  expect(Math.abs((await joints())![0].value)).toBe(45);
   expect(errors).toEqual([]);
 });

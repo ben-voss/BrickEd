@@ -24,15 +24,25 @@ import { compose, inverse } from "../ldraw/matrix";
 
 /**
  * How a joint moves: not at all; turning about its axis (degrees, from
- * `min` to `max`, in `step`s when snapped); turning about it and sliding
- * along it (a clip on a bar); or only sliding, held at its angle in `step`s
- * (an axle in an axle hole: quarter turns).
+ * `min` to `max`, in `step`s when snapped, or at its `stops` if it has
+ * them: a click hinge's clicks, not always evenly apart); turning about it
+ * and sliding along it (a clip on a bar); or only sliding, held at its
+ * angle in `step`s (an axle in an axle hole: quarter turns).
  */
 export type Motion =
   | { kind: "fixed" }
-  | { kind: "turn"; min: number; max: number; step: number }
+  | { kind: "turn"; min: number; max: number; step: number; stops?: readonly number[] }
   | { kind: "turnSlide"; step: number }
   | { kind: "slide"; step: number };
+
+/** The angle nearest `angle` (degrees) that a joint snaps to: its nearest stop, else a whole number of its steps; within its range. */
+export function snappedAngle(motion: Motion, angle: number): number {
+  if (motion.kind === "fixed") return 0;
+  if (motion.kind === "turn" && motion.stops && motion.stops.length > 0)
+    return motion.stops.reduce((best, a) => (Math.abs(a - angle) < Math.abs(best - angle) ? a : best));
+  const snapped = Math.round(angle / motion.step) * motion.step;
+  return motion.kind === "turn" ? Math.min(motion.max, Math.max(motion.min, snapped)) : snapped;
+}
 
 /** Whether a joint turns (else it holds what is in it at its angle). */
 export const turns = (m: Motion) => m.kind === "turn" || m.kind === "turnSlide";
