@@ -6,9 +6,11 @@ import { describe, expect, it } from "vitest";
 import type { Mat } from "@core/document/Document";
 import { connectorsOf, type Connector } from "@core/connect/connectors";
 import { connect } from "@core/connect/graph";
+import { transformPoint } from "@core/ldraw/matrix";
 import {
   along,
   lanesOf,
+  locate,
   placeLanes,
   pointAt,
   shapeLanes,
@@ -17,9 +19,10 @@ import {
   trainPlace,
   trainPose,
   travelled,
+  zeroNear,
   type PlacedLane,
 } from "@core/connect/tracks";
-import { trackSpec, trainSpec } from "@core/parts/config";
+import { bogieSpec, trackSpec, trainSpec } from "@core/parts/config";
 import tracks from "@core/parts/tracks.json";
 import { libraryTexts, pointsOf, readerOf } from "./libraryPorts";
 
@@ -243,6 +246,47 @@ describe("tracks in the library", () => {
         const over = pts.filter((p) => Math.abs(p[0]) >= 47.5 && Math.abs(p[0]) <= 53 && Math.abs(p[2] - z) < 30);
         expect(Math.max(...over.map((p) => p[1])), `${n} at ${z}`).toBeCloseTo(w.contact, 0);
       }
+    }
+  });
+});
+
+describe("wagons", () => {
+  it("a bogie on one axle stands along the track where it is: round a curve, the curve's way there", () => {
+    const net = netOf(["53400.dat", I]);
+    const wheels = bogieSpec("2878c01.dat")!.wheels;
+    const start = locate(net, [-156.072, -16, -15.372], [1, 0, 0], 5)!;
+    const lane = net.lanes[start.lane];
+    const middle = along(net, start, lane.along[lane.along.length - 1] / 2).place;
+    const m = trainPose(net, middle, wheels)!;
+    // Halfway round the curve: heading along X, its wheels on the rails' tops (contact below its origin).
+    close([m[2], m[5], m[8]], [1, 0, 0]);
+    close(transformPoint(m, [0, wheels.contact, 0]), pointAt(net, middle));
+    const near = trainPose(net, along(net, start, 40).place, wheels)!;
+    expect(Math.abs(near[8])).toBeGreaterThan(0.05);
+  });
+
+  it("zeroNear: the zero nearest the guess, either way; null with none in range or off the track", () => {
+    expect(zeroNear((d) => d - 7, 0, 20)).toBeCloseTo(7, 6);
+    expect(zeroNear((d) => d * d - 25, 4, 20)).toBeCloseTo(5, 6);
+    expect(zeroNear((d) => d * d - 25, -4, 20)).toBeCloseTo(-5, 6);
+    expect(zeroNear((d) => d - 50, 0, 20)).toBeNull();
+    expect(zeroNear(() => null, 0, 20)).toBeNull();
+  });
+
+  it("every bogie is in the library, its wheels touching the rails where tracks.json says", async () => {
+    const names = Object.keys(tracks.bogies).filter((k) => !k.startsWith("$"));
+    const texts = await libraryTexts(names);
+    for (const n of names) {
+      expect(texts.get(n), n).toBeTruthy();
+      const w = bogieSpec(n)!.wheels;
+      const over = pointsOf(texts, n).filter((p) => Math.abs(p[0]) >= 47.5 && Math.abs(p[0]) <= 53);
+      expect(Math.max(...over.map((p) => p[1])), n).toBeCloseTo(w.contact, 1);
+      const lowest = over.filter((p) => p[1] > w.contact - 0.5);
+      for (const z of w.axles)
+        expect(
+          lowest.some((p) => Math.abs(p[2] - z) < 3),
+          `${n} at ${z}`,
+        ).toBe(true);
     }
   });
 });

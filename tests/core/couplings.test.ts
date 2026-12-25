@@ -7,7 +7,7 @@ import type { Mat } from "@core/document/Document";
 import { magnetConnectors, MAGNET } from "@core/connect/couplings";
 import { connectorsOf } from "@core/connect/connectors";
 import { connect } from "@core/connect/graph";
-import { magnetSpecs, undersideSpec } from "@core/parts/config";
+import { couplerSpec, magnetSpecs, undersideSpec } from "@core/parts/config";
 import couplings from "@core/parts/couplings.json";
 import { libraryTexts, pointsOf, portsOf, readerOf } from "./libraryPorts";
 
@@ -80,6 +80,22 @@ describe("buffer beam undersides", () => {
 });
 
 describe("a buffer beam's coupling", () => {
+  it("each coupler's pin is where its coupling's pin is in its beam's pin hole", async () => {
+    const names = listed(couplings.couplers);
+    const ports = await portsOf(names);
+    for (const n of names) {
+      const at = (kind: string) =>
+        ports
+          .get(n)!
+          .filter((p) => p.kind === kind)
+          .map((p) => p.m.slice(9));
+      const pin = couplerSpec(n)!.pin;
+      const on = (list: number[][]) => list.some((p) => Math.hypot(p[0] - pin[0], p[2] - pin[2]) < 0.01 && Math.abs(p[1] - pin[1]) < 0.01);
+      expect(on(at("pin")), n).toBe(true);
+      expect(on(at("pinHole")), n).toBe(true);
+    }
+  });
+
   it("has a pin in the beam's pin hole", async () => {
     const ports = (await portsOf(["4022c01.dat"])).get("4022c01.dat")!;
     const at = (kind: string) => ports.filter((p) => p.kind === kind).map((p) => p.m.slice(9).map((v) => Math.round(v * 100) / 100 + 0));

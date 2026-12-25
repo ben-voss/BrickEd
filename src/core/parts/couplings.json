@@ -5,7 +5,9 @@
     "undersides: parts whose underside, where they go onto studs, isn't their bottom (a buffer beam's is its tongue, a 2 x 2 plate, above its",
     "buffers and coupling): its sockets, every pair of an X in 'xs' and a Z in 'zs', at height 'y' (part space), each where a stud goes in.",
     "magnets: each magnet's faces, by part: 'at' (its middle) and 'out' (the way it faces), part space. Two magnets' faces meet face to face,",
-    "upright (LDraw -Y up). A part made of others with magnets (a coupling, a buffer beam) has theirs."
+    "upright (LDraw -Y up). A part made of others with magnets (a coupling, a buffer beam) has theirs.",
+    "couplers: buffer beams whose coupling turns on a pin (its joint, see connect/assembly.ts), by part: 'pin' (a point on its line, which",
+    "is upright). As a train goes round a curve, the couplings between its wagons turn on their pins."
   ],
   "undersides": {
     "4022.dat": {
@@ -128,5 +130,13 @@
         "out": [0, 0, -1]
       }
     ]
+  },
+  "couplers": {
+    "4022c01.dat": {
+      "pin": [0, 24, -30]
+    },
+    "4022c02.dat": {
+      "pin": [0, 24, -30]
+    }
   }
 }

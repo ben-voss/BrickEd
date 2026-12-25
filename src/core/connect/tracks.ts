@@ -305,14 +305,16 @@ export function locate(net: TrackNet, p: readonly number[], forward: readonly nu
 /**
  * Where a train motor (`wheels`) stands with the point midway between its
  * axles at `place` (its front the way that faces): both axles on the track,
- * its Z from the back one to the front one, upright on the track. Null if
+ * its Z from the back one to the front one, upright on the track. With one
+ * axle (a wagon's bogie: given twice), its Z along the track there. Null if
  * either would be off its end.
  */
-export function trainPose(net: TrackNet, place: TrackPlace, wheels: TrainSpec["wheels"]): Mat | null {
+export function trainPose(net: TrackNet, place: TrackPlace, wheels: { axles: readonly number[]; contact: number }): Mat | null {
   const [back, front] = wheels.axles;
-  const mid = (back + front) / 2;
-  const f = along(net, place, front - mid);
-  const b = along(net, place, back - mid);
+  // (One axle: the track's way there, from a little either side of it.)
+  const half = Math.abs(front - back) > 1e-6 ? (front - back) / 2 : ONE_AXLE;
+  const f = along(net, place, half);
+  const b = along(net, place, -half);
   if (f.short > 1e-6 || b.short > 1e-6) return null;
   const pf = pointAt(net, f.place);
   const pb = pointAt(net, b.place);
@@ -320,8 +322,49 @@ export function trainPose(net: TrackNet, place: TrackPlace, wheels: TrainSpec["w
   const up = net.lanes[place.lane].up;
   const y = unit(scale(sub(up, scale(z, dot(up, z))), -1));
   const x = cross(y, z);
-  const o = sub(sub(pb, scale(y, wheels.contact)), scale(z, back));
+  // (The point the back axle is at: with one axle, the place's own.)
+  const at = Math.abs(front - back) > 1e-6 ? pb : pointAt(net, place);
+  const o = sub(sub(at, scale(y, wheels.contact)), scale(z, back));
   return [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2], o[0], o[1], o[2]];
+}
+
+/** How far either side of a one-axle bogie's axle the track's way there is taken from (LDU). */
+const ONE_AXLE = 4;
+
+/**
+ * The d nearest `guess` (within `range` of it) where `f(d)` is 0 (`f`
+ * continuous: a wagon's coupling's length short or over, as far as it is
+ * along the track): stepping out from the guess both ways until it changes
+ * sign, then halving. Null if none is (or `f` is null there: off the track).
+ */
+export function zeroNear(f: (d: number) => number | null, guess: number, range: number, step = 2): number | null {
+  const at = f(guess);
+  if (at === null) return null;
+  if (Math.abs(at) < 1e-9) return guess;
+  const last: (number | null)[] = [at, at];
+  for (let k = 1; k * step <= range; k++)
+    for (const [i, sign] of [
+      [0, 1],
+      [1, -1],
+    ] as const) {
+      const prev = last[i];
+      if (prev === null) continue;
+      const d = guess + sign * k * step;
+      const here = f(d);
+      last[i] = here;
+      if (here === null || Math.sign(here) === Math.sign(prev)) continue;
+      // Between this step and the last: halved.
+      let [a, b, fa] = [d - sign * step, d, prev];
+      for (let n = 0; n < 40; n++) {
+        const m = (a + b) / 2;
+        const fm = f(m);
+        if (fm === null) break;
+        if (Math.sign(fm) === Math.sign(fa)) [a, fa] = [m, fm];
+        else b = m;
+      }
+      return (a + b) / 2;
+    }
+  return null;
 }
 
 /** Where on the track a train motor placed at `m` stands: the point midway between its axles, within `reach`; null if it isn't on track. */

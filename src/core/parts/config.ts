@@ -223,6 +223,13 @@ interface TracksFile {
   shapes: Record<string, TrackShapeSpec & { system: string }>;
   parts: Record<string, { shape: string; side?: "left" | "right"; set?: "branch"; bend?: "left" | "right" } | string>;
   trains: Record<string, TrainSpec | string>;
+  bogies: Record<string, BogieSpec | string>;
+}
+
+/** A wagon's bogie as tracks.json says: its name, and its wheels (one axle given twice, or two) along its Z, where they touch the rails. */
+export interface BogieSpec {
+  name: string;
+  wheels: { axles: [number, number]; contact: number };
 }
 
 const TRACKS_FILE = tracksJson as unknown as TracksFile;
@@ -249,6 +256,13 @@ export const trackSpec = (part: string): TrackSpec | null => TRACKS.get(configKe
 /** A part's train motor (tracks.json "trains"), or null if it isn't one. */
 export const trainSpec = (part: string): TrainSpec | null => TRAINS.get(configKey(part)) ?? null;
 
+const BOGIES = new Map(
+  Object.entries(TRACKS_FILE.bogies).flatMap(([k, v]) => (k.startsWith("$") || typeof v === "string" ? [] : [[configKey(k), v] as const])),
+);
+
+/** A part's bogie (tracks.json "bogies"), or null if it isn't one. */
+export const bogieSpec = (part: string): BogieSpec | null => BOGIES.get(configKey(part)) ?? null;
+
 /** A part's underside where it goes onto studs (couplings.json "undersides"): a socket at every X and Z pair, at height y (part space). */
 export interface UndersideSpec {
   xs: number[];
@@ -262,9 +276,15 @@ export interface MagnetSpec {
   out: V3;
 }
 
+/** A buffer beam whose coupling turns on a pin (couplings.json "couplers"): a point on the pin's line, upright (part space). */
+export interface CouplerSpec {
+  pin: V3;
+}
+
 interface CouplingsFile {
   undersides: Record<string, UndersideSpec | string>;
   magnets: Record<string, MagnetSpec[] | string>;
+  couplers: Record<string, CouplerSpec | string>;
 }
 
 const COUPLINGS = couplingsJson as unknown as CouplingsFile;
@@ -272,9 +292,13 @@ const byPart = <T>(table: Record<string, T | string>) =>
   new Map(Object.entries(table).flatMap(([k, v]) => (k.startsWith("$") || typeof v === "string" ? [] : [[configKey(k), v] as const])));
 const UNDERSIDES = byPart(COUPLINGS.undersides);
 const MAGNETS = byPart(COUPLINGS.magnets);
+const COUPLERS = byPart(COUPLINGS.couplers);
 
 /** A part's underside, if couplings.json says where it is (else it is its bottom: see ldraw/studSnap.ts). */
 export const undersideSpec = (part: string): UndersideSpec | null => UNDERSIDES.get(configKey(part)) ?? null;
 
 /** A part's own magnets' faces (couplings.json); none if it isn't listed. */
 export const magnetSpecs = (part: string): readonly MagnetSpec[] => MAGNETS.get(configKey(part)) ?? [];
+
+/** A buffer beam's coupling pin, if its coupling turns on one (couplings.json "couplers"). */
+export const couplerSpec = (part: string): CouplerSpec | null => COUPLERS.get(configKey(part)) ?? null;

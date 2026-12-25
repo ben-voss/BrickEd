@@ -127,18 +127,20 @@ import { connectorsOf, isPart, placed, turns, type Connector as Joinable, type P
 import { barSockets, clipPegs, minifigConnectors } from "@core/connect/minifig";
 import { technicConnectors } from "@core/connect/technic";
 import { MOTOR_JOINT, motorConnectors } from "@core/connect/motors";
-import { motorSpec, trainSpec, undersideSpec, type TrainSpec } from "@core/parts/config";
-import { magnetConnectors } from "@core/connect/couplings";
+import { bogieSpec, couplerSpec, motorSpec, trainSpec, undersideSpec, type TrainSpec } from "@core/parts/config";
+import { MAGNET, magnetConnectors } from "@core/connect/couplings";
 import {
   along,
   lanesOf,
   locate,
+  pointAt,
   placeLanes,
   trackConnectors,
   trackNet,
   trainPlace,
   trainPose,
   travelled,
+  zeroNear,
   type Lane,
   type PlacedLane,
   type TrackNet,
@@ -492,8 +494,14 @@ export class Editor {
   /** The angle a joint was last turned to, as Properties shows it (−180 left at −180, not 180), by its parts' ids ("socket:peg"). */
   private jointShown: { key: string; value: number } | null = null;
   /** A train motor's wheels being turned (Properties): it, where they were (degrees), where they're going; the edit so far. */
-  private wheelEdit: { ride: Ride & { place: TrackPlace }; from: number; target: number; op: Operation | null; stopped: boolean } | null =
-    null;
+  private wheelEdit: {
+    ride: Ride & { place: TrackPlace };
+    from: number;
+    target: number;
+    op: Operation | null;
+    state: TrainState | null;
+    stopped: boolean;
+  } | null = null;
   /** Each motor's speed (rpm, by its reference's id; the way: its output's), where it isn't its own (motors.json). */
   private motorSpeeds = new Map<number, number>();
   /**
@@ -1899,8 +1907,11 @@ export class Editor {
    */
   private selectedMovable(): { ref: PartRef; stem: string; mechanism: Mechanism; description: string; values: number[] } | null {
     const refs = this.selectedRefs();
-    if (refs.length !== 1) return null;
-    const ref = refs[0];
+    return refs.length === 1 ? this.movableOf(refs[0]) : null;
+  }
+
+  /** As selectedMovable, for reference `ref`. */
+  private movableOf(ref: PartRef): { ref: PartRef; stem: string; mechanism: Mechanism; description: string; values: number[] } | null {
     const stem = this.movableStem(ref.file);
     if (!stem) return null;
     if (!this.movements.has(stem)) {
@@ -4095,16 +4106,21 @@ export class Editor {
         for (const n of run.graph.nodes) if (g.ids.has(n.id) && !changes.has(n.id)) changes.set(n.id, compose(r, n.m).map(clean));
       }
     }
+    const turned: TrainState[] = [];
     for (const t of run.trains) {
       // (rpm: 6° a second; a degree moves it a degree's worth of its wheels' round. At the track's end, it stays there.)
       t.gone += ((6 * this.motorSpeed(t.id) * dt * Math.PI) / 180) * t.spec.wheels.radius;
       const went = this.trainAlong(t, t.gone);
       if (!went) continue;
       t.gone = went.ds;
-      this.trainChanges(t, went.pose, changes);
+      this.trainChanges(t, went, changes);
+      turned.push(went);
     }
     if (changes.size > 0) {
-      run.op = this.moveOp("Run Motors", changes, false);
+      // (Its couplings turned on their pins, after: posed for where the beams are now.)
+      const move = this.moveOp("Run Motors", changes, false);
+      const poses = turned.flatMap((state) => this.couplerOps(state));
+      run.op = poses.length > 0 ? new Compound("Run Motors", [move, ...poses]) : move;
       this.unrested = null;
       run.op.apply(this.doc);
       void this.afterEdit();
@@ -4126,8 +4142,10 @@ export class Editor {
   // Track pieces snap end to end (core/connect/tracks: their ends are
   // connectors). A train motor on track rides along it: turning its wheels
   // (Properties, or Run) moves it, and the rest of the train (trainParts:
-  // all held to it by studs or joints, the wagons coupled behind and their
-  // bogies too), that far along; dragged or dropped by a track, it goes onto it.
+  // all held to it by studs or joints) that far along: its wagons, split off
+  // at couplings whose beams turn on pins (trainWagons), each following on
+  // its bogies with its couplings turned (trainAt). Dragged or dropped by a
+  // track, it goes onto it.
 
   /** A part's lanes (core/connect/tracks), in its own space, as far as they're read yet; none for a submodel. */
   private lanesFor(file: string): readonly Lane[] {
@@ -4168,14 +4186,172 @@ export class Editor {
     if (!ref || !spec) return null;
     const ids = this.trainParts(id, refs, graph);
     const net = this.trackNetOf(ids);
+    const { lead, wagons } = this.trainWagons(id, ids, refs, graph, net);
     return {
       id,
       spec,
       net,
       place: trainPlace(net, ref.m, spec.wheels, TRAIN_REACH),
       m: ref.m.slice(),
-      refs: refs.filter((r) => ids.has(r.id)).map((r) => ({ id: r.id, m: r.m.slice() })),
+      refs: refs.filter((r) => lead.has(r.id)).map((r) => ({ id: r.id, m: r.m.slice() })),
+      wagons,
     };
+  }
+
+  /** The buffer beam a reference is, if its coupling turns on a pin (its pose subfile's too): its pin. */
+  private couplerOf(ref: { file: string }): StackVec | null {
+    const f = findFile(this.doc, ref.file);
+    const name = f ? (isPosedFile(f) ? readPose(f)!.part : null) : ref.file;
+    return name ? (couplerSpec(normaliseName(name))?.pin ?? null) : null;
+  }
+
+  /**
+   * Train motor `id`'s parts (`ids`) split at its couplings into what goes
+   * with the motor and its wagons. A coupling is a pair of magnets (the
+   * graph's links) one of whose beams' couplings turns on its pin; what is
+   * held together but by those is a wagon, if it has a bogie on the track
+   * (else it goes with what it is coupled to). Each wagon, out from the
+   * motor, follows what it is coupled to: its bogies on the track, the
+   * coupling's ends as far apart as they are (see trainAt).
+   */
+  private trainWagons(
+    id: number,
+    ids: ReadonlySet<number>,
+    refs: readonly PartRef[],
+    graph: Graph,
+    net: TrackNet,
+  ): { lead: Set<number>; wagons: Wagon[] } {
+    const byId = new Map(refs.filter((r) => ids.has(r.id)).map((r) => [r.id, r]));
+    const kindOf = (end: { node: number; connector: number }) => graph.nodes[end.node].connectors[end.connector];
+    // The couplings: (part, part) and where their magnets meet.
+    const couplings = new Map<string, { a: number; b: number; at: StackVec }>();
+    const cut = new Set<string>();
+    for (const l of graph.links) {
+      const a = graph.nodes[l.peg.node].id;
+      const b = graph.nodes[l.socket.node].id;
+      if (a === b || !byId.has(a) || !byId.has(b) || kindOf(l.peg).kind !== MAGNET) continue;
+      if (!this.couplerOf(byId.get(a)!) && !this.couplerOf(byId.get(b)!)) continue;
+      const key = a < b ? `${a} ${b}` : `${b} ${a}`;
+      cut.add(key);
+      if (!couplings.has(key))
+        couplings.set(key, { a, b, at: transformPoint(graph.nodes[l.peg.node].m, kindOf(l.peg).m.slice(9, 12)) as StackVec });
+    }
+    // What holds together but by them.
+    const next = new Map<number, Set<number>>();
+    const join = (a: number, b: number) => {
+      if (a === b || !byId.has(a) || !byId.has(b) || cut.has(a < b ? `${a} ${b}` : `${b} ${a}`)) return;
+      for (const [x, y] of [
+        [a, b],
+        [b, a],
+      ]) {
+        const set = next.get(x);
+        if (set) set.add(y);
+        else next.set(x, new Set([y]));
+      }
+    };
+    for (const l of graph.links) join(graph.nodes[l.peg.node].id, graph.nodes[l.socket.node].id);
+    for (const [a, bs] of studNeighbours(this.stackables())) for (const b of bs) join(a, b);
+    const groupOf = (from: number) => {
+      const out = new Set([from]);
+      const todo = [from];
+      while (todo.length)
+        for (const m of next.get(todo.pop()!) ?? [])
+          if (!out.has(m)) {
+            out.add(m);
+            todo.push(m);
+          }
+      return out;
+    };
+    const lead = groupOf(id);
+    const wagons: (Wagon & { ids: Set<number> })[] = [];
+    // Out from the motor, coupling by coupling: each group's (a wagon's, or the lead's) at its own part.
+    // (-1: the motor's; a wagon's index; -2: neither yet.)
+    const owner = (part: number): number => {
+      if (lead.has(part)) return -1;
+      const w = wagons.findIndex((x) => x.ids.has(part));
+      return w >= 0 ? w : -2;
+    };
+    const done = new Set<string>();
+    for (let progress = true; progress;) {
+      progress = false;
+      for (const [key, c] of couplings) {
+        if (done.has(key)) continue;
+        const [front, back] = owner(c.a) >= -1 ? [c.a, c.b] : [c.b, c.a];
+        const fo = owner(front);
+        if (fo < -1 || owner(back) >= -1) continue;
+        done.add(key);
+        progress = true;
+        const group = groupOf(back);
+        const pivot = (part: number): StackVec => {
+          const pin = this.couplerOf(byId.get(part)!);
+          return pin ? (transformPoint(byId.get(part)!.m, pin) as StackVec) : c.at;
+        };
+        const pivots: [StackVec, StackVec] = [pivot(front), pivot(back)];
+        const stand = this.wagonStand(
+          [...group].map((g) => byId.get(g)!),
+          net,
+        );
+        if (!stand) {
+          // No bogie on the track: it goes with what it is coupled to.
+          for (const g of group) (fo === -1 ? lead : wagons[fo].ids).add(g);
+          continue;
+        }
+        wagons.push({
+          ...stand,
+          ids: group,
+          refs: [...group].map((g) => ({ id: g, m: byId.get(g)!.m.slice() })),
+          front: fo,
+          pivots,
+          length: Math.hypot(pivots[1][0] - pivots[0][0], pivots[1][2] - pivots[0][2]),
+          couplers: [this.couplerOf(byId.get(front)!) ? front : null, this.couplerOf(byId.get(back)!) ? back : null],
+        });
+      }
+    }
+    // (A wagon merged into one before it after its refs were taken: its own refs, as they are now.)
+    for (const w of wagons) w.refs = [...w.ids].map((g) => ({ id: g, m: byId.get(g)!.m.slice() }));
+    // The couplers' movements, read now for when they turn (see couplerOps).
+    for (const r of byId.values()) if (this.couplerOf(r)) this.movableOf(r);
+    return { lead, wagons: wagons.map(({ ids: _ids, ...w }) => w) };
+  }
+
+  /**
+   * How a wagon (its parts) stands on the track by its bogies: its frame
+   * (one bogie's own; two: along from the second to the first, upright) on
+   * the track as near as it is, the wheels in it (touching the rails where
+   * they do now), and where. Null without a bogie on the track.
+   */
+  private wagonStand(parts: readonly PartRef[], net: TrackNet): Pick<Wagon, "frame" | "wheels" | "place"> | null {
+    const bogies = parts.flatMap((r) => {
+      const spec = findFile(this.doc, r.file) ? null : bogieSpec(normaliseName(r.file));
+      return spec ? [{ m: r.m, wheels: spec.wheels }] : [];
+    });
+    if (bogies.length === 0) return null;
+    let m: Mat;
+    let wheels: { axles: [number, number]; contact: number };
+    if (bogies.length === 1) {
+      ({ m, wheels } = bogies[0]);
+    } else {
+      // Where each touches the rails (midway between its axles), and a frame along from the second's to the first's.
+      const [p, q] = bogies.slice(0, 2).map((b) => transformPoint(b.m, [0, b.wheels.contact, (b.wheels.axles[0] + b.wheels.axles[1]) / 2]));
+      const across = Math.hypot(p[0] - q[0], p[2] - q[2]);
+      if (across < 1e-6) return null;
+      const z = [(p[0] - q[0]) / across, 0, (p[2] - q[2]) / across];
+      const contact = bogies[0].wheels.contact;
+      // X = Y x Z, Y down (LDraw), origin above the second's contact.
+      m = [z[2], 0, z[0], 0, 1, 0, -z[0], 0, z[2], q[0], q[1] - contact, q[2]];
+      wheels = { axles: [0, across], contact };
+    }
+    const place = trainPlace(net, m, { ...wheels, radius: 1 }, TRAIN_REACH);
+    if (!place) return null;
+    // Its wheels where they touch now: how far above the track its frame is.
+    const at = pointAt(net, place);
+    const mid = (wheels.axles[0] + wheels.axles[1]) / 2;
+    const o = transformPoint(m, [0, 0, mid]);
+    const len = Math.hypot(m[1], m[4], m[7]) || 1;
+    const contact = ((at[0] - o[0]) * m[1] + (at[1] - o[1]) * m[4] + (at[2] - o[2]) * m[7]) / len;
+    const touching = { axles: wheels.axles, contact };
+    const frame = trainPose(net, place, touching);
+    return frame && { frame, wheels: touching, place };
   }
 
   /**
@@ -4204,33 +4380,138 @@ export class Editor {
 
   /**
    * Where train `t` stands gone `ds` (LDU, negative: back) along the track
-   * from where it stood: its pose, and how far it went (less, if it stopped
-   * at the track's end). Null if it can't stand anywhere on it.
+   * from where it stood (see trainAt), and how far it went (less, if it
+   * stopped at the track's end, or a wagon would). Null if it can't stand
+   * anywhere on it.
    */
-  private trainAlong(t: Ride & { place: TrackPlace }, ds: number): { pose: Mat; ds: number } | null {
-    const at = (d: number) => {
-      const a = along(t.net, t.place, d);
-      return a.short > 1e-6 ? null : trainPose(t.net, a.place, t.spec.wheels);
-    };
-    const pose = at(ds);
-    if (pose) return { pose, ds };
-    // Short of the end: as far as both its axles stay on.
+  private trainAlong(t: Ride & { place: TrackPlace }, ds: number): TrainState | null {
+    const state = this.trainAt(t, ds);
+    if (state) return state;
+    // Short of the end: as far as all its axles stay on.
     let ok = 0;
     let bad = ds;
     for (let i = 0; i < 30; i++) {
       const mid = (ok + bad) / 2;
-      if (at(mid)) ok = mid;
+      if (this.trainAt(t, mid)) ok = mid;
       else bad = mid;
     }
-    const last = at(ok);
-    return last && { pose: last, ds: ok };
+    return this.trainAt(t, ok);
   }
 
-  /** `changes` with train `t`'s parts where `pose` puts it (but those already in them). */
-  private trainChanges(t: Ride, pose: Mat, changes = new Map<number, Mat>()): Map<number, Mat> {
-    const by = compose(pose, inverse(t.m));
-    for (const r of t.refs) if (!changes.has(r.id)) changes.set(r.id, compose(by, r.m).map(clean));
+  /**
+   * Train `t` gone `ds` along the track: its motor's parts where its pose
+   * there puts them; each wagon, out from it, where its bogies are on the
+   * track with its coupling's ends as far apart as they were (the nearest
+   * such place to where it would be gone as far); and each coupling's turn
+   * on its pins, as the line between its ends turns. Null if any of it would
+   * be off the track.
+   */
+  private trainAt(t: Ride & { place: TrackPlace }, ds: number): TrainState | null {
+    const a = along(t.net, t.place, ds);
+    const pose = a.short > 1e-6 ? null : trainPose(t.net, a.place, t.spec.wheels);
+    if (!pose) return null;
+    const lead = compose(pose, inverse(t.m));
+    const moves: Mat[] = [];
+    const gone: number[] = [];
+    const couplers: TrainState["couplers"] = [];
+    const turnIn = (by: Mat, v: readonly number[]) => transformPoint([...inverse(by).slice(0, 9), 0, 0, 0], v);
+    for (const w of t.wagons) {
+      const front = w.front < 0 ? lead : moves[w.front];
+      const pin = transformPoint(front, w.pivots[0]);
+      const at = (d: number): Mat | null => {
+        const b = along(t.net, w.place, d);
+        const p = b.short > 1e-6 ? null : trainPose(t.net, b.place, w.wheels);
+        return p && compose(p, inverse(w.frame));
+      };
+      const over = (d: number) => {
+        const by = at(d);
+        if (!by) return null;
+        const own = transformPoint(by, w.pivots[1]);
+        return Math.hypot(own[0] - pin[0], own[2] - pin[2]) - w.length;
+      };
+      const guess = w.front < 0 ? ds : gone[w.front];
+      const d = zeroNear(over, guess, 2 * w.length + 40);
+      const by = d === null ? null : at(d);
+      if (d === null || !by) return null;
+      moves.push(by);
+      gone.push(d);
+      // The coupling's line, from the front's pivot to its own, in each end's own space (as it moved): how far it turned.
+      const own = transformPoint(by, w.pivots[1]);
+      const was = [w.pivots[1][0] - w.pivots[0][0], 0, w.pivots[1][2] - w.pivots[0][2]];
+      const now = [own[0] - pin[0], 0, own[2] - pin[2]];
+      if (w.couplers[0] !== null) couplers.push({ id: w.couplers[0], by: within180(yawOf(turnIn(front, now)) - yawOf(was)) });
+      if (w.couplers[1] !== null) couplers.push({ id: w.couplers[1], by: within180(yawOf(turnIn(by, now)) - yawOf(was)) });
+    }
+    return { ds, lead, wagons: moves, couplers };
+  }
+
+  /** `changes` with train `t`'s parts where `state` puts them (but those already in them). */
+  private trainChanges(t: Ride, state: TrainState, changes = new Map<number, Mat>()): Map<number, Mat> {
+    const put = (by: Mat, refs: readonly { id: number; m: Mat }[]) => {
+      for (const r of refs) if (!changes.has(r.id)) changes.set(r.id, compose(by, r.m).map(clean));
+    };
+    put(state.lead, t.refs);
+    t.wagons.forEach((w, k) => put(state.wagons[k], w.refs));
     return changes;
+  }
+
+  /**
+   * The edits that turn train `t`'s couplings on their pins as `state` has
+   * them (each beam's coupling posed: see poseOp), as far as their
+   * movements are read.
+   */
+  private couplerOps(state: TrainState): Operation[] {
+    const refs = new Map(refsOf(this.resolved().file).map((r) => [r.id, r]));
+    const ops: Operation[] = [];
+    for (const c of state.couplers) {
+      const ref = refs.get(c.id);
+      const m = ref && this.movableOf(ref);
+      if (!m || m.mechanism.joints.length === 0) continue;
+      const way = this.couplerWay(m);
+      if (way === 0) continue;
+      const values = m.values.map((v, j) => (j === 0 ? v + way * c.by : v));
+      const op = this.poseOp(m, clampValues(m.mechanism, values));
+      // (Each made with those before it done: a pose subfile's name each its own.)
+      if (op) {
+        op.apply(this.doc);
+        ops.push(op);
+      }
+    }
+    for (const op of [...ops].reverse()) op.revert(this.doc);
+    return ops;
+  }
+
+  /**
+   * Which way a beam's coupling turns as its joint's value goes up, seen
+   * across its line (as the coupling's line turns: yawOf, the context's
+   * space): 1, -1, or 0 if it doesn't turn about it.
+   */
+  private couplerWay(m: NonNullable<ReturnType<Editor["movableOf"]>>): number {
+    const mech = m.mechanism;
+    const index = mech.joints[0].movement.moving[0]?.index;
+    if (index === undefined) return 0;
+    const yaw = (v: number) => {
+      const p = compose(
+        m.ref.m,
+        posedMechanism(
+          mech,
+          m.values.map((x, j) => (j === 0 ? v : x)),
+          this.poseExtent,
+        )[index].m,
+      );
+      return yawOf([p[0], p[3], p[6]]);
+    };
+    const v = m.values[0];
+    const step = v + 10 <= mech.joints[0].movement.max ? 10 : -10;
+    const turned = within180(yaw(v + step) - yaw(v)) * Math.sign(step);
+    return Math.abs(turned) < 1e-3 ? 0 : Math.sign(turned);
+  }
+
+  /** The edit that puts train `t` as `state` has it: its parts moved (`rest`: see moveOp), its couplings turned. */
+  private trainOp(t: Ride, state: TrainState, label: string, rest: boolean): Operation {
+    const move = this.moveOp(label, this.trainChanges(t, state), rest);
+    const poses = this.couplerOps(state);
+    return poses.length > 0 ? new Compound(label, [move, ...poses]) : move;
   }
 
   /** How far train `t`'s wheels have turned (degrees, not within a turn): how far along the track it is (see travelled). */
@@ -4264,7 +4545,7 @@ export class Editor {
       if (!t?.place) return;
       const ride = { ...t, place: t.place };
       const from = this.wheelAngle(ride);
-      this.wheelEdit = { ride, from, target: from, op: null, stopped: false };
+      this.wheelEdit = { ride, from, target: from, op: null, state: null, stopped: false };
     }
     const edit = this.wheelEdit;
     edit.op?.revert(this.doc);
@@ -4273,8 +4554,9 @@ export class Editor {
     const ds = (((edit.target - edit.from) * Math.PI) / 180) * edit.ride.spec.wheels.radius;
     const went = this.trainAlong(edit.ride, ds);
     edit.stopped = !went || Math.abs(went.ds - ds) > 1e-6;
+    edit.state = went;
     if (went) {
-      edit.op = this.moveOp("Turn Wheels", this.trainChanges(edit.ride, went.pose), false);
+      edit.op = this.trainOp(edit.ride, went, "Turn Wheels", false);
       edit.op.apply(this.doc);
     }
     void this.afterEdit();
@@ -4285,8 +4567,14 @@ export class Editor {
     const edit = this.wheelEdit;
     this.wheelEdit = null;
     if (!edit?.op) return;
-    if (commit) this.history.record(this.restAfterDrag(edit.op));
-    else edit.op.revert(this.doc);
+    edit.op.revert(this.doc);
+    this.unrested = null;
+    if (commit && edit.state) {
+      // At rest (see moveOp), its couplings as they were turned.
+      const op = this.trainOp(edit.ride, edit.state, "Turn Wheels", true);
+      op.apply(this.doc);
+      this.history.record(op);
+    }
     void this.afterEdit();
   }
 
@@ -5144,8 +5432,44 @@ interface Ride {
   spec: TrainSpec;
   net: TrackNet;
   m: Mat;
+  /** What goes with the motor itself, as it was. */
   refs: { id: number; m: Mat }[];
+  /** The wagons coupled behind it (or in front), in order out from it. */
+  wagons: Wagon[];
 }
+
+/**
+ * A wagon of a train: what goes where its bogies go on the track, coupled
+ * to the motor's parts or another wagon by a coupling (see trainWagons).
+ */
+interface Wagon {
+  refs: { id: number; m: Mat }[];
+  /** Its frame as it stood on its bogies (see trainPose: a bogie's, or one along two), their wheels in it, and where on the track. */
+  frame: Mat;
+  wheels: { axles: [number, number]; contact: number };
+  place: TrackPlace;
+  /** What it is coupled to: the motor's parts (-1), or a wagon before it (its index). */
+  front: number;
+  /** The two ends of the coupling, as they were (the context's space): the front's pivot and its own (a coupler's pin, or the magnets). */
+  pivots: [StackVec, StackVec];
+  /** How far apart they are, across (the coupling's length). */
+  length: number;
+  /** The buffer beams whose couplings turn on their pins, at the front and at its own end (ids), if they do. */
+  couplers: [number | null, number | null];
+}
+
+/** A train gone along the track: how its motor's parts and each wagon moved (changes of the context's space), and each coupler's turn (degrees). */
+interface TrainState {
+  ds: number;
+  lead: Mat;
+  wagons: Mat[];
+  couplers: { id: number; by: number }[];
+}
+
+/** An upright turn (LDraw Y) from X towards −Z, of a vector across (degrees). */
+const yawOf = (v: readonly number[]) => (Math.atan2(-v[2], v[0]) * 180) / Math.PI;
+/** An angle (degrees) within ±180. */
+const within180 = (a: number) => a - 360 * Math.round(a / 360);
 
 /** An angle (degrees) within ±180 as a joint's is shown: as it is if it is (−180 and 180 both kept), else turned by whole turns into it. */
 function shownAngle(a: number): number {

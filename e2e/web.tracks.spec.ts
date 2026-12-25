@@ -193,3 +193,57 @@ test("a train's wheels turned take its wagons: coupled by magnets, with what the
   }
   expect(errors).toEqual([]);
 });
+
+test("round a curve a wagon follows on its bogie, its couplings turning on their pins, the magnets still together; one undo step", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  // Two 9V straights along X and a curve on from their far end; on them a motor facing +X and, coupled behind
+  // by two buffer beams' magnets, a wagon: a 2 x 6 brick down in a bogie.
+  const start = await model(page, [
+    "1 4 -173 -8 -9 1 0 0 0 1 0 0 0 1 53401.dat",
+    "1 4 -493 -8 -9 1 0 0 0 1 0 0 0 1 53401.dat",
+    "1 4 -809.072 -8 -24.371 0.980785 0 -0.19509 0 1 0 0.19509 0 0.980785 53400.dat",
+    "1 4 -142.644 -86 -9 0 0 1 0 1 0 -1 0 0 2894c01.dat",
+    "1 4 -232.644 -78 -9 0 0 1 0 1 0 -1 0 0 3710.dat",
+    "1 4 -232.644 -86 -9 0 0 1 0 1 0 -1 0 0 3710.dat",
+    "1 4 -222.644 -94 -9 0 0 1 0 1 0 -1 0 0 4022c01.dat",
+    "1 4 -370.644 -94 -9 0 0 -1 0 1 0 1 0 0 4022c01.dat",
+    "1 4 -410.644 -86 -9 1 0 0 0 1 0 0 0 1 2456.dat",
+    "1 4 -440.644 -78 -9 0 0 1 0 1 0 -1 0 0 2878c01.dat",
+  ]);
+  // (Once the beams' pieces, so their magnets, and their couplings' movement are read.)
+  await expect.poll(() => editor(page, `e.connectorsFor("4022c01.dat").filter((c) => c.kind === "magnet").length`)).toBe(4);
+  const motor = start[3];
+  await editor(page, `e.select([${motor.id}])`);
+  await editor(page, `e.selectionProperties()`);
+  await expect.poll(() => editor(page, `e.movements.get("4022c01.dat") !== undefined`)).toBe(true);
+  const wheels = page.locator(".properties").getByTestId("train-wheels");
+  const shown = Number(await wheels.inputValue());
+  // Three and a half turns back: the bogie onto the curve.
+  await wheels.fill(String(shown - 1260));
+  await wheels.press("Enter");
+  await wheels.press("Escape");
+  const now = await parts(page);
+  const yaw = (m: number[]) => (Math.atan2(-m[6], m[0]) * 180) / Math.PI;
+  const [beamA, beamB, brick, bogie] = now.slice(6);
+  // The wagon turned with the curve, the motor still straight; the bogie with it.
+  expect(yaw(now[3].m)).toBeCloseTo(90, 3);
+  expect(Math.abs(yaw(brick.m))).toBeGreaterThan(3);
+  expect(yaw(bogie.m) - 90).toBeCloseTo(yaw(brick.m), 3);
+  // Each beam's coupling turned on its pin: each its own pose subfile; their magnets face to face still.
+  expect(beamA.file).not.toBe("4022c01.dat");
+  expect(beamB.file).not.toBe("4022c01.dat");
+  expect(beamA.file).not.toBe(beamB.file);
+  const faces = (await editor(
+    page,
+    `e.doc.files[0].lines.filter((l) => l.kind === "ref" && /^4022c01/.test(l.file)).map((r) => e.connectorsFor(r.file).filter((c) => c.kind === "magnet" && c.role === "peg").map((c) => [0, 1, 2].map((k) => r.m[k * 3] * c.m[9] + r.m[k * 3 + 1] * c.m[10] + r.m[k * 3 + 2] * c.m[11] + r.m[9 + k])))`,
+  )) as number[][][];
+  const nearest = Math.min(...faces[0].flatMap((a) => faces[1].map((b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]))));
+  expect(nearest).toBeLessThan(0.1);
+  expect(await editor(page, `window.brickedStore.undoLabel`)).toBe("Turn Wheels");
+  await editor(page, `e.undo()`);
+  expect(await parts(page)).toEqual(start);
+  expect(await editor(page, `e.doc.files.map((f) => f.key)`)).toHaveLength(1);
+  expect(errors).toEqual([]);
+});

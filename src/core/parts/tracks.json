@@ -14,7 +14,9 @@
     "with its lever) has its pieces' lines and ends.",
     "trains: train motors, by part: 'name' (as Properties shows it), 'rpm' (its wheels' speed: approximate, a starting speed), and its",
     "wheels: 'axles' (where its axles are along its Z, its front +Z), 'contact' (how far below its origin, along its Y, they touch the rails'",
-    "tops) and 'radius' (how far that is from the axles: how far it goes for a turn of them)."
+    "tops) and 'radius' (how far that is from the axles: how far it goes for a turn of them).",
+    "bogies: wheels a wagon rides on, by part: 'name' and 'wheels': 'axles' (along its Z: one axle twice, or its two) and 'contact' (as a",
+    "train motor's). A wagon (what is coupled behind a train, by couplings.json's couplers) goes where its bogies are on the track."
   ],
   "systems": {
     "9V": {
@@ -476,6 +478,36 @@
         "axles": [-60, 60],
         "contact": 62,
         "radius": 22
+      }
+    }
+  },
+  "bogies": {
+    "2878c01.dat": {
+      "name": "Train Wheel Bogie",
+      "wheels": {
+        "axles": [0, 0],
+        "contact": 54.5
+      }
+    },
+    "2878c02.dat": {
+      "name": "Train Wheel Bogie",
+      "wheels": {
+        "axles": [0, 0],
+        "contact": 54.5
+      }
+    },
+    "38339c01.dat": {
+      "name": "Train Wheel Bogie with Pin Slots",
+      "wheels": {
+        "axles": [0, 0],
+        "contact": 55
+      }
+    },
+    "38339c02.dat": {
+      "name": "Train Wheel Bogie with Pin Slots",
+      "wheels": {
+        "axles": [0, 0],
+        "contact": 55
       }
     }
   }

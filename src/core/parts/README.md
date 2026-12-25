@@ -120,10 +120,14 @@ joints (a coupling's magnets: the wagons behind), but not the track.
   roughly) and `wheels`: where its `axles` are along its Z (its front +Z),
   how far below its origin their `contact` with the rails is, and their
   `radius` there (how far a turn moves it).
+- `bogies`: each wagon's bogie by part: `name` and `wheels`, as a train
+  motor's (one axle given twice). A wagon, coupled behind the motor (see
+  couplings.json's `couplers`), goes where its bogies are on the track, its
+  couplings' ends as far apart as they are, so it follows round a curve.
 
 The switches' branches were traced from their rails in the library. Ramps,
-the 4.5V motor (its wheels are separate parts) and wagons' own bogies (a
-wagon goes where the motor it is on goes) aren't handled yet.
+the 4.5V motor (its wheels are separate parts) and bogies that turn under
+their wagons (a wagon's are held as it is) aren't handled yet.
 
 ## couplings.json
 
@@ -137,6 +141,10 @@ Train couplings (see `core/connect/couplings.ts`).
   wagons' couplings snap together. A part made of these (a buffer beam with
   its coupling) has its pieces' faces, so it needn't be listed.
 
+- `couplers`: buffer beams whose coupling turns on a pin, by part: `pin`,
+  a point on the pin's (upright) line. A train splits into its wagons at
+  these, and as it goes round a curve each coupling turns on its pins.
+
 A shortcut's first piece (the buffer beam, not the coupling) stays where the
 library has it as the others turn on their joints.
 
@@ -149,6 +157,6 @@ primitive or part they give ports to has them.
 holes on its output's line.
 `npx vitest run tests/core/tracks.test.ts` checks that each track piece has
 rails at each of its ends, as far apart as its system's, and that the 9V and
-12V train motors' wheels touch the rails where it says.
+12V train motors' and each bogie's wheels touch the rails where it says.
 `npx vitest run tests/core/couplings.test.ts` checks that each magnet's face
 and each buffer beam's tongue are where the library draws them.
