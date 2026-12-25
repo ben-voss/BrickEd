@@ -444,3 +444,11 @@ Settings apply as you change them and are kept for next time.
 - Clear plastic shows what is behind it.
 
 Both styles have shadows, edge fading, and stud level of detail, which draws distant studs more simply.
+
+The **Speed** settings make drawing quicker on slower computers, and are all on to start with:
+
+- **Lower resolution while moving:** while you turn the view or drag parts, the view is drawn with a quarter of the pixels, and sharp again a moment after it stops. A single step, such as a nudge, is sharp at once.
+- **Reflections at half resolution:** reflections, and the editor style's shading, are worked out on a quarter of the pixels. They are a little softer.
+- **Depth of field at half resolution:** the out-of-focus blur is worked out on a quarter of the pixels. With a strong blur, things slightly out of focus are a little softer.
+
+Exported pictures always use full resolution.

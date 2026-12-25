@@ -10,6 +10,16 @@ The Start page shows the section for the running version (the version in package
 Unreleased to the new version. Each section takes paragraphs, `###` headings and `-` lists, with **bold**, `code`
 and [links](https://example.com) in them.
 
+## Unreleased
+
+### Faster drawing
+
+- A view being turned, or with parts being dragged in it, is drawn with fewer pixels, and sharp again as soon as it
+  stops. This makes each frame about four times quicker while it moves.
+- With one view in the window, it is drawn without copying its picture.
+- Reflections and depth of field are worked out at half resolution.
+- Each can be turned off under **Speed** in the Render panel.
+
 ## 0.4.0-beta
 
 A fourth beta: trains that run on their track, hinges and swivels that join and turn, more parts that snap, and

@@ -209,6 +209,7 @@ test("as the light turns with the view, bounced light is worked out over frames,
     const view = v.activeView;
     v.setLightFollowsView(true);
     v.setBounceUpdates("spread");
+    v.setMotionResolution(false); // drawn frame after frame: compared at full size
     const draw = () => {
       v.invalidate();
       v.frame();

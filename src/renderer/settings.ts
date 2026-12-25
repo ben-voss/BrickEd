@@ -51,6 +51,10 @@ export interface ViewSettings {
   dofTilt: number;
   /** The corner brick in each view: labelled with axes, with sides, or hidden. */
   axisIndicator: IndicatorMode;
+  /** Faster drawing: a moving view drawn smaller; reflections and depth of field worked out at half size. */
+  motionResolution: boolean;
+  halfReflections: boolean;
+  halfDepthOfField: boolean;
 }
 
 export interface Settings {
@@ -97,6 +101,9 @@ export const DEFAULTS: Readonly<Settings> = {
     dofStrength: 0.1,
     dofTilt: 0,
     axisIndicator: "sides",
+    motionResolution: true,
+    halfReflections: true,
+    halfDepthOfField: true,
   },
   // The large grid (a stud across, a brick up, quarter turns), as Editor.ts's GRID_PRESETS.large.
   grid: { across: 20, vertical: 24, angle: 90, snap: true, studs: true, collide: false },
@@ -162,6 +169,9 @@ const CHECKS: { [K in Key]: Settings[K] extends object ? Record<keyof Settings[K
     dofStrength: isNumber,
     dofTilt: isNumber,
     axisIndicator: oneOf("axes", "sides", "off"),
+    motionResolution: isBool,
+    halfReflections: isBool,
+    halfDepthOfField: isBool,
   },
   grid: { across: isPositive, vertical: isPositive, angle: isPositive, snap: isBool, studs: isBool, collide: isBool },
   pivot: oneOf("auto", "centre", "origin"),
