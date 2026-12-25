@@ -661,3 +661,37 @@ test("a joint that goes right round: turned to -180 it says -180; typed past 180
   expect(at250).not.toEqual(at170);
   expect(errors).toEqual([]);
 });
+
+test("a click hinge's dual finger dropped by a single finger goes onto it in line; it turns in its clicks, a quarter turn at most", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  // A 1 x 2 hinge plate with a single finger on its end; its pivot 30 along it, 2 down.
+  await editor(page, `e.paste("1 4 0 0 0 1 0 0 0 1 0 0 0 1 44301a.dat\\n", null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  const [finger] = await parts(page);
+  const pivot = [finger.m[9] + 30, finger.m[10] + 2, finger.m[11]];
+  // The plate with the dual finger dropped by it: turned to face it, its fingers either side of the single one.
+  const at = await onScreen(page, [pivot[0] + 4, pivot[1] - 4, pivot[2]]);
+  await editor(page, `e.addPartAt("44302a.dat", 1, ${at.clientX}, ${at.clientY})`);
+  const [, fork] = await parts(page);
+  expect(fork.m).toEqual([-1, 0, 0, 0, 1, 0, 0, 0, -1, finger.m[9] + 60, finger.m[10], finger.m[11]]);
+  // Turned from Properties: by the clicks (22.5°), no further than a quarter turn.
+  const panel = page.locator(".properties");
+  await expect(panel.getByTestId("joints")).toContainText("Hinge");
+  const value = () => editor(page, `e.jointProperties()[0].value`) as Promise<number>;
+  expect(await value()).toBe(0);
+  await editor(page, `e.setJoint(45, 0)`);
+  expect(Math.abs(await value())).toBe(45);
+  await editor(page, `e.setJoint(${(await value()) * 4}, 0)`);
+  expect(Math.abs(await value())).toBe(90);
+  // Whichever plate turned, it turned about the pivot: both still on it, the two at right angles.
+  const [a, b] = await parts(page);
+  const pivotOf = (m: number[], p: number[]) =>
+    [0, 1, 2].map((i) => Math.round(m[3 * i] * p[0] + m[3 * i + 1] * p[1] + m[3 * i + 2] * p[2] + m[9 + i]));
+  expect(pivotOf(a.m, [30, 2, 0])).toEqual(pivot);
+  expect(pivotOf(b.m, [30, 2, 0])).toEqual(pivot);
+  expect(Math.abs(a.m[0] * b.m[0] + a.m[3] * b.m[3] + a.m[6] * b.m[6])).toBeLessThan(1e-6);
+  expect(errors).toEqual([]);
+});

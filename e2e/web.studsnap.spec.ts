@@ -168,7 +168,7 @@ test("a brick pointed into a train bogie's well goes down onto the well's studs,
     const e = (window as any).brickedStore.editor;
     e.selectAll();
     e.deleteSelection();
-    e.paste("1 4 0 -64 0 1 0 0 0 1 0 0 0 1 2878c01.dat\n", null);
+    await e.paste("1 4 0 -64 0 1 0 0 0 1 0 0 0 1 2878c01.dat\n", null);
     await e.sync.prepare(["2878c01.dat", "2456.dat", "3004.dat"]);
     const bogie = e.sync.placements.find((p: { part: string }) => p.part === "2878c01.dat");
     const [x, y, z] = bogie.m.slice(9);
@@ -203,7 +203,7 @@ test("a plate with a towball under it goes onto the studs by its tubes, the towb
     const e = (window as any).brickedStore.editor;
     e.selectAll();
     e.deleteSelection();
-    e.paste("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat\n", null);
+    await e.paste("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat\n", null);
     await e.sync.prepare(["3020.dat", "3731.dat"]);
     const plate = e.sync.placements.find((p: { part: string }) => p.part === "3020.dat");
     const [x, y, z] = plate.m.slice(9);
@@ -232,7 +232,7 @@ test("a long brick held by its end goes into a bogie's well once it is over it, 
     e.selectAll();
     e.deleteSelection();
     // A bogie turned so its well runs along X; a 2 x 6 brick along X beside it.
-    e.paste("1 4 0 -64 0 0 0 1 0 1 0 -1 0 0 2878c01.dat\n1 1 0 -64 150 1 0 0 0 1 0 0 0 1 2456.dat\n", null);
+    await e.paste("1 4 0 -64 0 0 0 1 0 1 0 -1 0 0 2878c01.dat\n1 1 0 -64 150 1 0 0 0 1 0 0 0 1 2456.dat\n", null);
     await e.sync.prepare(["2878c01.dat", "2456.dat"]);
     const refs = e.doc.files[0].lines.filter((l: { kind: string }) => l.kind === "ref");
     const [bogie, brick] = refs.map((r: { m: number[] }) => r.m.slice(9));

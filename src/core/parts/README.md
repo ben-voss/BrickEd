@@ -5,8 +5,8 @@
 # Part knowledge
 
 BrickEd works out most of what a part can do from its geometry: pin holes,
-axle holes, axles, pins, bars and bar holes come from the primitives it's
-drawn with (see `core/ldraw/ports.ts`), and parts with moving pieces drawn in
+axle holes, axles, pins, bars, bar holes and click hinges' fingers come from
+the primitives it's drawn with (see `core/ldraw/ports.ts`), and parts with moving pieces drawn in
 several shapes (`-f1`, `-f2`, …) from those shapes (`core/move/joints.ts`).
 What the geometry can't tell is kept here, as data, so that it can grow as the
 library does without changes to the code. `config.ts` reads these files.

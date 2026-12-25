@@ -126,6 +126,7 @@ import { stackedOn, studNeighbours, type Stackable, type Vec3 as StackVec } from
 import { connectorsOf, isPart, placed, turns, type Connector as Joinable, type PartInfo } from "@core/connect/connectors";
 import { barSockets, clipPegs, minifigConnectors } from "@core/connect/minifig";
 import { technicConnectors } from "@core/connect/technic";
+import { clickHingeConnectors } from "@core/connect/clickHinges";
 import { MOTOR_JOINT, motorConnectors } from "@core/connect/motors";
 import { bogieSpec, couplerSpec, motorSpec, trainSpec, undersideSpec, type TrainSpec } from "@core/parts/config";
 import { MAGNET, magnetConnectors } from "@core/connect/couplings";
@@ -3656,7 +3657,12 @@ export class Editor {
     if (missing.length > 0) void this.readPartInfos(missing);
     if (!findFile(this.doc, file)) {
       const ports = this.viewer.partPorts(normaliseName(file));
-      out.push(...barSockets(ports), ...clipPegs(ports), ...motorConnectors(normaliseName(file), technicConnectors(ports)));
+      out.push(
+        ...barSockets(ports),
+        ...clipPegs(ports),
+        ...clickHingeConnectors(ports),
+        ...motorConnectors(normaliseName(file), technicConnectors(ports)),
+      );
     }
     return out;
   }
