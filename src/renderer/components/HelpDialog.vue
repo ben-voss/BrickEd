@@ -168,7 +168,8 @@ const CREDITS: { name: string; what: string; url: string; license?: string }[] =
           <Rotate3d :size="20" class="glyph" />
           <h3>Look around</h3>
           <p>
-            Drag to orbit, right-drag to pan, scroll to zoom. <kbd>F</kbd> frames the model, <kbd>{{ k("⇧F") }}</kbd> the selection.
+            Drag to orbit, right-drag to pan, scroll to zoom. <kbd>F</kbd> frames the selection (or the model), <kbd>{{ k("⇧F") }}</kbd> the
+            whole model.
           </p>
         </li>
         <li>
