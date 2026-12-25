@@ -122,8 +122,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The packages only, not Rebrickable's data, which goes in them, not beside them.
       - uses: actions/download-artifact@v4
         with:
+          pattern: BrickEd-*
           path: packages
           merge-multiple: true
       - name: Draft a release with the packages
