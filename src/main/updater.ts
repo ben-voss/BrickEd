@@ -2,9 +2,12 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
-import { app, BrowserWindow, dialog, shell } from "electron";
-import electronUpdater from "electron-updater";
-import { canInstallUpdates, offerDialog, releaseUrl, RELEASES_URL, shouldOffer } from "@shared/updates";
+import fs from "node:fs";
+import path from "node:path";
+import { app, BrowserWindow, dialog, net, shell } from "electron";
+import electronUpdater, { type UpdateInfo } from "electron-updater";
+import { canInstallUpdates, macAppBundle, macZip, offerDialog, releaseUrl, RELEASES_URL, shouldOffer } from "@shared/updates";
+import { canReplace, downloadMacUpdate, installOnQuit } from "./macUpdate";
 import { loadSettings, saveSettings } from "./settings";
 
 /**
@@ -18,11 +21,14 @@ import { loadSettings, saveSettings } from "./settings";
  *   turned off; and from Check for Updates… in the menu, which also says when
  *   there is nothing new, or why it couldn't look.
  * - A newer version is offered in a dialog: download and install it (Windows,
- *   AppImages), or open its release page (Mac, Linux .tar.gz: see
+ *   AppImages, and a Mac app that can replace itself), or open its release
+ *   page (a Linux .tar.gz, or a Mac app run from its disk image: see
  *   shared/updates.ts); later; or skip it, so it isn't offered again unless
  *   asked for.
  * - Downloaded, it installs on restart: now, or when the app next quits.
- *   Quitting asks about unsaved documents as usual.
+ *   Quitting asks about unsaved documents as usual. On a Mac, BrickEd
+ *   downloads and installs it itself (main/macUpdate.ts), as macOS's updater
+ *   takes only apps signed with a Developer ID.
  *
  * Only in a packaged app, never in tests (hidden windows). BRICKED_UPDATE_URL
  * points it at another server holding latest*.yml files (a generic one), so
@@ -51,9 +57,18 @@ export function startUpdates(options: { hidden: boolean; onChange(): void }): Up
     autoUpdater.forceDevUpdateConfig = true;
     autoUpdater.setFeedURL({ provider: "generic", url: feed });
   }
-  const installable = canInstallUpdates(process.platform, process.env);
+  // A Mac app replaces itself where it is, if it can write there.
+  const bundle = process.platform === "darwin" ? macAppBundle(process.execPath) : null;
+  const installable = canInstallUpdates(process.platform, process.env, !!bundle && canReplace(bundle));
+  const macDir = path.join(app.getPath("userData"), "updates");
+  if (bundle) fs.rmSync(macDir, { recursive: true, force: true }); // one downloaded before, never installed
   let busy = false;
   let downloaded: string | null = null;
+  /** A Mac update downloaded and unpacked, to swap in as the app quits; restart: to open it again then. */
+  let macStaged: { app: string; restart: boolean } | null = null;
+  app.on("will-quit", () => {
+    if (macStaged && bundle) installOnQuit(macStaged.app, bundle, macStaged.restart);
+  });
 
   const parent = () => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
   const show = (o: Electron.MessageBoxOptions) => {
@@ -80,7 +95,28 @@ export function startUpdates(options: { hidden: boolean; onChange(): void }): Up
       defaultId: 0,
       cancelId: 1,
     });
-    if (response === 0) autoUpdater.quitAndInstall();
+    if (response !== 0) return;
+    if (macStaged) {
+      macStaged.restart = true;
+      app.quit(); // the swap starts as it quits (will-quit), once any unsaved documents have been seen to
+    } else autoUpdater.quitAndInstall();
+  }
+
+  /** Downloads and unpacks a Mac update; update-downloaded's part (offering the restart) once it's ready. */
+  async function downloadMac(info: UpdateInfo) {
+    const zip = macZip(info.files, process.arch);
+    if (!zip) throw new Error(`The release has no zip for this Mac (${process.arch})`);
+    const url = feed
+      ? new URL(zip.url, feed.endsWith("/") ? feed : `${feed}/`).href
+      : `${RELEASES_URL}/download/v${info.version}/${zip.url}`;
+    try {
+      const staged = await downloadMacUpdate({ url, sha512: zip.sha512, size: zip.size ?? 0 }, macDir, progress, net.fetch);
+      macStaged = { app: staged, restart: false };
+    } finally {
+      progress(-1);
+    }
+    downloaded = info.version;
+    void offerRestart(info.version);
   }
 
   async function offerReleasesPage() {
@@ -103,6 +139,7 @@ export function startUpdates(options: { hidden: boolean; onChange(): void }): Up
       return;
     }
     busy = true;
+    let downloading = false;
     try {
       const result = await autoUpdater.checkForUpdates();
       if (result === null) {
@@ -133,7 +170,9 @@ export function startUpdates(options: { hidden: boolean; onChange(): void }): Up
       });
       switch (offer.answers[response]) {
         case "install":
-          await autoUpdater.downloadUpdate(); // update-downloaded offers the restart
+          downloading = true;
+          if (bundle) await downloadMac(result.updateInfo);
+          else await autoUpdater.downloadUpdate(); // update-downloaded offers the restart
           break;
         case "page":
           await shell.openExternal(releaseUrl(version));
@@ -144,11 +183,12 @@ export function startUpdates(options: { hidden: boolean; onChange(): void }): Up
       }
     } catch (e) {
       progress(-1);
-      // By itself: say nothing (offline, say). Asked: say why, and where to look instead.
-      if (asked)
+      // By itself: say nothing (offline, say), unless it failed while downloading what the user chose to install.
+      // Asked: say why, and where to look instead.
+      if (asked || downloading)
         await show({
           type: "warning",
-          message: "Couldn't check for updates",
+          message: downloading ? "Couldn't download the update" : "Couldn't check for updates",
           detail: `${e instanceof Error ? e.message.split("\n")[0] : String(e)}\n\nNew versions are on ${RELEASES_URL}`,
           buttons: ["OK"],
         });

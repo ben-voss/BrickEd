@@ -31,6 +31,8 @@ BrickEd opens on the **Start page**. It has the files you opened lately, each wi
 
 A document opens again as you left it: the Model Tree, hidden parts, the selection, the step shown and the camera. A file that has changed since you left it opens fresh.
 
+BrickEd looks for a new version as it starts and each day it stays open, and offers it in a dialog. **Download and Install** downloads it in the background, then it installs when you restart BrickEd, or the next time you quit. **Check for Updates…** (in the BrickEd menu on a Mac, in Help elsewhere) looks straight away. On a Mac, move BrickEd into Applications first: an app run from its disk image, or from Downloads without being moved, can't replace itself, so it opens the new version's release page instead.
+
 Some models use **substitute parts**: moved and alias parts, which stand for another part. When a model has them, BrickEd offers to review them. **Model › Replace Substitute Parts…** lists each one, what it becomes and how often it is used, and puts the parts they stand for in place of the ones you choose, as one undo step.
 
 ## The window

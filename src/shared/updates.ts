@@ -16,14 +16,34 @@ export const releaseUrl = (version: string) => `${RELEASES_URL}/tag/v${version}`
 
 /**
  * Whether an update can download and install itself here. The Windows
- * installer and AppImages can. A Mac app can only replace itself when it is
- * signed with an Apple Developer ID, and BrickEd's are signed ad hoc; a Linux
- * .tar.gz has nothing to install it. Those get the release page instead.
+ * installer and AppImages can, through electron-updater. A Mac app can when
+ * it can replace itself (`macReplaceable`, see macAppBundle): BrickEd's are
+ * signed ad hoc, which macOS's own updater won't take, so main/macUpdate.ts
+ * swaps the app itself. A Linux .tar.gz has nothing to install it. Those that
+ * can't get the release page instead.
  */
-export function canInstallUpdates(platform: string, env: { APPIMAGE?: string }): boolean {
+export function canInstallUpdates(platform: string, env: { APPIMAGE?: string }, macReplaceable = false): boolean {
   if (platform === "win32") return true;
   if (platform === "linux") return !!env.APPIMAGE;
+  if (platform === "darwin") return macReplaceable;
   return false;
+}
+
+/**
+ * The .app bundle a Mac app runs from (its executable is in Contents/MacOS), or
+ * null where it can't replace itself: not in a bundle, or translocated (run
+ * where it was downloaded, without being moved, so macOS runs a read-only copy).
+ */
+export function macAppBundle(execPath: string): string | null {
+  const m = /^(\/.+?\.app)\/Contents\/MacOS\/[^/]+$/.exec(execPath);
+  if (!m || m[1].includes("/AppTranslocation/")) return null;
+  return m[1];
+}
+
+/** The zip in a release's latest-mac.yml for this Mac's processor: arm64 has its own, x64 has none in its name. */
+export function macZip<T extends { url: string }>(files: T[], arch: string): T | null {
+  const zips = files.filter((f) => f.url.endsWith(".zip"));
+  return (arch === "arm64" ? zips.find((f) => /-arm64-mac\.zip$/.test(f.url)) : zips.find((f) => !/arm64/.test(f.url))) ?? null;
 }
 
 /** A newer version, if any, and whether to tell the user: not about a version they skipped, unless they asked. */
