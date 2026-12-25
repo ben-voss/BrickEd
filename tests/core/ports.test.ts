@@ -340,6 +340,46 @@ describe("axle holes drawn with the other hole primitives", async () => {
   });
 });
 
+describe("pin holes drawn by hand", async () => {
+  const ports = await portsOf(["4266.dat", "30155.dat", "27255.dat", "1994.dat", "3062b.dat"]);
+  const holes = (n: string) =>
+    ports
+      .get(n)!
+      .filter((p) => p.kind === "pinHole")
+      .map(shown)
+      .sort();
+
+  it("a wheel rim's six round its hub: an opening at each end of each, pointing out along it", () => {
+    const h = holes("4266.dat");
+    expect(h.length).toBe(12);
+    expect(
+      h.every(
+        ([, at, out]) => Math.round(Math.hypot((at as number[])[0], (at as number[])[1])) === 20 && Math.abs((out as number[])[2]) === 1,
+      ),
+    ).toBe(true);
+  });
+
+  it("one through a rim's hub (30155); one through a plate, not where a disc closes it (27255)", () => {
+    expect(holes("30155.dat")).toEqual(
+      [
+        ["pinHole", [0, 0, -8], [0, 0, -1]],
+        ["pinHole", [0, 0, 8], [0, 0, 1]],
+      ].sort(),
+    );
+    expect(holes("27255.dat")).toEqual(
+      [
+        ["pinHole", [0, 6, 0], [0, -1, 0]],
+        ["pinHole", [0, 18, 0], [0, 1, 0]],
+      ].sort(),
+    );
+  });
+
+  it("none more along a hole found from its primitives (1994), nor in a part not said to have them (a round brick's hollow)", () => {
+    expect(holes("1994.dat").length).toBe(2);
+    expect(holes("3062b.dat")).toEqual([]);
+  });
+});
+
 describe("gears' axle holes", async () => {
   const ports = await portsOf(["4019.dat", "3648b.dat", "3647.dat", "3743.dat"]);
   const holes = (n: string) =>

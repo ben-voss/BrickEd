@@ -11,6 +11,11 @@
  *   pinHole   each opening of a Technic pin hole: the library's peghole
  *             primitives, which every hole (beamhole, connhole, …) puts at
  *             each of its faces, origin on the face, +Y into the hole.
+ *             In a part said to have pin holes, also those drawn by hand
+ *             (wheel rims', round bricks'): a pin's bore (radius 6) facing
+ *             in and going right round, an opening at each end no disc
+ *             closes, out past a shallow counterbore to the face
+ *             (pinHolesOf).
  *   axleHole  each opening of a whole axle hole (axlehole, axlehol4/5,
  *             axl2/3/4hole; the perimeters of holes drawn in pieces,
  *             axl2/3/5hol8, and a hole's teeth, axlehol6): along its Y from
@@ -428,16 +433,30 @@ const BAR_RIDGE = 1;
 /** How far a tube goes on over a bar's tip (LDU). */
 const BAR_SLEEVE = 6;
 
-/** The bars and bar holes among a part's cylinders (each as placed in part space), and its clips if asked, as ports: see the module comment. */
-export function barsOf(shapes: readonly BarShape[], clips = false): Port[] {
+/** A line cylinders of one radius lie along, and the pieces of it each draws (from `t0` to `t1` along it, part of the way round). */
+interface RoundLine {
+  o: V3;
+  axis: V3;
+  u: V3;
+  w: V3;
+  outward: boolean;
+  pieces: { t0: number; t1: number; round: Set<number> }[];
+}
+
+/**
+ * A part's cylinders of `radius` (round, their Y square to their X and Z)
+ * as the lines they lie along, coaxial ones (facing the same way) on one;
+ * and the discs of that radius across them (caps), where each is and the
+ * axis it is square to.
+ */
+function roundLines(shapes: readonly BarShape[], radius: number): { lines: RoundLine[]; caps: { c: V3; axis: V3 }[] } {
   const cylinders: { start: V3; end: V3; axis: V3; x: V3; z: V3; share: number; outward: boolean }[] = [];
   const caps: { c: V3; axis: V3 }[] = [];
   for (const s of shapes) {
     const x = col(s.m, 0);
     const y = col(s.m, 1);
     const z = col(s.m, 2);
-    // Round, of a bar's radius, its Y square to its X and Z.
-    if (Math.abs(len(x) - BAR_RADIUS) > 0.05 || Math.abs(len(z) - BAR_RADIUS) > 0.05 || len(y) < 1e-3) continue;
+    if (Math.abs(len(x) - radius) > 0.05 || Math.abs(len(z) - radius) > 0.05 || len(y) < 1e-3) continue;
     const axis = unit(y);
     if ([dot(unit(x), unit(z)), dot(axis, unit(x)), dot(axis, unit(z))].some((d) => Math.abs(d) > 1e-3)) continue;
     const start: V3 = [s.m[9], s.m[10], s.m[11]];
@@ -459,9 +478,9 @@ export function barsOf(shapes: readonly BarShape[], clips = false): Port[] {
     });
   }
   // Coaxial cylinders, as pieces along a line through the first's start, each going some way round it.
-  const lines: { o: V3; axis: V3; u: V3; w: V3; outward: boolean; pieces: { t0: number; t1: number; round: Set<number> }[] }[] = [];
+  const lines: RoundLine[] = [];
   for (const c of cylinders) {
-    const onLine = (l: (typeof lines)[number]) => {
+    const onLine = (l: RoundLine) => {
       if (l.outward !== c.outward || Math.abs(Math.abs(dot(l.axis, c.axis)) - 1) > 1e-3) return false;
       const d = sub(c.start, l.o);
       return len(sub(d, scale(l.axis, dot(d, l.axis)))) < JOIN;
@@ -471,6 +490,13 @@ export function barsOf(shapes: readonly BarShape[], clips = false): Port[] {
     const [a, b] = [dot(sub(c.start, line.o), line.axis), dot(sub(c.end, line.o), line.axis)];
     line.pieces.push({ t0: Math.min(a, b), t1: Math.max(a, b), round: arcOf(c.x, c.z, c.share, line.u, line.w) });
   }
+  return { lines, caps };
+}
+
+/** The bars and bar holes among a part's cylinders (each as placed in part space), and its clips if asked, as ports: see the module comment. */
+export function barsOf(shapes: readonly BarShape[], clips = false): Port[] {
+  // Round, of a bar's radius.
+  const { lines, caps } = roundLines(shapes, BAR_RADIUS);
   const out: Port[] = [];
   for (const l of lines) {
     // Stretches end to end (or overlapping), where its pieces go right round, are one bar (or hole).
@@ -500,6 +526,61 @@ export function barsOf(shapes: readonly BarShape[], clips = false): Port[] {
         const back = Math.min(BAR_SLEEVE, (t1 - t0) / 2) * way;
         if (caps.some((c) => len(sub(c.c, p)) < JOIN && Math.abs(Math.abs(dot(c.axis, l.axis)) - 1) < 1e-3))
           out.push({ kind: "barEnd", m: portFrame(at(t - back), scale(l.axis, way)), reach: Math.abs(back) });
+      }
+    }
+  }
+  return out;
+}
+
+/** A pin hole's radius, and its counterbore's at its faces (and how deep that goes at most), and how deep a hole must be (LDU). */
+const PIN_BORE = 6;
+const PIN_COUNTERBORE = 8;
+const COUNTERBORE_DEPTH = 2.5;
+const PIN_HOLE_MIN = 6;
+
+/**
+ * Pin holes drawn by hand (a wheel rim's, a round brick's), from a part's
+ * cylinders (each as placed in part space): a pin's bore facing in, going
+ * right round, at least PIN_HOLE_MIN deep, with a pin hole opening at each
+ * end a disc doesn't close; out to the face where a counterbore (wider, and
+ * shallow) is round it there. None along the line of a pin hole found from
+ * its primitives (`found`: the part's ports so far), anywhere along it.
+ */
+export function pinHolesOf(shapes: readonly BarShape[], found: readonly Port[]): Port[] {
+  const bores = roundLines(shapes, PIN_BORE);
+  const counterbores = roundLines(shapes, PIN_COUNTERBORE).lines.filter((l) => !l.outward);
+  const holes = found.filter((p) => p.kind === "pinHole");
+  const out: Port[] = [];
+  for (const l of bores.lines) {
+    if (l.outward) continue;
+    const at = (t: number) => add(l.o, scale(l.axis, t));
+    const offLine = (p: V3) => {
+      const d = sub(p, l.o);
+      return len(sub(d, scale(l.axis, dot(d, l.axis))));
+    };
+    for (const [t0, t1] of roundSpans(l.pieces, JOIN)) {
+      if (t1 - t0 < PIN_HOLE_MIN) continue;
+      const ends: [number, number][] = [
+        [t0, -1],
+        [t1, 1],
+      ];
+      if (holes.some((h) => offLine([h.m[9], h.m[10], h.m[11]]) < JOIN && Math.abs(Math.abs(dot(col(h.m, 1), l.axis)) - 1) < 1e-3))
+        continue;
+      for (const [t, way] of ends) {
+        const p = at(t);
+        if (bores.caps.some((c) => len(sub(c.c, p)) < JOIN && Math.abs(Math.abs(dot(c.axis, l.axis)) - 1) < 1e-3)) continue;
+        // Out past a counterbore round its end, to the face.
+        let face = p;
+        for (const c of counterbores) {
+          if (Math.abs(Math.abs(dot(c.axis, l.axis)) - 1) > 1e-3 || offLine(c.o) > JOIN) continue;
+          for (const [a, b] of roundSpans(c.pieces, JOIN)) {
+            const [c0, c1] = [a, b].map((v) => dot(sub(add(c.o, scale(c.axis, v)), l.o), l.axis)).sort((x, y) => x - y);
+            const near = way > 0 ? c0 : c1;
+            const far = way > 0 ? c1 : c0;
+            if (Math.abs(near - t) < JOIN && Math.abs(far - t) <= COUNTERBORE_DEPTH) face = at(far);
+          }
+        }
+        out.push({ kind: "pinHole", m: portFrame(face, scale(l.axis, way)) });
       }
     }
   }

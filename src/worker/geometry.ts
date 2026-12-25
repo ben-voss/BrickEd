@@ -11,6 +11,7 @@ import { collisionBoxes } from "./collisionShape";
 import {
   axlesOf,
   barsOf,
+  pinHolesOf,
   centredHoles,
   gearHoles,
   isAxleShape,
@@ -462,6 +463,9 @@ export function buildPartGeometry(
   };
 }
 
+/** A description that says a part has pin holes. */
+const PIN_HOLES = /\b(pin|peg) ?holes?\b|\b(pin|peg)holes?\b/i;
+
 /** A part's ports (see core/ldraw/ports.ts), from what flatten found (`f`: its triangles, for a gear's bounds). */
 function portsOf(name: string, description: string, f: Flat, portsFound: PortsFound, nozzles: Port[]): Port[] {
   const found = centredHoles(
@@ -472,6 +476,8 @@ function portsOf(name: string, description: string, f: Flat, portsFound: PortsFo
       ...nozzles,
       // (Clips found from their cylinders only in parts said to have them: others' look alike, a pin's ridges.)
       ...(/pneumatic/i.test(description) ? [] : barsOf(portsFound.bars, /\bclips?\b/i.test(description))),
+      // (Pin holes drawn by hand looked for only in parts said to have them: a round part's underside is as wide.)
+      ...(PIN_HOLES.test(description) ? pinHolesOf(portsFound.bars, portsFound.ports) : []),
       ...axlesOf(
         portsFound.axles,
         portsFound.ports.filter((p) => p.kind === "axle"),
