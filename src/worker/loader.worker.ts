@@ -5,7 +5,7 @@
 /// <reference lib="webworker" />
 import { parseLDraw, type LDrawFile } from "@core/ldraw/parse";
 import { parseLDConfig } from "@core/ldraw/colors";
-import { buildPartGeometry, buildStudGeometry, logoName, lowResName } from "./geometry";
+import { buildPartGeometry, buildStudGeometry, hiResName, logoName, lowResName } from "./geometry";
 import type { ColorDef, PartGeometryData, PartsRequest, PartsResult, WorkerRequest, WorkerResponse } from "@core/types";
 
 /**
@@ -108,10 +108,10 @@ async function buildParts(id: number, request: PartsRequest): Promise<PartsResul
       if (!f) continue;
       filesLoaded++;
       visit(f);
-      // Also fetch the LDraw "Fast-Draw" (p/8/) version for distant copies.
-      // And the logo version of studs, for the realistic renderer.
+      // Also fetch the LDraw "Fast-Draw" (p/8/) version for distant copies, the 48-segment (p/48/)
+      // one of a curve for full detail, and the logo version of studs, for the realistic renderer.
       if (primitives.has(n)) {
-        for (const alt of [lowResName(n), logoName(n)]) if (alt && !library.has(alt)) pending.add(alt);
+        for (const alt of [lowResName(n), hiResName(n), logoName(n)]) if (alt && !library.has(alt)) pending.add(alt);
       }
     }
   }

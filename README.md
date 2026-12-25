@@ -148,6 +148,8 @@ e2e/            Playwright specs
 
 Moving one brick rewrites one instance. Moving all 42,925 copies in pyramid50 takes about 220 ms.
 
+The worker draws a part's curves as round as it can: wherever a curve primitive (a cylinder, disc, edge or ring of a circle) has a radius of 6 LDU or more, as a pin hole or a beam's rounded end does, it uses the library's 48-segment version (`p/48/`) in place of the usual 16, so the outlines look round rather than made of segments. Smaller curves keep 16, where the difference doesn't show, and distant copies use the 8-segment Fast-Draw versions (`p/8/`). Studs keep the library's own, as there can be tens of thousands of them. In the train model this takes the parts' geometry from 50k to 95k triangles, with no change in frame time (`hiResName` in `src/worker/geometry.ts`).
+
 ### Files are written back unchanged
 
 Every line of a file is kept. A line that hasn't been edited is written back with its original text, line ending and MPD header, so opening and saving a file changes only the lines you edited. The tests check this byte for byte on every example model.
