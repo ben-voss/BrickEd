@@ -546,6 +546,48 @@ test("a motor runs at the speed set for it, turning the axle in it and what that
   expect(errors).toEqual([]);
 });
 
+test("a motor dragged leaves the axle in it and the gear on that; with ⇧ held they go with it", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  const lines = [
+    "1 71 0 0 0 1 0 0 0 1 0 0 0 1 58120.dat",
+    "1 4 0 0 30 0 0 -1 0 1 0 1 0 0 3705.dat",
+    "1 1 0 0 60 1 0 0 0 1 0 0 0 1 4019.dat",
+  ];
+  await editor(page, `e.paste(${JSON.stringify(lines.join("\n") + "\n")}, null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  const start = await parts(page);
+  const [motor] = start;
+  await editor(page, `e.select([${motor.id}])`);
+  // Held by the top of its body, clear of the gear.
+  const at = [motor.m[9], motor.m[10] - 29, motor.m[11] + 100];
+  const away = [at[0] - 120, at[1], at[2]];
+  // A plain drag: the motor alone moves.
+  await dragBetween(page, at, away);
+  let now = await parts(page);
+  expect(now[0].m[9]).not.toBe(motor.m[9]);
+  expect(now.slice(1)).toEqual(start.slice(1));
+  await editor(page, `e.undo()`);
+  expect(await parts(page)).toEqual(start);
+  // With ⇧ held: the axle and the gear go the same way with it.
+  await editor(page, `e.select([${motor.id}])`);
+  const a = await onScreen(page, at);
+  const b = await onScreen(page, away);
+  await page.mouse.move(a.clientX, a.clientY);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) {
+    if (i === 2) await page.keyboard.down("Shift");
+    await page.mouse.move(a.clientX + ((b.clientX - a.clientX) * i) / 10, a.clientY + ((b.clientY - a.clientY) * i) / 10);
+  }
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  now = await parts(page);
+  const d = now[0].m.slice(9).map((v, k) => v - motor.m[9 + k]);
+  expect(Math.hypot(...d)).toBeGreaterThan(10);
+  for (const i of [1, 2]) now[i].m.slice(9).forEach((v, k) => expect(v - start[i].m[9 + k]).toBeCloseTo(d[k], 3));
+  expect(errors).toEqual([]);
+});
+
 test("a gear snapping to an axle doesn't go into another gear: further along it, clear", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   await editor(page, `(e.selectAll(), e.deleteSelection())`);

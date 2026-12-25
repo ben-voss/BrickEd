@@ -29,7 +29,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
     title: "In a 3D view",
     note: "These go to the active view: the last one clicked. ⇧ means more (with a move or turn: everything connected to the selection comes too), ⌥ less or fine (a move or turn by an LDU or a degree).",
     items: [
-      { mac: "← → ↑ ↓", action: "Move the selection, and what hangs off it by its joints, along the nearest grid axis" },
+      { mac: "← → ↑ ↓", action: "Move the selection alone along the nearest grid axis" },
       { mac: "PgUp / PgDn", action: "Raise / lower the selection" },
       { mac: "R / E", action: "Turn about the vertical / the other way" },
       { mac: "T / Y", action: "Tilt / the other way" },
@@ -62,7 +62,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
       { mac: "Scroll or pinch", other: "Scroll wheel", action: "Zoom" },
       { mac: "⇧-drag", action: "Box select: rightwards what's inside, leftwards what it touches" },
       { mac: "⇧⌥-drag", other: "Shift+Alt-drag or Ctrl+Shift-drag (Linux)", action: "Box: take out of the selection" },
-      { mac: "Drag a selected part", action: "Move the selection, and what hangs off it by its joints: onto studs or a joint, else level" },
+      { mac: "Drag a selected part", action: "Move the selection alone: onto studs or a joint, else level" },
       {
         mac: "⇧ dragging a part or the gizmo",
         other: "Shift dragging a part or the gizmo",

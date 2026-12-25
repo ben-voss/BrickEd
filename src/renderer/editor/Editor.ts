@@ -322,7 +322,7 @@ export class Editor {
     /** Whether a move would run into something (collision detection on), else null. */
     blocked: Blocker | null;
     op: Operation | null;
-    /** The selection and what hangs off it; what is stacked on them, once asked; whether that comes too (⇧). */
+    /** The selection; what is joined to it and stacked on it, once asked; whether that comes too (⇧). */
     base: Set<number>;
     stacked: Set<number> | null;
     stack: boolean;
@@ -394,9 +394,9 @@ export class Editor {
     /** Whether a move would run into something (collision detection on), else null. */
     blocked: Blocker | null;
     op: Operation | null;
-    /** The parts moving (ids): the selection and what hangs off it (and, with ⇧, what is stacked on them). */
+    /** The parts moving (ids): the selection (and, with ⇧, what is joined to it and stacked on it). */
     moving: Set<number>;
-    /** The selection and what hangs off it; what is stacked on them, once asked; whether that comes too (⇧). */
+    /** The selection; what is joined to it and stacked on it, once asked; whether that comes too (⇧). */
     base: Set<number>;
     stacked: Set<number> | null;
     stack: boolean;
@@ -1449,9 +1449,8 @@ export class Editor {
 
   /**
    * Changes the selected references' transforms. With `moved` (the change as
-   * one transform of the context's space), what hangs off the selection by its
-   * joints goes with it, and with `stack` what is stacked on it (see
-   * carried); and collision detection may refuse it: false, and nothing changes.
+   * one transform of the context's space), with `stack` what is joined to the
+   * selection and stacked on it goes with it (see carried); and collision detection may refuse it: false, and nothing changes.
    */
   private transformSelection(label: string, transform: (m: Mat) => Mat, moved?: Mat, stack = false): boolean {
     const refs = this.selectedRefs();
@@ -1472,13 +1471,13 @@ export class Editor {
   }
 
   /**
-   * The selection and what goes with it when it moves: what hangs off it by
-   * its joints (an arm's hand, a torso's figure) and, with `stack`, all it
-   * is joined to and what is stacked on that (see connectedTo), by id.
+   * The selection and what goes with it when it moves: nothing more without
+   * `stack`, and with it all it is joined to and what is stacked on that (see
+   * connectedTo), by id.
    */
   private carried(stack: boolean): Set<number> {
     const graph = connect(this.jointNodes());
-    const ids = this.withHangers(graph, new Set(this.selectedRefs().map((r) => r.id)));
+    const ids = new Set(this.selectedRefs().map((r) => r.id));
     if (stack) for (const id of this.connectedTo(graph, ids)) ids.add(id);
     return ids;
   }
@@ -1653,9 +1652,9 @@ export class Editor {
     const refs = this.selectedRefs();
     if (refs.length === 0) return;
     const pivot = this.pivotOf(refs);
-    // What hangs off the selection turns or moves with it, as in a part drag (and with ⇧, what is stacked on it).
+    // The selection alone turns or moves, as in a part drag (and with ⇧, what is joined to it and stacked on it).
     const graph = connect(this.jointNodes());
-    const base = this.withHangers(graph, new Set(refs.map((r) => r.id)));
+    const base = new Set(refs.map((r) => r.id));
     this.gizmoEdit = {
       handle,
       pivot,
@@ -3270,9 +3269,9 @@ export class Editor {
   // of the selection with it. Elsewhere the selection slides on a plane
   // through the point grabbed: level with the ground, or, when the view looks
   // nearly level (Front, Side), upright and facing the view, in whole grid
-  // steps. Previewed like a gizmo drag; one undo step when released. What
-  // hangs off the selection by its joints comes too; with ⇧ held (at the
-  // press or at any time during the drag), so does what is stacked on it (its stud children).
+  // steps. Previewed like a gizmo drag; one undo step when released. The
+  // selection moves alone; with ⇧ held (at the press or at any time during
+  // the drag), what is joined to it and stacked on it comes too.
 
   /** Whether placement `key` is (in) a selected reference of the file being edited. */
   private inSelection(key: string): boolean {
@@ -3284,9 +3283,9 @@ export class Editor {
     this.stopMotors();
     const refs = this.selectedRefs();
     if (refs.length === 0) return;
-    // What hangs off the selection goes with it; joints it could snap to.
+    // The selection alone moves (⇧ brings what is joined to it and stacked on it); joints it could snap to.
     const graph = connect(this.jointNodes());
-    const moving = this.withHangers(graph, new Set(refs.map((r) => r.id)));
+    const moving = new Set(refs.map((r) => r.id));
     const m = this.resolved().m;
     const grab = new Vector3(...pointInContext(m, [point.x, point.y, point.z]));
     const view = new Vector3(...directionInContext(m, [ray.direction.x, ray.direction.y, ray.direction.z])).normalize();
@@ -3489,7 +3488,7 @@ export class Editor {
   // part's description and pieces (the library's text, or the document's own
   // file for a submodel), in the background. A part dragged or dropped near
   // a connector it fits jumps into place (⌥: not); dragging a part takes
-  // what hangs off it (an arm its hand, a torso the whole figure).
+  // what it is joined to only with ⇧ (an arm its hand, a torso the whole figure).
 
   /** Library parts' descriptions and pieces, by name, once read (null: not in the library). */
   private readonly partInfos = new Map<string, PartInfo | null>();
@@ -3568,26 +3567,6 @@ export class Editor {
   /** The edited file's parts as the joint graph's nodes (ids: the references'). */
   private jointNodes(): JointNode[] {
     return refsOf(this.resolved().file).map((r) => ({ id: r.id, m: r.m, connectors: this.connectorsFor(r.file) }));
-  }
-
-  /**
-   * `ids` and the parts that hang off them: on the far side of a joint of
-   * one of them, the side that turns with it (see beyond: an arm's hand, a
-   * torso's arms, head and legs; not the torso an arm is in).
-   */
-  private withHangers(graph: Graph, ids: ReadonlySet<number>): Set<number> {
-    const index = new Map(graph.nodes.map((n, i) => [n.id, i]));
-    const out = new Set(ids);
-    for (const id of ids) {
-      const i = index.get(id);
-      if (i === undefined) continue;
-      for (const l of graph.links) {
-        if (l.socket.node !== i && l.peg.node !== i) continue;
-        const side = beyond(graph, l);
-        if (side && !side.nodes.has(i)) for (const n of side.nodes) out.add(graph.nodes[n].id);
-      }
-    }
-    return out;
   }
 
   /**

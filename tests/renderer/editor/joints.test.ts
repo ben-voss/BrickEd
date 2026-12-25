@@ -151,7 +151,7 @@ describe("joint snapping", () => {
     expect(h.ed.selection.size).toBe(3);
   });
 
-  it("an arm dragged out of its shoulder takes its hand; a torso takes the whole figure", async () => {
+  it("an arm dragged out of its shoulder leaves its hand, and takes it with ⇧; a torso takes the whole figure with ⇧ only", async () => {
     const h = await model(
       line(I, "973.dat"),
       line(SHOULDER, "3818.dat"),
@@ -167,6 +167,15 @@ describe("joint snapping", () => {
     const x = (i: number) => h.refs()[i].m[9];
     expect(x(0)).toBe(0); // the torso stays
     expect(x(1)).toBeCloseTo(SHOULDER[9] - 100, 6);
+    expect(x(2)).toBeCloseTo(ARM_HAND[9], 6); // and the hand, without ⇧
+
+    h.ed.undo();
+    await h.settle();
+    d.start(new Vector3(-20, 0, 0), down(-20, 0), String(h.id(1)));
+    d.drag(down(-120, 0), false, true);
+    d.end(true);
+    await h.settle();
+    expect(x(1)).toBeCloseTo(SHOULDER[9] - 100, 6);
     expect(x(2)).toBeCloseTo(ARM_HAND[9] - 100, 6);
 
     h.ed.undo();
@@ -174,6 +183,14 @@ describe("joint snapping", () => {
     h.ed.select([h.id(0)]);
     d.start(new Vector3(0, 0, 0), down(0, 0), String(h.id(0)));
     d.drag(down(300, 0), false);
+    d.end(true);
+    await h.settle();
+    expect([0, 1, 2].map((i) => Math.round(x(i)))).toEqual([300, Math.round(SHOULDER[9]), Math.round(ARM_HAND[9])]);
+
+    h.ed.undo();
+    await h.settle();
+    d.start(new Vector3(0, 0, 0), down(0, 0), String(h.id(0)));
+    d.drag(down(300, 0), false, true);
     d.end(true);
     await h.settle();
     expect([0, 1, 2].map((i) => Math.round(x(i)))).toEqual([300, Math.round(SHOULDER[9] + 300), Math.round(ARM_HAND[9] + 300)]);
@@ -197,10 +214,12 @@ const handInArm = (h: Harness) => {
 const ARM_HAND_LOCAL = placeOf("Right Wrist").slice(9);
 
 describe("the gizmo and joints", () => {
-  it("a torso turned with the gizmo takes its arm and hand round with it; the arm turned alone leaves the torso", async () => {
+  it("a torso turned with the gizmo takes its arm and hand round with it with ⇧ only; the arm turned alone leaves the torso and hand", async () => {
     const h = await model(line(I, "973.dat"), line(SHOULDER, "3818.dat"), line(ARM_HAND, "3820.dat"));
     const g = (
-      h.viewer as unknown as { gizmoListener: { start(x: unknown): void; drag(x: unknown, v: number): void; end(c: boolean): void } }
+      h.viewer as unknown as {
+        gizmoListener: { start(x: unknown): void; drag(x: unknown, v: number, stack?: boolean): void; end(c: boolean): void };
+      }
     ).gizmoListener;
     const turn = { kind: "rotate", axis: 1 };
     h.ed.select([h.id(0)]);
@@ -209,6 +228,15 @@ describe("the gizmo and joints", () => {
     g.end(true);
     await h.settle();
     const R: Mat = [0, 0, 1, 0, 1, 0, -1, 0, 0, 0, 0, 0];
+    expectAt(h.refs()[0].m, R);
+    expectAt(h.refs()[1].m, SHOULDER);
+    expectAt(h.refs()[2].m, ARM_HAND);
+    h.ed.undo();
+    await h.settle();
+    g.start(turn);
+    g.drag(turn, 90, true);
+    g.end(true);
+    await h.settle();
     expectAt(h.refs()[1].m, compose(R, SHOULDER));
     expectAt(h.refs()[2].m, compose(R, ARM_HAND));
     h.ed.undo();
@@ -220,22 +248,33 @@ describe("the gizmo and joints", () => {
     await h.settle();
     expectAt(h.refs()[0].m, I);
     expect(h.refs()[1].m).not.toEqual(SHOULDER);
-    expectAt(h.refs()[2].m, compose(h.refs()[1].m, placeOf("Right Wrist")));
+    expectAt(h.refs()[2].m, ARM_HAND); // the hand stays too, without ⇧
   });
 });
 
 describe("keys and joints", () => {
-  it("R turns a torso with its arm and hand; an arrow moves them too", async () => {
+  it("R turns a torso alone, and with ⇧ its arm and hand too; an arrow with ⇧ moves them too", async () => {
     const h = await model(line(I, "973.dat"), line(SHOULDER, "3818.dat"), line(ARM_HAND, "3820.dat"));
     h.ed.select([h.id(0)]);
     h.ed.rotate(0, 1, 0);
     await h.settle();
     const R: Mat = [0, 0, 1, 0, 1, 0, -1, 0, 0, 0, 0, 0];
+    expectAt(h.refs()[0].m, R);
+    expectAt(h.refs()[1].m, SHOULDER);
+    h.ed.undo();
+    await h.settle();
+    h.ed.rotate(0, 1, 0, { stack: true });
+    await h.settle();
     expectAt(h.refs()[1].m, compose(R, SHOULDER));
     expectAt(h.refs()[2].m, compose(R, ARM_HAND));
     h.ed.undo();
     await h.settle();
     h.ed.nudgeVertical(1);
+    await h.settle();
+    expect(h.refs()[1].m[10]).toBe(SHOULDER[10]);
+    h.ed.undo();
+    await h.settle();
+    h.ed.nudgeVertical(1, { stack: true });
     await h.settle();
     expect(h.refs().map((r) => r.m[10] - h.refs()[0].m[10])).toEqual([0, SHOULDER[10], ARM_HAND[10]].map((v) => expect.closeTo(v, 6)));
     expect(h.refs()[0].m[10]).not.toBe(0);
