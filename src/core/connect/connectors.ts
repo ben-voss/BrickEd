@@ -25,13 +25,14 @@ import { compose, inverse } from "../ldraw/matrix";
 /**
  * How a joint moves: not at all; turning about its axis (degrees, from
  * `min` to `max`, in `step`s when snapped, or at its `stops` if it has
- * them: a click hinge's clicks, not always evenly apart); turning about it
+ * them: a click hinge's clicks, not always evenly apart; at `rest` when a
+ * part is put on it, else 0); turning about it
  * and sliding along it (a clip on a bar); or only sliding, held at its
  * angle in `step`s (an axle in an axle hole: quarter turns).
  */
 export type Motion =
   | { kind: "fixed" }
-  | { kind: "turn"; min: number; max: number; step: number; stops?: readonly number[] }
+  | { kind: "turn"; min: number; max: number; step: number; stops?: readonly number[]; rest?: number }
   | { kind: "turnSlide"; step: number }
   | { kind: "slide"; step: number };
 

@@ -5,7 +5,9 @@
     "primitives: ports every use of a library primitive gives, in the primitive's own space (scaled with it).",
     "parts: ports one library part has, in its own space, on top of those its geometry gives.",
     "A port is a kind and where it is: 'at' (a point) and 'along' (the way its Y goes), with 'opening' for a clip (the way out through it);",
-    "or, for a bar, 'from' and 'to' (its ends: points every 2 LDU between them)."
+    "or, for a bar, 'from' and 'to' (its ends: points every 2 LDU between them);",
+    "or, for a swivel's pin and hole, 'x' (the way its X goes: the same for the two when the joint is at 0), and for its hole",
+    "'rest' (the joint's angle when a part is put on it, if not 0: degrees)."
   ],
   "primitives": {
     "clip1.dat": [{ "kind": "clip", "at": [0, 0, 0], "along": [0, 1, 0], "opening": [0, 0, -1] }],
@@ -31,6 +33,10 @@
       { "kind": "pinHole", "at": [0, 32, -30], "along": [0, -1, 0] }
     ],
     "2975.dat": [{ "kind": "axleHole", "at": [10, 0, 0], "along": [-1, 0, 0] }],
+    "3639.dat": [{ "kind": "swivelPin", "at": [0, 4, -60], "along": [0, 1, 0], "x": [0, 0, 1] }],
+    "3640.dat": [{ "kind": "swivelHole", "at": [0, 4, -60], "along": [0, 1, 0], "x": [0, 0, -1] }],
+    "2430.dat": [{ "kind": "swivelPin", "at": [0, 4, 0], "along": [0, 1, 0], "x": [1, 0, 0] }],
+    "2429.dat": [{ "kind": "swivelHole", "at": [0, 4, 0], "along": [0, 1, 0], "x": [0, 0, -1], "rest": -90 }],
     "2586.dat": [{ "kind": "bar", "from": [7.5, 0, 4], "to": [-7.5, 0, 4] }],
     "48494.dat": [{ "kind": "bar", "from": [7.5, 0, 0], "to": [-7.5, 0, 0] }],
     "61856.dat": [{ "kind": "bar", "from": [7.5, 0, 0], "to": [-7.5, 0, 0] }],

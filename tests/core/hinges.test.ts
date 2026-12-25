@@ -50,6 +50,23 @@ describe("a hinge's movement, from the table", () => {
     expect(posedPart(singleJoint(m), [90])).toEqual({ shape: null, values: [90] });
   });
 
+  it("its 0 elsewhere (the swivel plate 73983, at right angles): the shortcut at -90, from in line to folded back", () => {
+    const refs = [
+      { file: "2429.dat", color: 16, m: I },
+      { file: "2430.dat", color: 16, m: I },
+    ];
+    const m = hingeMovement("73983.dat", refs)!;
+    expect([m.min, m.max]).toEqual([-90, 90]);
+    expect(m.values).toEqual([-90, 0, 90]);
+    expect(m.shapes).toEqual(["73983.dat", null, null]);
+    expect(shapeAt(m, -90)).toBe("73983.dat");
+    // At 0 the top (along +X as drawn) is turned a quarter turn about Y, to -Z: square to the base, not over it (along -X).
+    close(posed(m, 0)[1].m, turn([0, 1, 0], 90, [0, 0, 0]));
+    close(transformPoint(posed(m, 0)[1].m, [20, 0, 0]), [0, 0, -20]);
+    close(transformPoint(posed(m, 90)[1].m, [20, 0, 0]), [-20, 0, 0]);
+    expect(hingeMechanism("73983.dat", refs)!.shapes).toEqual([{ part: "73983.dat", values: [-90] }]);
+  });
+
   it("posed: the top turned about its pin, the base where it was", () => {
     const m = hingeMovement("3937c01.dat", HINGE_REFS)!;
     for (const deg of [30, 45, 60, 90]) {

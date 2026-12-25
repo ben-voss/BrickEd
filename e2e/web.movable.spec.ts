@@ -155,6 +155,26 @@ test("a hinge turns from Properties, and Reset puts it back as the library has i
   expect(errors).toEqual([]);
 });
 
+test("a swivel plate's 0 is at right angles (as drawn, -90); posed, selecting it picks it in the Parts panel", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("73983.dat", 4, ${box.x + box.width * 0.3}, ${box.y + box.height * 0.6})`);
+  const panel = page.locator(".properties");
+  const field = panel.getByTestId("movement-value");
+  await expect(field).toHaveValue("-90");
+  await field.fill("0");
+  await field.press("Enter");
+  await expect.poll(() => selectedFile(page)).toBe("73983-pose-1.ldr");
+  const posed = await editor(page, `e.selectedRefs()[0].id`);
+  // Something else selected (a brick of the pyramid), then the posed plate again: the Parts panel picks 73983.
+  const other = await editor(page, `e.doc.files[0].lines.find((l) => l.kind === "ref" && l.id !== ${posed}).id`);
+  await editor(page, `e.select([${other}])`);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("bricked.library.picked"))).not.toBe("73983.dat");
+  await editor(page, `e.select([${posed}])`);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("bricked.library.picked"))).toBe("73983.dat");
+  expect(errors).toEqual([]);
+});
+
 test("a cupboard's two doors each open from Properties, into one pose subfile; Reset shuts both", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   const box = (await page.locator(".viewport canvas").boundingBox())!;

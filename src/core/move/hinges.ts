@@ -33,9 +33,11 @@ export interface Hinge {
   /** What it turns about: a unit axis and a point on it (LDU, the shortcut's space). */
   axis: V3;
   pivot: V3;
-  /** How far it goes either way (degrees, right-handed about the axis). */
+  /** How far it goes either way (degrees, right-handed about the axis), from its 0. */
   min: number;
   max: number;
+  /** Where its 0 is: degrees round from the shape the library draws (0 if not given), so the shortcut is at -zero. */
+  zero?: number;
 }
 
 /** The hinges, by shortcut (normalised names): one joint, or several (core/parts/hinges.json). */
@@ -65,7 +67,7 @@ export function hingeMechanism(part: string, refs: readonly { file: string; colo
     part,
     refs: refs.map((r) => ({ file: r.file, color: r.color, m: r.m.slice() })),
     joints: joints.map((j) => ({ name: j.name, movement: j.movement! })),
-    shapes: [{ part, values: hinges.map(() => 0) }],
+    shapes: [{ part, values: hinges.map((h) => drawnAt(h)) }],
     springs: [],
     grid: [],
   };
@@ -85,27 +87,30 @@ export function hingeMovement(
   const copies = refs.flatMap((r, i) => (r.file.toLowerCase().replace(/\\/g, "/") === hinge.piece ? [i] : []));
   const index = copies[hinge.copy ?? 0];
   if (index === undefined) return null;
-  // 0 (the shortcut as drawn), then either way in steps no larger than a quarter turn.
-  const values = [0];
-  for (const [end, sign] of [
-    [hinge.max, 1],
-    [hinge.min, -1],
-  ] as const) {
-    const n = Math.ceil(Math.abs(end) / STEP);
-    for (let k = 1; k <= n; k++) values.push(Math.round(((sign * Math.abs(end) * k) / n) * 100) / 100);
+  // The shortcut as drawn (at 0, unless the table puts 0 elsewhere), then either way to the ends in steps no larger than a quarter turn.
+  const drawn = drawnAt(hinge);
+  const values = [drawn];
+  for (const end of [hinge.max, hinge.min]) {
+    const n = Math.ceil(Math.abs(end - drawn) / STEP);
+    for (let k = 1; k <= n; k++) values.push(Math.round((drawn + ((end - drawn) * k) / n) * 100) / 100);
   }
   const piece = refs[index];
   return {
     part,
-    shapes: values.map((v) => (v === 0 ? part : null)),
+    shapes: values.map((_, i) => (i === 0 ? part : null)),
     unit: "deg",
     values,
     min: hinge.min,
     max: hinge.max,
     refs: refs.map((r) => ({ file: r.file, color: r.color, m: r.m.slice() })),
-    moving: [{ index, poses: values.map((v) => compose(turn(hinge.axis, v, hinge.pivot), piece.m)), files: values.map(() => piece.file) }],
+    moving: [
+      { index, poses: values.map((v) => compose(turn(hinge.axis, v - drawn, hinge.pivot), piece.m)), files: values.map(() => piece.file) },
+    ],
   };
 }
+
+/** The value a hinge has as the library draws its shortcut. */
+const drawnAt = (hinge: Hinge) => -(hinge.zero ?? 0) || 0;
 
 /** A turn of `deg` degrees (right-handed) about the line through `p` along unit `a`, as an LDraw matrix. */
 export function turn(a: V3, deg: number, p: V3): Mat {

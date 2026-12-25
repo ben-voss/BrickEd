@@ -719,3 +719,45 @@ test("a dual finger dropped by a single finger upside down stays the right way u
   expect(Math.abs((await joints())![0].value)).toBe(45);
   expect(errors).toEqual([]);
 });
+
+test("an articulated hinge plate's female half dropped by the male's knuckles goes onto them, in line, and turns there", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  await editor(page, `e.paste("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3639.dat\\n", null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  const [male] = await parts(page);
+  // Its knuckles' axis: upright, 60 out from its middle along -Z.
+  const pivot = [male.m[9], male.m[10] + 4, male.m[11] - 60];
+  const at = await onScreen(page, [pivot[0], pivot[1] - 20, pivot[2]]);
+  await editor(page, `e.addPartAt("3640.dat", 1, ${at.clientX}, ${at.clientY})`);
+  const [, female] = await parts(page);
+  // Turned to face it, the knuckles on one line.
+  expect(female.m).toEqual([-1, 0, 0, 0, 1, 0, 0, 0, -1, male.m[9], male.m[10], male.m[11] - 120]);
+  const joints = () => editor(page, `e.jointProperties()`) as Promise<{ name: string; value: number }[] | null>;
+  expect((await joints())?.map((j) => [j.name, j.value])).toEqual([["Swivel", 0]]);
+  await editor(page, `e.setJoint(45, 0)`);
+  expect(Math.abs((await joints())![0].value)).toBe(45);
+  expect(errors).toEqual([]);
+});
+
+test("a swivel plate's top dropped by its base goes on as the shortcut has it, in line, and swivels to a right angle", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  await editor(page, `e.paste("1 4 0 0 0 1 0 0 0 1 0 0 0 1 2429.dat\\n", null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  const [base] = await parts(page);
+  // (By its pivot, on the base's round end.)
+  const at = await onScreen(page, [base.m[9] - 3, base.m[10], base.m[11] + 3]);
+  await editor(page, `e.addPartAt("2430.dat", 1, ${at.clientX}, ${at.clientY})`);
+  const [, top] = await parts(page);
+  expect(top.m).toEqual(base.m);
+  const joints = () => editor(page, `e.jointProperties()`) as Promise<{ name: string; value: number }[] | null>;
+  expect((await joints())?.map((j) => [j.name, j.value])).toEqual([["Swivel", -90]]);
+  // At 0: the top turned a quarter turn about the pivot (the base's corner), along -Z, square to the base.
+  await editor(page, `e.setJoint(0, 0)`);
+  const [, turned] = await parts(page);
+  expect(turned.m).toEqual([0, 0, 1, 0, 1, 0, -1, 0, 0, base.m[9], base.m[10], base.m[11]]);
+  expect(errors).toEqual([]);
+});

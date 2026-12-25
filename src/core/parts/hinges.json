@@ -4,7 +4,8 @@
     "Hinges: library shortcuts whose pieces turn, which the library draws in one shape only (see core/move/hinges.ts and README.md here).",
     "By shortcut: the piece that turns (as the shortcut references it; 'copy': which of its copies, from 0), what Properties calls it",
     "('name', for a part with several), the axis it turns about (a unit 'axis' through 'pivot', in the shortcut's space, LDU),",
-    "and how far it goes either way ('min' and 'max', degrees, right-handed about the axis). A list: several joints.",
+    "and how far it goes either way ('min' and 'max', degrees, right-handed about the axis), from 'zero' (degrees round from",
+    "the shape the library draws; 0 if not given). A list: several joints.",
     "Keys starting with $ are notes."
   ],
   "hinges": {
@@ -15,8 +16,8 @@
     "3149ec01.dat": { "piece": "314e.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -90, "max": 90 },
     "3324dc01.dat": { "piece": "314d.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -90, "max": 90 },
     "3324ec01.dat": { "piece": "314e.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -90, "max": 90 },
-    "$73983": "Hinge plate 1 x 4 swivel: the top turns flat about the round end's axis (Y).",
-    "73983.dat": { "piece": "2430.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -90, "max": 90 },
+    "$73983": "Hinge plate 1 x 4 swivel: the top turns flat about the round end's axis (Y), from in line (as drawn) to folded back; 0 at right angles.",
+    "73983.dat": { "piece": "2430.dat", "axis": [0, 1, 0], "pivot": [0, 0, 0], "min": -90, "max": 90, "zero": 90 },
     "$73587a": "Control sticks: the stick tilts in its base about X through the origin.",
     "73587a.dat": { "piece": "4593.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -30, "max": 30 },
     "73587p01.dat": { "piece": "4593.dat", "axis": [1, 0, 0], "pivot": [0, 0, 0], "min": -30, "max": 30 },

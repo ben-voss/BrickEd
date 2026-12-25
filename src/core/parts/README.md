@@ -33,7 +33,14 @@ Ports the geometry doesn't show.
   (`4022c01.dat`) turns in.
 
 A port's kinds are those of `ports.ts`: `clip`, `bar`, and `pinHole`,
-`axleHole` and `barHole` (`at` a point, `along` into the hole).
+`axleHole` and `barHole` (`at` a point, `along` into the hole). A pivot drawn
+by hand is a `swivelPin` on one part and a `swivelHole` on the other (`at` a
+point on its axis, `along` it, and `x`, the way that is the same for the two
+when the joint is at 0; on the hole, `rest`, the angle a part put on it goes
+in at, if not 0): an articulated hinge plate's knuckles (3639 in 3640), a
+swivel plate's top on its base (2430 on 2429: in line at its rest, -90, as
+its shortcut has them, 0 at right angles). A shortcut made of both pieces has
+them as its own joint, not to join others.
 
 ## minifig.json
 
@@ -58,7 +65,10 @@ Shortcuts whose pieces turn, which the library draws in one shape only (see
 `core/move/hinges.ts`): by shortcut, the `piece` that turns (`copy`: which of
 its copies, from 0, if there are several), its `axis` (a unit vector) through
 its `pivot`, and how far it goes either way (`min`, `max`, right-handed about
-the axis). A list is several joints, each with its `name` in Properties.
+the axis) from its 0: as the library draws it, or `zero` degrees round from
+that (the swivel plate 73983's 0 is at right angles, its shortcut at -90, so
+that its range is the half where its plates don't meet). A list is several
+joints, each with its `name` in Properties.
 
 ## gears.json
 

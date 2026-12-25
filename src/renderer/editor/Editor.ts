@@ -136,6 +136,7 @@ import {
 import { barSockets, clipPegs, minifigConnectors } from "@core/connect/minifig";
 import { technicConnectors } from "@core/connect/technic";
 import { clickHingeConnectors } from "@core/connect/clickHinges";
+import { swivelConnectors } from "@core/connect/swivels";
 import { MOTOR_JOINT, motorConnectors } from "@core/connect/motors";
 import { bogieSpec, couplerSpec, motorSpec, trainSpec, undersideSpec, type TrainSpec } from "@core/parts/config";
 import { MAGNET, magnetConnectors } from "@core/connect/couplings";
@@ -1355,6 +1356,12 @@ export class Editor {
     if (double && !additive && this.selection.size === 1 && this.selection.has(child) && this.addPathPoint(hit!.point)) return;
     if (double) this.viewer.centreOn(hit!.point);
     this.select([child], additive ? "toggle" : "replace");
+  }
+
+  /** The library part a reference's file is: itself, or a pose subfile's part (73983.dat for 73983-pose-1.ldr); null for a submodel. */
+  libraryPartOf(file: string): string | null {
+    const f = findFile(this.doc, file);
+    return f ? (isPosedFile(f) ? readPose(f)!.part : null) : file;
   }
 
   /** The selected references, in document order. */
@@ -3674,6 +3681,7 @@ export class Editor {
         ...barSockets(ports),
         ...clipPegs(ports),
         ...clickHingeConnectors(ports),
+        ...swivelConnectors(ports),
         ...motorConnectors(normaliseName(file), technicConnectors(ports)),
       );
     }
@@ -3734,7 +3742,7 @@ export class Editor {
    * the one that tips it over least (a beam onto a pin by whichever face of
    * the hole keeps it the way up it was), then the nearest. It keeps its angle about the joint (`keep`), in the joint's
    * steps; else (a part just added, or a fixed joint) it goes in as the
-   * table has it. Null if none.
+   * table has it (at the joint's rest: a swivel plate's top in line). Null if none.
    */
   private jointSnap(
     mine: readonly Joinable[],
@@ -3772,7 +3780,8 @@ export class Editor {
       const peg = a.role === "socket" ? b : a;
       const rel = compose(inverse(socket.m), peg.m);
       const motion = socket.motion;
-      let angle = 0;
+      // (A part just put on: at the joint's rest.)
+      let angle = motion.kind === "turn" ? (motion.rest ?? 0) : 0;
       if (keep && motion.kind !== "fixed") angle = snappedAngle(motion, (Math.atan2(rel[2], rel[0]) * 180) / Math.PI);
       const r = turn([0, 1, 0], angle, [0, 0, 0]);
       // Where the moving connector should be, and the change that puts it there.

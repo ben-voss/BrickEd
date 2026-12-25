@@ -52,7 +52,7 @@ export interface Movement {
   shapes: (string | null)[];
   /** Whether the value is a distance (LDU, a slide) or an angle (degrees, a turn). */
   unit: "LDU" | "deg";
-  /** The value at each shape (the first's is 0). */
+  /** The value at each shape (the first's is 0, but for a hinge whose table puts 0 elsewhere: see hinges.ts). */
   values: number[];
   min: number;
   max: number;

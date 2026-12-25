@@ -128,12 +128,12 @@ watch(
 );
 onMounted(() => library.picked && void reveal(library.picked));
 
-// Selecting parts in the model that are all one library part picks that part.
+// Selecting parts in the model that are all one library part (posed or not) picks that part.
 watch(
   () => store.selection.join(","),
   () => {
     const refs = store.editor?.selectedRefs() ?? [];
-    const files = new Set(refs.map((r) => r.file.toLowerCase()));
+    const files = new Set(refs.map((r) => (store.editor?.libraryPartOf(r.file) ?? r.file).toLowerCase()));
     if (files.size !== 1) return;
     const hit = byFile.value.get([...files][0]);
     if (!hit) return; // a submodel, or a part the index doesn't list

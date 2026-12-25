@@ -27,7 +27,8 @@ type V3 = [number, number, number];
 export type PortSpec =
   | { kind: "clip"; at: V3; along: V3; opening: V3 }
   | { kind: "bar"; from: V3; to: V3 }
-  | { kind: "pinHole" | "axleHole" | "barHole"; at: V3; along: V3 };
+  | { kind: "pinHole" | "axleHole" | "barHole"; at: V3; along: V3 }
+  | { kind: "swivelPin" | "swivelHole"; at: V3; along: V3; x: V3; rest?: number };
 
 interface PortsFile {
   primitives: Record<string, PortSpec[]>;
@@ -116,6 +117,7 @@ export interface HingeSpec {
   pivot: V3;
   min: number;
   max: number;
+  zero?: number;
 }
 
 /** The hinges, by shortcut (normalised names; notes, keys starting with $, left out). */

@@ -65,7 +65,9 @@
  *             (connect*, confric*: their origin at the pin's base, their -Y
  *             out along it, 20 LDU long or 40), or from a collar at a pin's
  *             tip (connectcollar*: its +Y back along the pin, which is drawn
- *             plainly: 61332), a hole's length back from it.
+ *             plainly: 61332), a hole's length back from it. Not a pin
+ *             primitive drawn shrunk (the little pivot of a swivel plate,
+ *             2430): no Technic pin.
  *   shaft     a point along an axle's body, every 2 LDU from tip to tip,
  *             its Y along the axle, its X along one of its arms: where it
  *             sits in a hole. From the axle primitive that draws an axle's
@@ -86,13 +88,31 @@
  *             puts its Z up the part (its -Y), so a finger between a fork's
  *             halves, the two parts in line and the same way up, has the
  *             fork's frame.
+ *   swivelPin, swivelHole  a pin a part turns on and the hole it turns
+ *             in, drawn by hand (an articulated hinge plate's knuckles; a
+ *             swivel plate's pivot): only from ports.json, its Y along the
+ *             axis, its X the way that is the same for both when the joint
+ *             is at 0.
  */
 
 import { primitivePortSpecs, type PortSpec } from "../parts/config";
 import { compose } from "./matrix";
 
 export type PortKind =
-  "pinHole" | "axleHole" | "nozzle" | "axle" | "bar" | "barEnd" | "barHole" | "pin" | "shaft" | "clip" | "hingeFinger" | "hingeFork";
+  | "pinHole"
+  | "axleHole"
+  | "nozzle"
+  | "axle"
+  | "bar"
+  | "barEnd"
+  | "barHole"
+  | "pin"
+  | "shaft"
+  | "clip"
+  | "hingeFinger"
+  | "hingeFork"
+  | "swivelPin"
+  | "swivelHole";
 
 /** As PartGeometryData.ports stores them: a code, then the 12 numbers of the transform. */
 export const PORT_CODES: readonly PortKind[] = [
@@ -108,6 +128,8 @@ export const PORT_CODES: readonly PortKind[] = [
   "clip",
   "hingeFinger",
   "hingeFork",
+  "swivelPin",
+  "swivelHole",
 ];
 
 export interface Port {
@@ -121,6 +143,8 @@ export interface Port {
   reach?: number;
   /** A click hinge's fork's: the joint's angles at its clicks (degrees, 0 straight, about its Y; one of HINGE_CLICKS or that turned round). */
   clicks?: readonly number[];
+  /** A swivel's hole's: the joint's angle when a part is put on it (degrees; 0 if absent). */
+  rest?: number;
 }
 
 /** A primitive's name as a type-1 line names it, without its folder ("48\", "p/8/"…), lower case. */
@@ -233,6 +257,8 @@ export function portsOfPrimitive(name: string, m: readonly number[]): Port[] {
   if (AXLE_END.test(n)) return [{ kind: "axle", m: unitFrame(m, false, 0) }];
   // (Its own units along Y: a hole's length in LDU.)
   const step = PIN_LENGTH / (len(col(m, 1)) || 1);
+  // (A pin primitive drawn smaller or larger across: no Technic pin.)
+  if (PIN.test(n) && Math.abs(len(col(m, 0)) - 1) > 0.05) return [];
   if (PIN.test(n)) return (LONG_PIN.test(n) ? [0, -step] : [0]).map((at) => ({ kind: "pin" as const, m: unitFrame(m, false, at) }));
   if (PIN_COLLAR.test(n)) return [{ kind: "pin", m: unitFrame(m, false, step) }];
   const finger = HINGE_FINGERS[n];
@@ -272,6 +298,8 @@ export function specPorts(specs: readonly PortSpec[], m: readonly number[] = IDE
       const n = Math.max(1, Math.round(length / BAR_STEP));
       for (let i = 0; i <= n; i++) out.push({ kind: "bar", m: portFrame(add(a, scale(y, (length * i) / n)), scale(y, -1)) });
     } else if (s.kind === "clip") out.push({ kind: "clip", m: clipFrame(point(s.at), way(s.along), way(s.opening)) });
+    else if (s.kind === "swivelPin" || s.kind === "swivelHole")
+      out.push({ kind: s.kind, m: clipFrame(point(s.at), way(s.along), way(s.x)), ...(s.rest ? { rest: s.rest } : {}) });
     else out.push({ kind: s.kind, m: portFrame(point(s.at), scale(way(s.along), -1)) });
   }
   return out;
@@ -850,13 +878,13 @@ function clicksOfCode(code: number): readonly number[] {
   return code % 2 === 1 ? set : turnedClicks(set);
 }
 
-/** Ports packed as PartGeometryData.ports: PACKED numbers each, the kind's code (PORT_CODES), the transform, then its reach (a hinge fork's: its clicks, clicksCode). */
+/** Ports packed as PartGeometryData.ports: PACKED numbers each, the kind's code (PORT_CODES), the transform, then its reach (a hinge fork's: its clicks, clicksCode; a swivel hole's: its rest). */
 export function packPorts(ports: readonly Port[]): Float32Array {
   const out = new Float32Array(ports.length * PACKED);
   ports.forEach((p, i) => {
     out[i * PACKED] = PORT_CODES.indexOf(p.kind);
     out.set(p.m, i * PACKED + 1);
-    out[i * PACKED + 13] = p.kind === "hingeFork" ? clicksCode(p.clicks) : (p.reach ?? 0);
+    out[i * PACKED + 13] = p.kind === "hingeFork" ? clicksCode(p.clicks) : p.kind === "swivelHole" ? (p.rest ?? 0) : (p.reach ?? 0);
   });
   return out;
 }
@@ -867,7 +895,16 @@ export function unpackPorts(data: ArrayLike<number>): Port[] {
   for (let i = 0; i + PACKED <= data.length; i += PACKED) {
     const kind = PORT_CODES[data[i]];
     const last = data[i + 13];
-    const more = last > 0 ? (kind === "hingeFork" ? { clicks: clicksOfCode(last) } : { reach: last }) : {};
+    const more =
+      kind === "swivelHole"
+        ? last !== 0
+          ? { rest: last }
+          : {}
+        : last > 0
+          ? kind === "hingeFork"
+            ? { clicks: clicksOfCode(last) }
+            : { reach: last }
+          : {};
     out.push({ kind, m: Array.from({ length: 12 }, (_, k) => data[i + 1 + k]), ...more });
   }
   return out;
