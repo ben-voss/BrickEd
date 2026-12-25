@@ -113,7 +113,21 @@ const LONG_PIN = /^confric3\.dat$/;
 const PIN_COLLAR = /^connectcollar\d+\.dat$/;
 /** A pin hole's length (a beam's thickness: LDU). */
 const PIN_LENGTH = 20;
-const AXLE_HOLE = /^(axlehole|axlehol4|axlehol5|axlehol6|axl[234]hole|axl[235]hol8)\.dat$/;
+/**
+ * An axle hole's body, drawn from one opening (local y 0) to the other (y 1):
+ * closed, open at the sides, its teeth (axlehol6, the semi-reduced
+ * axl3hol6), its perimeters, and the library's hint where a hole is drawn by
+ * hand (axlehol0, drawing nothing).
+ */
+const AXLE_HOLE = /^(axlehole|axlehol0|axlehol4|axlehol5|axlehol6|axl3hol6|axl[234]hole|axl[235]hol8)\.dat$/;
+/**
+ * The flat ring round an axle hole's opening, between its teeth (rounded,
+ * reduced and semi-reduced holes), drawn at the opening with the hole down
+ * its +Y: where a hole whose sides are drawn by hand opens. (Flat, so its Y
+ * may be sheared off the ring's axis, as on an angle connector's slanted arm:
+ * see flatFrame.)
+ */
+const AXLE_OPENING = /^axl[235]ho10\.dat$/;
 /** An axle's tip (not axleend20, a stretch of axle with an axleend2 at its far end; not axl2end and the like, axle holes' faces). */
 const AXLE_END = /^axleend(2|2hole)?\.dat$/;
 /** What an axle's body is drawn with (its outside: facing out; a hole's are axlehole and kin). */
@@ -143,6 +157,7 @@ export function portsOfPrimitive(name: string, m: readonly number[]): Port[] {
       { kind: "axleHole", m: unitFrame(m, false, 0) },
       { kind: "axleHole", m: unitFrame(m, true, 1) },
     ];
+  if (AXLE_OPENING.test(n)) return [{ kind: "axleHole", m: flatFrame(m) }];
   if (AXLE_END.test(n)) return [{ kind: "axle", m: unitFrame(m, false, 0) }];
   // (Its own units along Y: a hole's length in LDU.)
   const step = PIN_LENGTH / (len(col(m, 1)) || 1);
@@ -213,6 +228,23 @@ function unitFrame(m: readonly number[], flip: boolean, at: number): number[] {
   const z = scale(unit(col(m, 2)), flip ? -1 : 1);
   const p = add([m[9], m[10], m[11]], scale(col(m, 1), at));
   return [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2], p[0], p[1], p[2]];
+}
+
+/**
+ * A flat primitive's frame (drawn at its local y = 0) made a port's, its -Y
+ * out of the face it draws: along the face's normal (X cross Z), on the side
+ * its -Y is, whatever its Y (which a flat primitive's matrix may shear), X
+ * as near its own as that allows.
+ */
+function flatFrame(m: readonly number[]): number[] {
+  let out = unit(cross(col(m, 0), col(m, 2)));
+  const minusY = scale(col(m, 1), -1);
+  if (dot(out, minusY) < 0) out = scale(out, -1);
+  const y = scale(out, -1);
+  const x0 = col(m, 0);
+  const x = unit(sub(x0, scale(y, dot(x0, y))));
+  const z = cross(x, y);
+  return [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2], m[9], m[10], m[11]];
 }
 
 /** A port frame at p with its -Y along `out` (unit). */

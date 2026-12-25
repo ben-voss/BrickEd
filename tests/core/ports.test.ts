@@ -298,6 +298,48 @@ describe("Technic axles in library parts", async () => {
   });
 });
 
+describe("axle holes drawn with the other hole primitives", async () => {
+  const ports = await portsOf(["30361d.dat", "5256.dat", "60672.dat", "80295.dat", "6611.dat", "5057.dat"]);
+  const holes = (n: string) =>
+    ports
+      .get(n)!
+      .filter((p) => p.kind === "axleHole")
+      .map(shown)
+      .sort();
+
+  it("semi-reduced teeth (axl3hol6): both openings", () => {
+    expect(holes("30361d.dat")).toEqual(
+      [
+        ["axleHole", [0, 12, 0], [0, -1, 0]],
+        ["axleHole", [0, 30, 0], [0, 1, 0]],
+      ].sort(),
+    );
+    expect(holes("5256.dat").length).toBe(2);
+  });
+
+  it("sides drawn by hand: where the ring round the opening is (one into a troll's arm, one each end of a reel)", () => {
+    expect(holes("60672.dat")).toEqual([["axleHole", [0, 0, 0], [1, 0, 0]]]);
+    expect(holes("80295.dat")).toEqual(
+      [
+        ["axleHole", [-29, 0, 0], [-1, 0, 0]],
+        ["axleHole", [29, 0, 0], [1, 0, 0]],
+      ].sort(),
+    );
+  });
+
+  it("a ring on a slanted arm's end opens along the arm, not along its matrix's Y; nothing doubled", () => {
+    expect(holes("6611.dat").length).toBe(8);
+    // Every opening at the arm's end (15, 0, 26) points out along the arm, 60 degrees round from X.
+    const end = ports.get("6611.dat")!.filter((p) => p.kind === "axleHole" && Math.hypot(p.m[9] - 15, p.m[10], p.m[11] - 26) < 1);
+    expect(end.length).toBe(1);
+    expect(-end[0].m[1] * 0.5 - end[0].m[7] * Math.sqrt(0.75)).toBeGreaterThan(0.999);
+  });
+
+  it("the library's hint where a hole is drawn by hand (axlehol0)", () => {
+    expect(holes("5057.dat").length).toBeGreaterThan(0);
+  });
+});
+
 describe("gears' axle holes", async () => {
   const ports = await portsOf(["4019.dat", "3648b.dat", "3647.dat", "3743.dat"]);
   const holes = (n: string) =>
