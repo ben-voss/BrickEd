@@ -185,6 +185,20 @@ const fixed = (v: number, digits = 2) => v.toFixed(digits);
       >
     </template>
 
+    <h3>Speed</h3>
+    <label title="Turning the view or dragging parts draws a smaller picture, sharp again as soon as it stops"
+      ><input v-model="s.motionResolution" type="checkbox" /> Lower resolution while moving
+      <small v-if="detailed">Smoother turning and dragging; sharp again when still</small></label
+    >
+    <label title="Reflections and shading worked out on a quarter of the pixels"
+      ><input v-model="s.halfReflections" type="checkbox" /> Reflections at half resolution
+      <small v-if="detailed">Faster, with slightly softer reflections</small></label
+    >
+    <label :class="{ off: !s.depthOfField || !realistic }" title="The out-of-focus blur worked out on a quarter of the pixels"
+      ><input v-model="s.halfDepthOfField" type="checkbox" :disabled="!s.depthOfField || !realistic" /> Depth of field at half resolution
+      <small v-if="detailed">Faster blur (realistic renderer)</small></label
+    >
+
     <p><button @click="view.reset()">Reset to defaults</button></p>
   </div>
 </template>

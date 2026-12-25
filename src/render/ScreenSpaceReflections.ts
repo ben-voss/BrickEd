@@ -135,6 +135,16 @@ export class ScreenSpaceReflections {
   readonly dof = { enabled: false, focus: new Vector3(), tilt: 0, strength: 1 };
   private readonly dofSource: WebGLRenderTarget;
   private readonly dofMaterial: ShaderMaterial;
+  /** Half-resolution depth of field: the blur, with each pixel's blur size in alpha. */
+  private readonly dofHalf: WebGLRenderTarget;
+  private readonly dofHalfMaterial: ShaderMaterial;
+  /** Half-resolution depth of field: the sharp picture and the half-size blur mixed at full size. */
+  private readonly dofCombine: ShaderMaterial;
+  /** Trace reflections (and ambient occlusion) at half the width and height, a quarter of the pixels. */
+  private halfTrace = false;
+  /** Blur depth of field at half the width and height. */
+  halfDof = false;
+  private size = { width: 1, height: 1 };
   /**
    * Bloom on highlights. `threshold` is the HDR brightness (1 = display white
    * before tone mapping) where glow starts; `strength` scales it; `scatter`
@@ -179,6 +189,7 @@ export class ScreenSpaceReflections {
     this.bounceTarget = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
     this.dofSource = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
     this.dofOutput = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
+    this.dofHalf = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
     for (let i = 0; i < BLOOM_LEVELS; i++) {
       this.bloomMips.push(new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false }));
     }
@@ -270,21 +281,29 @@ export class ScreenSpaceReflections {
     this.compositeMaterial.depthWrite = true;
     this.compositeMaterial.depthTest = true;
 
-    this.dofMaterial = pass(DOF, {
-      tColor: { value: this.dofSource.texture },
-      tInfo: gbuffer.tInfo,
-      tDepth: gbuffer.tDepth,
-      uInvProj: camera.uInvProj,
-      uOrtho: camera.uOrtho,
-      uResolution: { value: new Vector2(1, 1) },
-      uFocus: { value: new Vector3() },
-      uFocusNormal: { value: new Vector3(0, 0, 1) },
-      uAperture: { value: 0 },
-      uMaxBlur: { value: 1 },
-    });
-    this.dofMaterial.depthFunc = AlwaysDepth;
-    this.dofMaterial.depthWrite = true;
-    this.dofMaterial.depthTest = true;
+    const dof = (shader: string, extra: Record<string, IUniform> = {}) => {
+      const m = pass(shader, {
+        tColor: { value: this.dofSource.texture },
+        tInfo: gbuffer.tInfo,
+        tDepth: gbuffer.tDepth,
+        uInvProj: camera.uInvProj,
+        uOrtho: camera.uOrtho,
+        uResolution: { value: new Vector2(1, 1) },
+        uFocus: { value: new Vector3() },
+        uFocusNormal: { value: new Vector3(0, 0, 1) },
+        uAperture: { value: 0 },
+        uMaxBlur: { value: 1 },
+        ...extra,
+      });
+      m.depthFunc = AlwaysDepth;
+      m.depthWrite = true;
+      m.depthTest = true;
+      return m;
+    };
+    this.dofMaterial = dof(DOF);
+    this.dofHalfMaterial = dof(DOF);
+    this.dofHalfMaterial.defines = { HALF: "" };
+    this.dofCombine = dof(DOF_COMBINE, { tBlur: { value: this.dofHalf.texture } });
 
     this.bloomDown = pass(BLOOM_DOWN, {
       tSource: { value: null },
@@ -322,8 +341,9 @@ export class ScreenSpaceReflections {
   }
 
   setSize(width: number, height: number) {
+    this.size = { width, height };
     this.target.setSize(width, height);
-    this.traceTarget.setSize(width, height);
+    this.sizeTrace();
     this.hiZ.setSize(width, height);
     this.traceMaterial.uniforms.uHiZLevels.value = this.hiZ.levelCount;
     this.bounceTarget.setSize(width, height);
@@ -334,6 +354,11 @@ export class ScreenSpaceReflections {
     this.dofSource.setSize(width, height);
     this.dofMaterial.uniforms.uResolution.value.set(width, height);
     this.dofOutput.setSize(width, height);
+    const hw = Math.ceil(width / 2);
+    const hh = Math.ceil(height / 2);
+    this.dofHalf.setSize(hw, hh);
+    this.dofHalfMaterial.uniforms.uResolution.value.set(hw, hh);
+    this.dofCombine.uniforms.uResolution.value.set(width, height);
     let w = width;
     let h = height;
     for (const mip of this.bloomMips) {
@@ -343,6 +368,24 @@ export class ScreenSpaceReflections {
     }
     this.bloomFinal.uniforms.uBloomTexel.value.set(1 / this.bloomMips[0].width, 1 / this.bloomMips[0].height);
     this.resetHistory();
+  }
+
+  /**
+   * Traces reflections and ambient occlusion at half the width and height
+   * (a quarter of the pixels): the composite reads them by position, so only
+   * their detail is softer.
+   */
+  setHalfTrace(on: boolean) {
+    if (on === this.halfTrace) return;
+    this.halfTrace = on;
+    this.sizeTrace();
+    this.resetHistory();
+  }
+
+  private sizeTrace() {
+    const { width, height } = this.size;
+    if (this.halfTrace) this.traceTarget.setSize(Math.ceil(width / 2), Math.ceil(height / 2));
+    else this.traceTarget.setSize(width, height);
   }
 
   /**
@@ -457,14 +500,25 @@ export class ScreenSpaceReflections {
     // 5. Depth of field to the canvas (or, with bloom, to an HDR target; three.js
     //    only tone-maps when drawing to the canvas)
     if (this.dof.enabled) {
-      const d = this.dofMaterial.uniforms;
-      d.uFocus.value.copy(this.dof.focus).applyMatrix4(cam.matrixWorldInverse);
-      d.uFocusNormal.value.set(0, Math.sin(this.dof.tilt), Math.cos(this.dof.tilt));
-      // In pixels: blur = aperture * (distance from the focus plane / depth).
-      const h = this.dofSource.height;
-      d.uAperture.value = this.dof.strength * 0.06 * h;
-      d.uMaxBlur.value = Math.max(this.dof.strength * 0.018 * h, 1);
-      this.draw(renderer, this.dofMaterial, bloom ? this.dofOutput : null);
+      const lens = (m: ShaderMaterial, h: number) => {
+        const d = m.uniforms;
+        d.uFocus.value.copy(this.dof.focus).applyMatrix4(cam.matrixWorldInverse);
+        d.uFocusNormal.value.set(0, Math.sin(this.dof.tilt), Math.cos(this.dof.tilt));
+        // In pixels: blur = aperture * (distance from the focus plane / depth).
+        d.uAperture.value = this.dof.strength * 0.06 * h;
+        d.uMaxBlur.value = Math.max(this.dof.strength * 0.018 * h, 1);
+      };
+      const out = bloom ? this.dofOutput : null;
+      if (this.halfDof) {
+        // The blur at half size, then mixed with the sharp picture where things are out of focus.
+        lens(this.dofHalfMaterial, this.dofHalf.height);
+        this.draw(renderer, this.dofHalfMaterial, this.dofHalf);
+        lens(this.dofCombine, this.dofSource.height);
+        this.draw(renderer, this.dofCombine, out);
+      } else {
+        lens(this.dofMaterial, this.dofSource.height);
+        this.draw(renderer, this.dofMaterial, out);
+      }
     }
 
     // 6. Bloom to the canvas
@@ -513,6 +567,9 @@ export class ScreenSpaceReflections {
     this.dofSource.dispose();
     this.dofMaterial.dispose();
     this.dofOutput.dispose();
+    this.dofHalf.dispose();
+    this.dofHalfMaterial.dispose();
+    this.dofCombine.dispose();
     this.bloomMips.forEach((m) => m.dispose());
     this.bloomDown.dispose();
     this.bloomUp.dispose();
@@ -1160,6 +1217,52 @@ void main() {
     total += 1.0;
   }
   color /= total;
+
+  vec4 info = texture2D(tInfo, vUv);
+  bool passThrough = depth >= 1.0 || info.a > 0.99;
+  #ifdef HALF
+  // For DOF_COMBINE: linear (it is drawn to a target), and how blurred, in these pixels.
+  gl_FragColor = vec4(color, centreSize);
+  #else
+  gl_FragColor = vec4(color, 1.0);
+  #include <tonemapping_fragment>
+  if (passThrough) gl_FragColor.rgb = color;
+  #include <colorspace_fragment>
+  #endif
+}`;
+
+/**
+ * Half-resolution depth of field, at full size: the sharp picture where
+ * things are in focus, the half-size blur (DOF with HALF) where they are not,
+ * blended in from one pixel of blur to three.
+ */
+const DOF_COMBINE = /* glsl */ `
+${COMMON}
+uniform sampler2D tColor;
+uniform sampler2D tBlur;
+uniform sampler2D tInfo;
+uniform sampler2D tDepth;
+uniform mat4 uInvProj;
+uniform vec3 uFocus;
+uniform vec3 uFocusNormal;
+uniform float uAperture;
+uniform float uMaxBlur;
+
+float coc(vec3 P) {
+  float behind = max(-dot(P - uFocus, uFocusNormal), 0.0);
+  return min(uAperture * behind / depthScale(P.z), uMaxBlur);
+}
+
+void main() {
+  float depth = texture2D(tDepth, vUv).x;
+  gl_FragDepth = depth;
+  vec3 P = viewPosition(uInvProj, vUv, depth);
+  vec3 sharp = texture2D(tColor, vUv).rgb;
+  vec4 blur = texture2D(tBlur, vUv);
+  // How blurred this pixel is, and its neighbours at half size (a sharp edge in front spreads no blur).
+  // Up to a pixel of blur stays sharp: the half-size blur is softer than that already.
+  float m = smoothstep(1.0, 3.0, coc(P)) * smoothstep(0.0, 0.5, blur.a);
+  vec3 color = mix(sharp, blur.rgb, m);
 
   vec4 info = texture2D(tInfo, vUv);
   bool passThrough = depth >= 1.0 || info.a > 0.99;

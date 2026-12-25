@@ -205,6 +205,15 @@ const RETIRE_MS = 3000;
 const PROBE_SETTLE_MS = 400;
 /** How long changes must pause before the sky occlusion is drawn again, ms. */
 const SKY_SETTLE = 150;
+/** A view that changes again within this long (ms) of its last change is moving: drawn smaller (see frame). */
+const MOTION_GAP = 100;
+/** How long a view drawn smaller for moving must stay still (ms) before it is drawn at full size. */
+const MOTION_SETTLE = 150;
+
+/** How much smaller (on a side) a moving view is drawn: half on a high-density screen, else a little less than full. */
+function motionScale(pixelRatio: number): number {
+  return pixelRatio >= 1.5 ? 0.5 : 0.7;
+}
 /** While the sky turns with the view: the rough sky is drawn at most this often (ms), and in at most a quarter of the time. */
 const SKY_ROUGH_EVERY = 100;
 /** How long the model must stay unchanged (ms) before overlapping copies get their tie levels. */
@@ -440,6 +449,14 @@ export class Viewer {
   })();
   private showEdges = true;
   private reflections = true;
+  /** Moving views drawn smaller (see frame); reflections and depth of field drawn at half size. */
+  private motionResolution = true;
+  private halfReflections = true;
+  private halfDof = true;
+  /** How much smaller (on a side) the view being drawn is than full size. */
+  private drawScale = 1;
+  /** The change count when the bounced light last blended a step on: that change is no movement. */
+  private blendedAt = -1;
   private studLod = true;
   /** Drawn after the reflection pass, depth-tested against the model. */
   private readonly overlay = new Scene();
@@ -455,6 +472,8 @@ export class Viewer {
   frameMs = 0;
   private lastFrame = performance.now();
   private drewLast = false;
+  /** Whether a view drawn smaller for moving was still to be drawn sharp, last frame. */
+  private waiting = false;
 
   constructor() {
     const r = renderHub.renderer;
@@ -640,7 +659,7 @@ export class Viewer {
 
   /** Clears every view's reflection history (the picture changed under it). */
   private resetHistory() {
-    for (const v of this.views.values()) v.ssr.resetHistory();
+    for (const v of this.views.values()) v.resetHistory();
     this.skyDirty = true;
     this.skyChangedAt = performance.now();
     this.invalidate();
@@ -684,6 +703,18 @@ export class Viewer {
    * the picture in between, so an untouched view costs nothing.
    */
   /** After the GPU context was lost and restored: the environments again, and the sky and reflection history redrawn. */
+  shownViews(): ModelView[] {
+    return [...this.views.values()].filter((v) => v.pixelWidth > 0 && v.pixelHeight > 0 && v.host.isConnected);
+  }
+
+  redrawViews() {
+    this.invalidate();
+  }
+
+  drawViewNow(v: ModelView) {
+    if (v.pixelWidth > 0 && v.pixelHeight > 0) this.drawView(v);
+  }
+
   contextRestored() {
     this.environments = renderHub.environments;
     this.applyLighting();
@@ -700,25 +731,47 @@ export class Viewer {
     if (b?.light.blending) {
       b.light.advance();
       this.invalidate();
+      this.blendedAt = this.changes;
     }
     let drew = false;
+    let waiting = false;
     for (const v of this.views.values()) {
       if (v.update(now)) v.wake();
+      // Woken since the last frame: the camera moved (the controls wake it as they move it) or its picture changed.
+      let changed = v.takeChange();
       if (v.seen !== this.changes) {
+        // The light blending on alone isn't a change that moves.
+        changed ||= !(v.seen === this.changes - 1 && this.blendedAt === this.changes);
         v.seen = this.changes;
-        v.wake();
+        v.settle();
       }
-      if (v.pending <= 0 || v.pixelWidth === 0 || v.pixelHeight === 0) continue;
+      if (v.pixelWidth === 0 || v.pixelHeight === 0) continue;
+      // Moving (changed again soon after the last change): drawn smaller, and at full size
+      // once it has stayed still a moment. The first frame of a change is full size, so a
+      // single step (a nudge, a click) is sharp at once.
+      let low = false;
+      if (changed) {
+        low = this.motionResolution && now - v.lastChange < MOTION_GAP;
+        v.lastChange = now;
+      } else if (v.lowShown) {
+        if (now - v.lastChange < MOTION_SETTLE) {
+          waiting = true; // still to be drawn sharp
+          continue;
+        }
+        v.settle();
+      }
+      if (v.pending <= 0) continue;
       if (!drew) this.renderer.info.reset(); // the stats show the last frame that drew
       drew = true;
       v.pending--;
-      this.drawView(v);
+      const ssr = this.drawView(v, low);
       // Nothing to settle: the first frame is the last (the sky drawn from the atlas has its own wait).
-      if (!v.ssr.settles && (this.skySource === "probes" || !this.skyDirty)) v.pending = 0;
+      if (!ssr.settles && (this.skySource === "probes" || !this.skyDirty)) v.pending = 0;
     }
     if (drew) this.framesDrawn++;
     if (drew && this.drewLast) this.frameMs = this.frameMs * 0.9 + (now - this.lastFrame) * 0.1;
     this.drewLast = drew;
+    this.waiting = waiting;
     this.lastFrame = now;
   }
 
@@ -731,18 +784,35 @@ export class Viewer {
   /** Frames that drew anything, since the start (a redraw of a still view may be one frame). */
   framesDrawn = 0;
 
-  /** Whether the last frame drew anything (false when every view is still). */
+  /** Whether the last frame drew anything, or a view drawn smaller for moving is still to be drawn sharp (false when every view is still). */
   get drawing(): boolean {
-    return this.drewLast;
+    return this.drewLast || this.waiting;
   }
 
-  /** Draws one view on the shared canvas and copies it into the view's own. */
-  private drawView(v: ModelView) {
+  /**
+   * Draws one view on the shared canvas and copies it into the view's own
+   * (or, drawn straight to, shows the canvas in it). `low`: smaller, for moving
+   * (see frame), and scaled up to fill the view. Returns the pipeline it drew through.
+   */
+  private drawView(v: ModelView, low = false): ScreenSpaceReflections {
     const r = this.renderer;
     this.fitCanvas(v);
     if (v.orthographic) this.keepInFront(v);
     const cam = v.camera;
-    this.renderScene(cam, v.ssr, v.width, v.height, v.pixelHeight, v === this.active);
+    const pr = r.getPixelRatio();
+    const s = low ? motionScale(pr) : 1;
+    // The picture's size in device pixels, as setViewport rounds it.
+    const pw = low ? Math.max(1, Math.round(v.width * s * pr)) : v.pixelWidth;
+    const ph = low ? Math.max(1, Math.round(v.height * s * pr)) : v.pixelHeight;
+    // A smaller picture is scaled up, which reads a pixel past its top and right edges: drawn a pixel
+    // larger there (the extra row and column are left out of what's shown), or the edges darken.
+    const margin = low ? 1 : 0;
+    const ssr = low ? v.lowPipeline(pw + margin, ph + margin) : v.ssr;
+    ssr.setHalfTrace(this.halfReflections);
+    ssr.halfDof = this.halfDof;
+    this.drawScale = s;
+    // Stud detail and line fading go by the full size, so nothing changes when the picture sharpens.
+    this.renderScene(cam, ssr, (pw + margin) / pr, (ph + margin) / pr, v.pixelHeight, v === this.active);
     r.autoClear = false;
     this.overlayRoot.updateMatrixWorld();
     this.gizmo.fitTo(cam, v.height, this.overlayRoot.matrixWorld);
@@ -751,10 +821,15 @@ export class Viewer {
     this.drawIndicator(v);
     r.autoClear = true;
 
+    this.drawScale = 1;
+    v.lowShown = low;
+
     // The view is the bottom-left corner of the shared canvas (GL's origin).
     const c = r.domElement;
-    v.context.drawImage(c, 0, c.height - v.pixelHeight, v.pixelWidth, v.pixelHeight, 0, 0, v.pixelWidth, v.pixelHeight);
+    if (renderHub.isDirect(v)) renderHub.present(v, pw, ph);
+    else v.context.drawImage(c, 0, c.height - ph, pw, ph, 0, 0, v.pixelWidth, v.pixelHeight);
     v.indicator.update(cam);
+    return ssr;
   }
 
   /** The largest picture renderImage draws, on a side. */
@@ -894,8 +969,10 @@ export class Viewer {
       ssr.dispose();
       r.setPixelRatio(ratio);
       r.setSize(size.x, size.y, false);
-      // Every view's picture was drawn for the old camera and sizes: draw them again.
+      // Every view's picture was drawn for the old camera and sizes: draw them again (the one
+      // drawn straight to at once: it is the canvas just drawn on, shown as soon as the page paints).
       this.invalidate();
+      renderHub.redrawDirect();
     }
   }
 
@@ -1340,8 +1417,9 @@ export class Viewer {
     const stage = this.indicatorStage;
     if (this.indicatorMode === "off" || !stage?.current || v.width < INDICATOR_SIZE * 2) return;
     const r = this.renderer;
+    const k = this.drawScale;
     const size = INDICATOR_SIZE;
-    r.setViewport(v.width - size - INDICATOR_MARGIN, v.height - size - INDICATOR_MARGIN, size, size);
+    r.setViewport((v.width - size - INDICATOR_MARGIN) * k, (v.height - size - INDICATOR_MARGIN) * k, size * k, size * k);
     r.clearDepth();
     const ic = this.indicatorCamera;
     const centre = stage.centre();
@@ -1354,7 +1432,7 @@ export class Viewer {
     ic.updateProjectionMatrix();
     ic.updateMatrixWorld();
     stage.render(r, ic);
-    r.setViewport(0, 0, v.width, v.height);
+    r.setViewport(0, 0, v.width * k, v.height * k);
   }
 
   /** Builds the indicator's brick once its geometry (and its studs') is loaded. */
@@ -1390,6 +1468,29 @@ export class Viewer {
   setReflections(on: boolean) {
     this.reflections = on;
     this.resetHistory();
+  }
+
+  /** Draw a view smaller while it moves (turning, dragging), and at full size once it stops. */
+  setMotionResolution(on: boolean) {
+    this.motionResolution = on;
+    this.invalidate();
+  }
+
+  /** Trace reflections (and the editor's ambient occlusion) at half the width and height. */
+  setHalfReflections(on: boolean) {
+    this.halfReflections = on;
+    this.resetHistory();
+  }
+
+  /** Blur depth of field at half the width and height. */
+  setHalfDepthOfField(on: boolean) {
+    this.halfDof = on;
+    this.invalidate();
+  }
+
+  /** Whether a view shown alone in the window is drawn straight to (else its picture is copied into its canvas, which tests read). */
+  setDirectDraw(on: boolean) {
+    renderHub.directDraw = on;
   }
 
   colorOf(code: number): ColorDef {

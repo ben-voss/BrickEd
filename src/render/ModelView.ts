@@ -53,6 +53,9 @@ export class ModelView {
   readonly orthographicCamera = new OrthographicCamera(-1, 1, 1, -1, 1, 100000);
   readonly controls: OrbitControls;
   readonly ssr = new ScreenSpaceReflections();
+  /** The pipeline for frames drawn smaller while the view moves (see lowPipeline), made when first needed. */
+  private ssrLow: ScreenSpaceReflections | null = null;
+  private lowSize = { width: 0, height: 0 };
   readonly indicator = new AxisIndicator();
   /** Size in CSS pixels, and of the drawing buffer. */
   width = 0;
@@ -65,6 +68,10 @@ export class ModelView {
   seen = -1;
   /** Whether it has been framed on the model yet. */
   framed = false;
+  /** When it last drew for a change (performance.now()), and whether that picture was drawn smaller, for moving. */
+  lastChange = -Infinity;
+  lowShown = false;
+  private changed = false;
   private turn: { from: Quaternion; to: Quaternion; distance: number; start: number } | null = null;
   /** Turning still to do (radians, about the screen's vertical and horizontal): done in the next frame. */
   private readonly spin = { x: 0, y: 0 };
@@ -150,6 +157,19 @@ export class ModelView {
   /** Draw again for a while (the camera or the scene changed). */
   wake() {
     this.pending = SETTLE_FRAMES;
+    this.changed = true;
+  }
+
+  /** Draw again for a while, though nothing changed (to sharpen, or settle). */
+  settle() {
+    this.pending = SETTLE_FRAMES;
+  }
+
+  /** Whether it was woken since last asked. */
+  takeChange(): boolean {
+    const changed = this.changed;
+    this.changed = false;
+    return changed;
   }
 
   private resize() {
@@ -195,6 +215,22 @@ export class ModelView {
     this.canvas.height = Math.max(pixelHeight, 1);
     this.ssr.setSize(Math.max(pixelWidth, 1), Math.max(pixelHeight, 1));
     return true;
+  }
+
+  /** Clears both pipelines' reflection history (the picture changed under them). */
+  resetHistory() {
+    this.ssr.resetHistory();
+    this.ssrLow?.resetHistory();
+  }
+
+  /** The pipeline for a picture `width` x `height` drawn while the view moves: its own, so neither is resized back and forth. */
+  lowPipeline(width: number, height: number): ScreenSpaceReflections {
+    const ssr = (this.ssrLow ??= new ScreenSpaceReflections());
+    if (width !== this.lowSize.width || height !== this.lowSize.height) {
+      this.lowSize = { width, height };
+      ssr.setSize(width, height);
+    }
+    return ssr;
   }
 
   /**
@@ -308,6 +344,7 @@ export class ModelView {
     this.resizer.disconnect();
     this.controls.dispose();
     this.ssr.dispose();
+    this.ssrLow?.dispose();
     this.host.remove();
   }
 }

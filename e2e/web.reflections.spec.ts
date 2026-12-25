@@ -71,6 +71,8 @@ test("in the realistic style a still view draws once, and that frame is final", 
   const result = await page.evaluate(async () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const v = (window as any).brickedStore.editor.viewer;
+    // Drawn again and again on purpose: not movement, so at full size.
+    v.setMotionResolution(false);
     const view = [...v.views.values()][0];
     const read = () => view.context.getImageData(0, 0, view.pixelWidth, view.pixelHeight).data as Uint8ClampedArray;
     const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -107,6 +109,7 @@ test("screen-space ambient occlusion (parts' own occlusion off) still settles ov
   const settles = await page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const v = (window as any).brickedStore.editor.viewer;
+    v.setMotionResolution(false);
     v.setPartOcclusion(false);
     v.invalidate();
     v.frame();

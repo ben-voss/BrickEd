@@ -50,6 +50,9 @@ export const useViewStore = defineStore("view", () => {
     v.setDofStrength(settings.dofStrength);
     v.setDofTilt(settings.dofTilt);
     v.setAxisIndicator(settings.axisIndicator);
+    v.setMotionResolution(settings.motionResolution);
+    v.setHalfReflections(settings.halfReflections);
+    v.setHalfDepthOfField(settings.halfDepthOfField);
   }
 
   /** Every open document draws with the same settings. */
