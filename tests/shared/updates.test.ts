@@ -3,14 +3,34 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import { canInstallUpdates, offerDialog, releaseUrl, RELEASES_URL, shouldOffer } from "@shared/updates";
+import { canInstallUpdates, macAppBundle, macZip, offerDialog, releaseUrl, RELEASES_URL, shouldOffer } from "@shared/updates";
 
 describe("updates", () => {
-  it("install themselves on Windows and from an AppImage, not on a Mac or from a .tar.gz", () => {
+  it("install themselves on Windows, from an AppImage and on a Mac that can replace its app, not from a .tar.gz", () => {
     expect(canInstallUpdates("win32", {})).toBe(true);
     expect(canInstallUpdates("linux", { APPIMAGE: "/home/a/BrickEd.AppImage" })).toBe(true);
     expect(canInstallUpdates("linux", {})).toBe(false);
+    expect(canInstallUpdates("darwin", {}, true)).toBe(true);
     expect(canInstallUpdates("darwin", {})).toBe(false);
+  });
+
+  it("find a Mac app's bundle, but not a translocated one", () => {
+    expect(macAppBundle("/Applications/BrickEd.app/Contents/MacOS/BrickEd")).toBe("/Applications/BrickEd.app");
+    expect(macAppBundle("/Users/a/Apps/My Tools/BrickEd 2.app/Contents/MacOS/BrickEd")).toBe("/Users/a/Apps/My Tools/BrickEd 2.app");
+    expect(macAppBundle("/private/var/folders/x/T/AppTranslocation/1234/d/BrickEd.app/Contents/MacOS/BrickEd")).toBeNull();
+    expect(macAppBundle("/usr/local/bin/electron")).toBeNull();
+  });
+
+  it("pick the Mac zip for the processor", () => {
+    const files = [
+      { url: "BrickEd-0.5.0-mac.zip" },
+      { url: "BrickEd-0.5.0-arm64-mac.zip" },
+      { url: "BrickEd-0.5.0.dmg" },
+      { url: "BrickEd-0.5.0-arm64.dmg" },
+    ];
+    expect(macZip(files, "arm64")?.url).toBe("BrickEd-0.5.0-arm64-mac.zip");
+    expect(macZip(files, "x64")?.url).toBe("BrickEd-0.5.0-mac.zip");
+    expect(macZip(files.slice(2), "arm64")).toBeNull();
   });
 
   it("are offered when newer, but not a skipped version unless asked for", () => {
