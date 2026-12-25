@@ -93,6 +93,40 @@ export function readerOf(texts: Map<string, string | null>): PartReader {
 }
 
 /** Every point a library file draws (lines and faces), in its own space, from texts read (libraryTexts). */
+/** A part's faces (its type 3 and 4 lines, each 4 split in two), placed in its own space, through its sub-parts. */
+export function trianglesOf(texts: Map<string, string | null>, name: string): [number, number, number][][] {
+  const out: [number, number, number][][] = [];
+  const walk = (n: string, m: number[]) => {
+    for (const line of texts.get(normaliseName(n))?.split(/\r?\n/) ?? []) {
+      const t = line.trim().split(/\s+/);
+      if (t[0] === "1" && t.length >= 15) walk(t.slice(14).join(" "), compose(m, [...t.slice(5, 14), ...t.slice(2, 5)].map(Number)));
+      else if (t[0] === "3" || t[0] === "4") {
+        const v = Array.from({ length: Number(t[0]) }, (_, i) => transformPoint(m, t.slice(2 + 3 * i, 5 + 3 * i).map(Number)));
+        out.push([v[0], v[1], v[2]]);
+        if (v.length === 4) out.push([v[0], v[2], v[3]]);
+      }
+    }
+  };
+  walk(name, [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
+  return out;
+}
+
+/** The lowest point (greatest Y: LDraw's Y is down) of `triangles` straight above or below (x, z); null if none is there. */
+export function lowestAt(triangles: [number, number, number][][], x: number, z: number): number | null {
+  let best: number | null = null;
+  for (const [a, b, c] of triangles) {
+    // Barycentric coordinates of (x, z) in the triangle seen from above.
+    const d = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
+    if (Math.abs(d) < 1e-9) continue;
+    const u = ((x - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (z - a[2])) / d;
+    const v = ((b[0] - a[0]) * (z - a[2]) - (x - a[0]) * (b[2] - a[2])) / d;
+    if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
+    const y = a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]);
+    if (best === null || y > best) best = y;
+  }
+  return best;
+}
+
 export function pointsOf(texts: Map<string, string | null>, name: string): [number, number, number][] {
   const out: [number, number, number][] = [];
   const walk = (n: string, m: number[]) => {

@@ -24,7 +24,7 @@ import {
 } from "@core/connect/tracks";
 import { bogieSpec, trackSpec, trainSpec } from "@core/parts/config";
 import tracks from "@core/parts/tracks.json";
-import { libraryTexts, pointsOf, readerOf } from "./libraryPorts";
+import { libraryTexts, lowestAt, pointsOf, readerOf, trianglesOf } from "./libraryPorts";
 
 const I: Mat = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 const at = (x: number, y: number, z: number, m: Mat = I): Mat => [...m.slice(0, 9), x, y, z];
@@ -250,6 +250,22 @@ describe("tracks in the library", () => {
   });
 });
 
+/**
+ * Where wheels across X (their axle at Z `z`) touch the rails: the lowest
+ * point of their faces over either rail's head (47.5 to 53 from the middle,
+ * the rails 100 apart), where a tread, cone or cylinder, rests on its edge or
+ * top. Null if nothing is over the rails there.
+ */
+function railContact(triangles: [number, number, number][][], z: number): number | null {
+  let best: number | null = null;
+  for (const side of [-1, 1])
+    for (let x = 47.5; x <= 53; x += 0.25) {
+      const y = lowestAt(triangles, side * x, z);
+      if (y !== null && (best === null || y > best)) best = y;
+    }
+  return best;
+}
+
 describe("wagons", () => {
   it("a bogie on one axle stands along the track where it is: round a curve, the curve's way there", () => {
     const net = netOf(["53400.dat", I]);
@@ -278,15 +294,21 @@ describe("wagons", () => {
     const texts = await libraryTexts(names);
     for (const n of names) {
       expect(texts.get(n), n).toBeTruthy();
-      const w = bogieSpec(n)!.wheels;
-      const over = pointsOf(texts, n).filter((p) => Math.abs(p[0]) >= 47.5 && Math.abs(p[0]) <= 53);
-      expect(Math.max(...over.map((p) => p[1])), n).toBeCloseTo(w.contact, 1);
-      const lowest = over.filter((p) => p[1] > w.contact - 0.5);
-      for (const z of w.axles)
-        expect(
-          lowest.some((p) => Math.abs(p[2] - z) < 3),
-          `${n} at ${z}`,
-        ).toBe(true);
+      const triangles = trianglesOf(texts, n);
+      for (const z of bogieSpec(n)!.wheels.axles)
+        expect(railContact(triangles, z), `${n} at ${z}`).toBeCloseTo(bogieSpec(n)!.wheels.contact, 0);
+    }
+  });
+
+  it("every train motor whose wheels the library draws touches the rails where tracks.json says", async () => {
+    const names = Object.keys(tracks.trains).filter((k) => !k.startsWith("$"));
+    const texts = await libraryTexts(names);
+    for (const n of names) {
+      const triangles = trianglesOf(texts, n);
+      // The RC and Power Functions motors' wheels are separate parts.
+      if (railContact(triangles, 0) === null && railContact(triangles, trainSpec(n)!.wheels.axles[0]) === null) continue;
+      for (const z of trainSpec(n)!.wheels.axles)
+        expect(railContact(triangles, z), `${n} at ${z}`).toBeCloseTo(trainSpec(n)!.wheels.contact, 0);
     }
   });
 });

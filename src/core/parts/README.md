@@ -135,13 +135,17 @@ joints (a coupling's magnets: the wagons behind), but not the track.
   roughly) and `wheels`: where its `axles` are along its Z (its front +Z),
   how far below its origin their `contact` with the rails is, and their
   `radius` there (how far a turn moves it).
-- `bogies`: each wagon's bogie by part: `name` and `wheels`, as a train
-  motor's (one axle given twice). A wagon, coupled behind the motor (see
-  couplings.json's `couplers`), goes where its bogies are on the track, its
-  couplings' ends as far apart as they are, so it follows round a curve.
+- `bogies`: what else has wheels for the track, by part: bogies, train
+  bases and battery cars with their wheels, bricks with wheels, sliding wheel
+  blocks and wheels on a steel axle. Each has `name` and `wheels`, as a train
+  motor's (one axle given twice). Dragged or dropped by a track, it goes onto
+  it, as a train motor does; a wagon dragged by itself goes on by its first
+  two. A wagon, coupled behind the motor (see couplings.json's `couplers`),
+  goes where its bogies are on the track, its couplings' ends as far apart as
+  they are, so it follows round a curve.
 
 The switches' branches were traced from their rails in the library. Ramps,
-the 4.5V motor (its wheels are separate parts) and bogies that turn under
+4.5V motors without their wheels (separate parts) and bogies that turn under
 their wagons (a wagon's are held as it is) aren't handled yet.
 
 ## couplings.json
@@ -172,7 +176,9 @@ primitive or part they give ports to has them.
 `npx vitest run tests/core/motors.test.ts` checks that each motor has axle
 holes on its output's line.
 `npx vitest run tests/core/tracks.test.ts` checks that each track piece has
-rails at each of its ends, as far apart as its system's, and that the 9V and
-12V train motors' and each bogie's wheels touch the rails where it says.
+rails at each of its ends, as far apart as its system's, and that each
+train motor's (those the library draws with wheels) and each bogie's
+wheels touch the rails where it says: the lowest point of their faces over
+a rail's head, under each axle.
 `npx vitest run tests/core/couplings.test.ts` checks that each magnet's face
 and each buffer beam's tongue are where the library draws them.

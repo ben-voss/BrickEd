@@ -446,8 +446,11 @@ export class Editor {
     joinedBlockers: Map<number, Blocker | null>;
     /** Whether a move would put a gear dragged into another (always checked when snapping to a joint), if any is dragged. */
     gearClash: ((moved: Mat) => boolean) | null;
-    /** A train motor dragged (the selection's one), where it was, and the track but what moves: it goes onto that, if near. */
-    train: { spec: TrainSpec; m: Mat; net: TrackNet } | null;
+    /**
+     * What rides on track among what is dragged (the selection's train motor, or its bogies: see trainDragged), its
+     * wheels and where its frame was, and the track but what moves: it goes onto that, if near.
+     */
+    train: { wheels: { axles: [number, number]; contact: number }; m: Mat; net: TrackNet } | null;
   } | null = null;
 
   /**
@@ -4373,26 +4376,9 @@ export class Editor {
    * they do now), and where. Null without a bogie on the track.
    */
   private wagonStand(parts: readonly PartRef[], net: TrackNet): Pick<Wagon, "frame" | "wheels" | "place"> | null {
-    const bogies = parts.flatMap((r) => {
-      const spec = findFile(this.doc, r.file) ? null : bogieSpec(normaliseName(r.file));
-      return spec ? [{ m: r.m, wheels: spec.wheels }] : [];
-    });
-    if (bogies.length === 0) return null;
-    let m: Mat;
-    let wheels: { axles: [number, number]; contact: number };
-    if (bogies.length === 1) {
-      ({ m, wheels } = bogies[0]);
-    } else {
-      // Where each touches the rails (midway between its axles), and a frame along from the second's to the first's.
-      const [p, q] = bogies.slice(0, 2).map((b) => transformPoint(b.m, [0, b.wheels.contact, (b.wheels.axles[0] + b.wheels.axles[1]) / 2]));
-      const across = Math.hypot(p[0] - q[0], p[2] - q[2]);
-      if (across < 1e-6) return null;
-      const z = [(p[0] - q[0]) / across, 0, (p[2] - q[2]) / across];
-      const contact = bogies[0].wheels.contact;
-      // X = Y x Z, Y down (LDraw), origin above the second's contact.
-      m = [z[2], 0, z[0], 0, 1, 0, -z[0], 0, z[2], q[0], q[1] - contact, q[2]];
-      wheels = { axles: [0, across], contact };
-    }
+    const stood = this.bogieFrame(parts);
+    if (!stood) return null;
+    const { m, wheels } = stood;
     const place = trainPlace(net, m, { ...wheels, radius: 1 }, TRAIN_REACH);
     if (!place) return null;
     // Its wheels where they touch now: how far above the track its frame is.
@@ -4404,6 +4390,28 @@ export class Editor {
     const touching = { axles: wheels.axles, contact };
     const frame = trainPose(net, place, touching);
     return frame && { frame, wheels: touching, place };
+  }
+
+  /**
+   * How the bogies among `parts` (tracks.json "bogies") stand: one bogie's
+   * own frame and wheels, or for two or more, a frame along from the
+   * second's wheels to the first's (where each touches the rails, midway
+   * between its axles), its wheels at both. Null without a bogie.
+   */
+  private bogieFrame(parts: readonly { m: Mat; file: string }[]): { m: Mat; wheels: { axles: [number, number]; contact: number } } | null {
+    const bogies = parts.flatMap((r) => {
+      const spec = findFile(this.doc, r.file) ? null : bogieSpec(normaliseName(r.file));
+      return spec ? [{ m: r.m, wheels: spec.wheels }] : [];
+    });
+    if (bogies.length === 0) return null;
+    if (bogies.length === 1) return bogies[0];
+    const [p, q] = bogies.slice(0, 2).map((b) => transformPoint(b.m, [0, b.wheels.contact, (b.wheels.axles[0] + b.wheels.axles[1]) / 2]));
+    const across = Math.hypot(p[0] - q[0], p[2] - q[2]);
+    if (across < 1e-6) return null;
+    const z = [(p[0] - q[0]) / across, 0, (p[2] - q[2]) / across];
+    const contact = bogies[0].wheels.contact;
+    // X = Y x Z, Y down (LDraw), origin above the second's contact.
+    return { m: [z[2], 0, z[0], 0, 1, 0, -z[0], 0, z[2], q[0], q[1] - contact, q[2]], wheels: { axles: [0, across], contact } };
   }
 
   /**
@@ -4640,9 +4648,13 @@ export class Editor {
 
   /** The train motor of the parts dragged (`moving`: the selection's one, if only one is), and the track but them; null if none. */
   private trainDragged(moving: ReadonlySet<number>): NonNullable<Editor["partDrag"]>["train"] {
-    const trains = this.selectedRefs().filter((r) => this.trainSpecOf(r));
-    if (trains.length !== 1) return null;
-    return { spec: this.trainSpecOf(trains[0])!, m: trains[0].m.slice(), net: this.trackNetOf(moving) };
+    const refs = this.selectedRefs();
+    const trains = refs.filter((r) => this.trainSpecOf(r));
+    if (trains.length === 1) return { wheels: this.trainSpecOf(trains[0])!.wheels, m: trains[0].m.slice(), net: this.trackNetOf(moving) };
+    if (trains.length > 1) return null;
+    // A wagon, or its bogie (or a train base, or wheels on an axle): by its bogies' wheels.
+    const frame = this.bogieFrame(refs);
+    return frame && { wheels: frame.wheels, m: frame.m.slice(), net: this.trackNetOf(moving) };
   }
 
   /**
@@ -4655,8 +4667,9 @@ export class Editor {
     const m = compose(moved, train.m);
     const near = pick ? transformPoint(inverse(this.resolved().m), pick.point.toArray()) : null;
     const place =
-      (near && locate(train.net, near, [m[2], m[5], m[8]], TRAIN_SNAP)) ?? trainPlace(train.net, m, train.spec.wheels, TRAIN_REACH);
-    const pose = place && trainPose(train.net, place, train.spec.wheels);
+      (near && locate(train.net, near, [m[2], m[5], m[8]], TRAIN_SNAP)) ??
+      trainPlace(train.net, m, { radius: 1, ...train.wheels }, TRAIN_REACH);
+    const pose = place && trainPose(train.net, place, train.wheels);
     return pose && compose(pose, inverse(train.m)).map(clean);
   }
 
@@ -4975,12 +4988,12 @@ export class Editor {
     const gears = shape ? this.gearsOf(graph).map((g) => placeGear(g.node, g.shape, graph.nodes[g.node].m)) : [];
     const clear = shape && gears.length > 0 ? (at: Mat) => !gears.some((b) => clashes(placeGear(-1, shape, at), b)) : undefined;
     m = this.jointSnap(this.connectorsFor(part), theirs, m, near, false, clear, over) ?? m;
-    // A train motor dropped on track: on it, along it.
-    const train = findFile(this.doc, part) ? null : trainSpec(name);
-    if (train && near) {
+    // A train motor or a bogie (or a train base, or wheels on an axle) dropped on track: on it, along it.
+    const wheels = findFile(this.doc, part) ? null : (trainSpec(name) ?? bogieSpec(name))?.wheels;
+    if (wheels && near) {
       const net = this.trackNetOf(new Set());
       const place = locate(net, near, [m[2], m[5], m[8]], TRAIN_SNAP);
-      const pose = place && trainPose(net, place, train.wheels);
+      const pose = place && trainPose(net, place, wheels);
       if (pose) m = pose.map(clean);
     }
     // A flexible part goes in as a path of its own (see core/flex), straight, as the library's part is.
