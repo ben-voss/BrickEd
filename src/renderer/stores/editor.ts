@@ -33,6 +33,7 @@ import {
   type LayoutPreset,
   type ViewDrop,
 } from "../layouts";
+import { stableComputed } from "../stable";
 
 /** One open document: its tab in the Documents panel, its Editor, and how its views are arranged. */
 export interface DocTab {
@@ -211,8 +212,9 @@ export const useEditorStore = defineStore("editor", () => {
     if (n) showNotice(`Replaced ${n} moved or alias part${n === 1 ? "" : "s"} with the part${n === 1 ? "" : "s"} they stand for.`);
   }
 
+  // (Stable: the same data keeps its value, so a selection the motors move along every frame is no new selection.)
   const read = <T>(f: (e: Editor) => T, fallback: T) =>
-    computed(() => {
+    stableComputed(() => {
       void rev.value;
       return editor.value ? f(editor.value) : fallback;
     });

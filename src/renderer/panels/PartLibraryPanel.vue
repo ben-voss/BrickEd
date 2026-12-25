@@ -16,6 +16,7 @@ import { openContextMenu } from "../contextMenu";
 import PartThumb from "../components/PartThumb.vue";
 import CategorySelect, { type CategoryOption } from "../components/CategorySelect.vue";
 import { AlignLeft, ArchiveX, ArrowRightLeft, LayoutGrid, List, ShieldAlert } from "lucide-vue-next";
+import { stableComputed } from "../stable";
 
 /**
  * Part library: pick a category or search
@@ -172,7 +173,7 @@ const categoryOf = computed(() => {
 });
 
 /** How many copies of each part (lower-case file name) the open model has, every copy counted. */
-const inModel = computed(() => {
+const inModel = stableComputed(() => {
   void store.rev;
   const m = new Map<string, number>();
   for (const e of store.editor?.partsList("model") ?? []) m.set(e.part.toLowerCase(), (m.get(e.part.toLowerCase()) ?? 0) + e.count);

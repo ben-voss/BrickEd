@@ -60,7 +60,7 @@ export class Studs {
       }
       this.segments.push(segments);
       const room = spare > 0 ? Math.ceil(placements.length * (1 + spare)) + 64 : 0;
-      const batch = new PartBatch(kind, placements, ctx, undefined, room);
+      const batch = new PartBatch(kind, placements, ctx, undefined, room, false);
       batch.group.name = `studs:${kind.name}`;
       this.batches.push(batch);
     });

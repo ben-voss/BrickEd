@@ -148,6 +148,8 @@ e2e/            Playwright specs
 
 Moving one brick rewrites one instance. Moving all 42,925 copies in pyramid50 takes about 220 ms.
 
+The realistic style's lighting keeps up with an edit in the same frame. Only the parts of it near the change are worked out again: the sky probes and bounced light within 120 LDU of the cells that changed, and only those cells of the brick-grid volume are sent to the GPU. The whole is worked out again once edits pause for 400 ms, and before a picture is saved. When a part is moved past the volume's edge, the new volume leaves room on that side, so a drag outwards doesn't make a new one at every step. A nudge in the train model went from 360–570 ms to 40–60 ms. While motors run, panels that show only counts and colours aren't redrawn, as moving parts changes neither.
+
 The worker draws a part's curves as round as it can: wherever a curve primitive (a cylinder, disc, edge or ring of a circle) has a radius of 6 LDU or more, as a pin hole or a beam's rounded end does, it uses the library's 48-segment version (`p/48/`) in place of the usual 16, so the outlines look round rather than made of segments. Smaller curves keep 16, where the difference doesn't show, and distant copies use the 8-segment Fast-Draw versions (`p/8/`). Studs keep the library's own, as there can be tens of thousands of them. In the train model this takes the parts' geometry from 50k to 95k triangles, with no change in frame time (`hiResName` in `src/worker/geometry.ts`).
 
 ### Files are written back unchanged

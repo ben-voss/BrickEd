@@ -5,8 +5,9 @@
 -->
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { onBeforeUnmount, ref } from "vue";
 import { useEditorStore } from "../stores/editor";
+import { stableComputed } from "../stable";
 
 /** Model and frame statistics, and the keys. The selection is in Properties. */
 const store = useEditorStore();
@@ -26,7 +27,7 @@ const timer = setInterval(() => {
 }, 500);
 onBeforeUnmount(() => clearInterval(timer));
 
-const stats = computed(() => {
+const stats = stableComputed(() => {
   void store.rev;
   return store.editor?.viewer.stats() ?? null;
 });

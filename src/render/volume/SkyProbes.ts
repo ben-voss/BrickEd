@@ -10,8 +10,9 @@
  * hemisphere not blocked by plastic) and which way the open part leans (the
  * bent normal; Landis, "Production-ready global illumination", 2002). The
  * sky is applied when shading, every frame: turning the view or the sky
- * needs nothing drawn again, and an edit only the probes (one pass on the
- * GPU, in the same frame: there is nothing to settle afterwards).
+ * needs nothing drawn again, and an edit only the probes: those near it in
+ * the same frame (one pass on the GPU, see nearBox), and all of them once
+ * the edits pause (see Viewer.probesNear), as if traced at once.
  *
  * The openness is found by cone tracing (Crassin et al., "Interactive
  * indirect illumination using voxel cone tracing", 2011): a fixed set of
@@ -68,6 +69,13 @@ const PROBE_MAX = 1 << 20;
 export const CONES = 32;
 /** How far past the volume the probes reach on the ground (LDU): at least this, at most the model's height. */
 const GROUND_MARGIN = 40;
+/**
+ * How far an edit changes the probes' light much (LDU): by here a cone is at
+ * its full width (see coneWidth), reading coarse mipmaps. Past it the change
+ * is small, and the probes there catch up when the edits stop (see
+ * Viewer.updateProbes).
+ */
+const REACH = 120;
 /** Steps each cone takes at most. */
 const STEPS = 48;
 /** The sky's brightness is looked up at this many heights of the normal (from straight down to straight up). */
@@ -180,11 +188,29 @@ export class SkyProbes {
   }
 
   /**
-   * Traces every probe again from the volume as it is now (call after
-   * VolumeView.update has sent the changed cells). `wait`: block until the
-   * GPU has finished, so `ms` is the whole time (for measuring).
+   * Where the last update traced (model space: see update), or null if it
+   * traced every probe. BounceLight works over the same.
    */
-  update(renderer: WebGLRenderer, wait = false) {
+  lastNear: { lo: number[]; hi: number[] } | null = null;
+
+  /**
+   * Traces every probe again from the volume as it is now (call after
+   * VolumeView.update has sent the changed cells), or, with `near` (the
+   * model-space box that changed), only the probes near it (see nearBox).
+   * `wait`: block until the GPU has finished, so `ms` is the whole time (for
+   * measuring).
+   */
+  update(renderer: WebGLRenderer, wait = false, near: { lo: number[]; hi: number[] } | null = null) {
+    const c = this.view.volume.cell;
+    const box =
+      near &&
+      nearBox(
+        near,
+        this.origin.toArray(),
+        [0, 1, 2].map((a) => c[a] * this.stride),
+        this.dims,
+      );
+    this.lastNear = box ? near : null;
     const t0 = performance.now();
     const previous = renderer.getRenderTarget();
     const autoClear = renderer.autoClear;
@@ -199,11 +225,14 @@ export class SkyProbes {
       else delete defines.GLASS;
       this.material.needsUpdate = true;
     }
+    const passes = this.second ? [this.target, this.second] : [this.target];
+    let z0 = 0,
+      z1 = 0;
+    for (const target of passes) [z0, z1] = scissorTo(target, box);
     try {
-      const passes = this.second ? [this.target, this.second] : [this.target];
       passes.forEach((target, half) => {
         u.uHalf.value = half;
-        for (let z = 0; z < this.dims[2]; z++) {
+        for (let z = z0; z <= z1; z++) {
           u.uLayer.value = z;
           renderer.setRenderTarget(target, z);
           renderer.render(this.quad, this.camera);
@@ -214,6 +243,7 @@ export class SkyProbes {
         renderer.readRenderTargetPixels(this.target, 0, 0, 1, 1, out);
       }
     } finally {
+      for (const target of passes) target.scissorTest = false;
       renderer.setRenderTarget(previous);
       renderer.autoClear = autoClear;
     }
@@ -246,6 +276,42 @@ export class SkyProbes {
     this.material.dispose();
     this.quad.geometry.dispose();
   }
+}
+
+/** Cells (or probes) along each axis, inclusive, from `min` to `max`: an empty box has a max below its min. */
+export interface IndexBox {
+  min: number[];
+  max: number[];
+}
+
+/**
+ * The cells of a grid (starting at `origin`, `step` apart, `dims` of them)
+ * whose light the plastic in model-space box `lo`..`hi` changes much: those
+ * within REACH of it. Null if that is most of them (do them all).
+ */
+export function nearBox(
+  near: { lo: readonly number[]; hi: readonly number[] },
+  origin: readonly number[],
+  step: readonly number[],
+  dims: readonly number[],
+): IndexBox | null {
+  const min: number[] = [];
+  const max: number[] = [];
+  let share = 1;
+  for (let a = 0; a < 3; a++) {
+    min.push(Math.max(0, Math.floor((near.lo[a] - REACH - origin[a]) / step[a])));
+    max.push(Math.min(dims[a] - 1, Math.floor((near.hi[a] + REACH - origin[a]) / step[a])));
+    share *= Math.max(0, max[a] - min[a] + 1) / dims[a];
+  }
+  return share > 0.5 ? null : { min, max };
+}
+
+/** Draws only `box`'s x and y on `target`'s layers (or all of them, null), and the layers to draw. */
+export function scissorTo(target: WebGL3DRenderTarget, box: IndexBox | null): [number, number] {
+  target.scissorTest = !!box;
+  if (!box) return [0, target.depth - 1];
+  target.scissor.set(box.min[0], box.min[1], Math.max(0, box.max[0] - box.min[0] + 1), Math.max(0, box.max[1] - box.min[1] + 1));
+  return [box.min[2], box.max[2]];
 }
 
 /** `n` directions spread evenly over the whole sphere (spherical Fibonacci). */

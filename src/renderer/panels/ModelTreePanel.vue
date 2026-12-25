@@ -19,6 +19,7 @@ import { colorLabel, cssColor } from "../colors";
 import { Eye, EyeOff, X } from "lucide-vue-next";
 import { cmdKey, openContextMenu, type MenuEntry, type MenuItem } from "../contextMenu";
 import { selectionItems, stepEdgeItems } from "../menus";
+import { stableComputed } from "../stable";
 
 /**
  * The model as a tree: the main model's parts
@@ -98,7 +99,7 @@ const ROW = 20;
 const OVERSCAN = 12;
 
 const mod = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl+";
-const submodels = computed(() => {
+const submodels = stableComputed(() => {
   void store.rev;
   return store.editor?.submodels() ?? [];
 });
@@ -120,7 +121,7 @@ const isFolded = (key: string) => foldByDefault.value !== toggled.value.has(key)
 /** The step header (row key) over each part row's key, folded or not: to unfold the step of a part selected in a view. */
 let stepKeyOf = new Map<string, string>();
 
-const rows = computed<Row[]>(() => {
+const rows = stableComputed<Row[]>(() => {
   void store.rev;
   const doc = store.document;
   const ed = store.editor;
