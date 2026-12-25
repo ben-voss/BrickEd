@@ -28,7 +28,7 @@ export type PortSpec =
   | { kind: "clip"; at: V3; along: V3; opening: V3 }
   | { kind: "bar"; from: V3; to: V3 }
   | { kind: "pinHole" | "axleHole" | "barHole"; at: V3; along: V3 }
-  | { kind: "swivelPin" | "swivelHole"; at: V3; along: V3; x: V3; rest?: number };
+  | { kind: "swivelPin" | "swivelHole"; at: V3; along: V3; x: V3; rest?: number; range?: [number, number] };
 
 interface PortsFile {
   primitives: Record<string, PortSpec[]>;

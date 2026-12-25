@@ -761,3 +761,64 @@ test("a swivel plate's top dropped by its base goes on as the shortcut has it, i
   expect(turned.m).toEqual([0, 0, 1, 0, 1, 0, -1, 0, 0, base.m[9], base.m[10], base.m[11]]);
   expect(errors).toEqual([]);
 });
+
+test("a hinge plate dropped by a female one's knuckles goes onto them facing her, a plate higher, and folds up", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  await editor(page, `e.paste("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3597.dat\\n", null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  const [female] = await parts(page);
+  // Her knuckles' axis: along X, 4 above her top, 24 out from her middle along -Z.
+  const pivot = [female.m[9], female.m[10] - 4, female.m[11] - 24];
+  const at = await onScreen(page, [pivot[0] + 8, pivot[1] - 4, pivot[2]]);
+  await editor(page, `e.addPartAt("3315.dat", 1, ${at.clientX}, ${at.clientY})`);
+  const [, male] = await parts(page);
+  expect(male.m).toEqual([-1, 0, 0, 0, 1, 0, 0, 0, -1, female.m[9], female.m[10] - 8, female.m[11] - 80]);
+  const joints = () => editor(page, `e.jointProperties()`) as Promise<{ name: string; value: number; min: number; max: number }[] | null>;
+  expect((await joints())?.map((j) => [j.name, j.value, j.min, j.max])).toEqual([["Swivel", 0, 0, 150]]);
+  // Folded up a quarter turn: standing on her knuckles, its far end above them.
+  await editor(page, `e.setJoint(90, 0)`);
+  const [, up] = await parts(page);
+  expect(up.m.slice(0, 9)).toEqual([-1, 0, 0, 0, 0, -1, 0, -1, 0]);
+  expect(errors).toEqual([]);
+});
+
+test("an excavator bucket dropped by a digger bucket holder's knuckles hangs on them, upright, and swings there", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  await editor(page, `e.paste("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3315.dat\\n", null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  const [holder] = await parts(page);
+  // Its knuckles' axis: along X, through the middle of its plate, 56 out from its middle along -Z.
+  const pivot = [holder.m[9], holder.m[10] + 4, holder.m[11] - 56];
+  const at = await onScreen(page, [pivot[0] + 8, pivot[1] - 4, pivot[2]]);
+  await editor(page, `e.addPartAt("3433.dat", 1, ${at.clientX}, ${at.clientY})`);
+  const [, bucket] = await parts(page);
+  // Turned a quarter turn about Y, its hinge (along its Z) on the knuckles (along X), its scoop beyond them.
+  expect(bucket.m).toEqual([0, 0, 1, 0, 1, 0, -1, 0, 0, holder.m[9], holder.m[10] - 10, holder.m[11] - 80]);
+  const joints = () => editor(page, `e.jointProperties()`) as Promise<{ name: string; value: number }[] | null>;
+  expect((await joints())?.map((j) => [j.name, j.value])).toEqual([["Swivel", 0]]);
+  await editor(page, `e.setJoint(45, 0)`);
+  expect(Math.abs((await joints())![0].value)).toBe(45);
+  expect(errors).toEqual([]);
+});
+
+test("a female hinge plate dropped by a digger bucket holder upside down stays the right way up, joined to it", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await editor(page, `(e.selectAll(), e.deleteSelection())`);
+  // The holder turned over about its length: its knuckles (0, 4, -56) at (0, -4, 56) from its origin.
+  await editor(page, `e.paste("1 4 0 0 0 1 0 0 0 -1 0 0 0 -1 3315.dat\\n", null)`);
+  await editor(page, `e.viewer.frameModel()`);
+  const [holder] = await parts(page);
+  const pivot = [holder.m[9], holder.m[10] - 4, holder.m[11] + 56];
+  const at = await onScreen(page, [pivot[0] + 8, pivot[1] - 4, pivot[2]]);
+  // (Stud snapping off: on, pointing at the holder's underside, turned up, puts her onto it upside down.)
+  await editor(page, `(e.grid.studs = false, e.addPartAt("3597.dat", 1, ${at.clientX}, ${at.clientY}))`);
+  const [, female] = await parts(page);
+  // The way up she was dropped, her knuckles (0, -4, -24) on its.
+  expect(female.m.slice(0, 9)).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  expect([female.m[9], female.m[10] - 4, female.m[11] - 24]).toEqual(pivot);
+  const joints = () => editor(page, `e.jointProperties()`) as Promise<{ name: string; value: number; min: number; max: number }[] | null>;
+  expect((await joints())?.map((j) => [j.name, j.value, j.min, j.max])).toEqual([["Swivel", 0, -150, 0]]);
+  expect(errors).toEqual([]);
+});

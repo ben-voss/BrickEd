@@ -37,10 +37,15 @@ A port's kinds are those of `ports.ts`: `clip`, `bar`, and `pinHole`,
 by hand is a `swivelPin` on one part and a `swivelHole` on the other (`at` a
 point on its axis, `along` it, and `x`, the way that is the same for the two
 when the joint is at 0; on the hole, `rest`, the angle a part put on it goes
-in at, if not 0): an articulated hinge plate's knuckles (3639 in 3640), a
-swivel plate's top on its base (2430 on 2429: in line at its rest, -90, as
-its shortcut has them, 0 at right angles). A shortcut made of both pieces has
-them as its own joint, not to join others.
+in at, if not 0, and `range`, how far it goes, if not a quarter turn either
+way): an articulated hinge plate's knuckles (3639 in 3640), a digger
+bucket holder's knuckles (3315, and the excavator arm 3314's tip) on the
+female ones of a hinge plate (3597: in line at 0, folding up only, to 150°
+where their studs meet) and of the excavator buckets with them (784, 2347,
+3433), a swivel plate's top on its base (2430 on 2429: in line
+at its rest, -90, as its shortcut has them, 0 at right angles). A part goes on either way up (a
+hole has a second socket, turned over, its range turned round with it). A
+shortcut made of both pieces has them as its own joint, not to join others.
 
 ## minifig.json
 

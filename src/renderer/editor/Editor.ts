@@ -245,6 +245,8 @@ const JOINT_SAMPLES = 72;
 const JOINT_STEP = 15;
 /** How near (LDU) a part's connector must come to one it fits, or the pointer to that one, for joint snapping. */
 const JOINT_REACH = 24;
+/** Joints whose sockets come in pairs, either way up (a click hinge's fork, a swivel's hole): one place, and a part goes on as it was. */
+const EITHER_WAY_UP: ReadonlySet<string> = new Set(["clickHinge", "swivel"]);
 /**
  * How far from the pointer a joint of the part under it may be, for a part
  * dropped or dragged onto it (legs dropped on a torso's chest go on its
@@ -3709,11 +3711,11 @@ export class Editor {
         used.add(`${l.peg.node}:${l.peg.connector}`);
       }
     }
-    // (A click hinge's fork's sockets either way up are one: one taken, both are. Not a pin's halves, which are both at its middle.)
+    // (A hinge's sockets either way up are one: one taken, both are. Not a pin's halves, which are both at its middle.)
     for (const key of [...used]) {
       const [i, k] = key.split(":").map(Number);
       const c = graph.nodes[i].connectors[k];
-      if (c.kind !== "clickHinge") continue;
+      if (!EITHER_WAY_UP.has(c.kind)) continue;
       graph.nodes[i].connectors.forEach((o, j) => {
         const at = Math.hypot(o.m[9] - c.m[9], o.m[10] - c.m[10], o.m[11] - c.m[11]);
         if (j !== k && o.kind === c.kind && o.role === c.role && at <= MEET) used.add(`${i}:${j}`);
@@ -3763,10 +3765,12 @@ export class Editor {
         const own = dist(origin(a.m), origin(b.m));
         const d = Math.min(own, near ? dist(near, origin(b.m)) : Infinity);
         const first = id === over && !!near && dist(near, origin(b.m)) <= OVER_REACH;
-        // (How far it would tip over to join: its axis's angle to theirs, as 1 - cos; a click hinge's, whose axis lies
-        // across it, its Z's, up it: so it goes onto a fork's socket either way up by the one that keeps it as it was.)
-        const k = a.kind === "clickHinge" ? 2 : 1;
-        const tilt = 1 - (a.m[k] * b.m[k] + a.m[3 + k] * b.m[3 + k] + a.m[6 + k] * b.m[6 + k]);
+        // (How far it would tip over to join: its axis's angle to theirs, as 1 - cos; a hinge's, with a socket either way
+        // up, how far its up (-Y) would turn, the turn taking its frame to theirs (theirs times its inverse): so it goes
+        // on by the one that keeps it the way up it was, whichever way its axis lies.)
+        const tilt = EITHER_WAY_UP.has(a.kind)
+          ? 1 - (b.m[3] * a.m[3] + b.m[4] * a.m[4] + b.m[5] * a.m[5])
+          : 1 - (a.m[1] * b.m[1] + a.m[4] * b.m[4] + a.m[7] * b.m[7]);
         if (first || d <= JOINT_REACH) pairs.push({ a, b, id, d, own, tilt, first });
       }
     }

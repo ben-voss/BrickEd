@@ -145,6 +145,8 @@ export interface Port {
   clicks?: readonly number[];
   /** A swivel's hole's: the joint's angle when a part is put on it (degrees; 0 if absent). */
   rest?: number;
+  /** A swivel's hole's: how far the joint goes, from one way to the other (degrees; a quarter turn either way if absent). */
+  range?: [number, number];
 }
 
 /** A primitive's name as a type-1 line names it, without its folder ("48\", "p/8/"…), lower case. */
@@ -299,7 +301,12 @@ export function specPorts(specs: readonly PortSpec[], m: readonly number[] = IDE
       for (let i = 0; i <= n; i++) out.push({ kind: "bar", m: portFrame(add(a, scale(y, (length * i) / n)), scale(y, -1)) });
     } else if (s.kind === "clip") out.push({ kind: "clip", m: clipFrame(point(s.at), way(s.along), way(s.opening)) });
     else if (s.kind === "swivelPin" || s.kind === "swivelHole")
-      out.push({ kind: s.kind, m: clipFrame(point(s.at), way(s.along), way(s.x)), ...(s.rest ? { rest: s.rest } : {}) });
+      out.push({
+        kind: s.kind,
+        m: clipFrame(point(s.at), way(s.along), way(s.x)),
+        ...(s.rest ? { rest: s.rest } : {}),
+        ...(s.kind === "swivelHole" && s.range ? { range: [s.range[0], s.range[1]] as [number, number] } : {}),
+      });
     else out.push({ kind: s.kind, m: portFrame(point(s.at), scale(way(s.along), -1)) });
   }
   return out;
@@ -860,7 +867,7 @@ export function uniquePorts(ports: readonly Port[]): Port[] {
 }
 
 /** Numbers per port in PartGeometryData.ports. */
-const PACKED = 14;
+const PACKED = 16;
 
 /** A fork's clicks as a number: 1 + twice its set's place in CLICK_SETS, plus 1 if turned round; 0, none. */
 function clicksCode(clicks: readonly number[] | undefined): number {
@@ -878,13 +885,19 @@ function clicksOfCode(code: number): readonly number[] {
   return code % 2 === 1 ? set : turnedClicks(set);
 }
 
-/** Ports packed as PartGeometryData.ports: PACKED numbers each, the kind's code (PORT_CODES), the transform, then its reach (a hinge fork's: its clicks, clicksCode; a swivel hole's: its rest). */
+/**
+ * Ports packed as PartGeometryData.ports: PACKED numbers each, the kind's
+ * code (PORT_CODES), the transform, then its reach (a hinge fork's: its
+ * clicks, clicksCode; a swivel hole's: its rest), then a swivel hole's range
+ * (both 0: none given).
+ */
 export function packPorts(ports: readonly Port[]): Float32Array {
   const out = new Float32Array(ports.length * PACKED);
   ports.forEach((p, i) => {
     out[i * PACKED] = PORT_CODES.indexOf(p.kind);
     out.set(p.m, i * PACKED + 1);
     out[i * PACKED + 13] = p.kind === "hingeFork" ? clicksCode(p.clicks) : p.kind === "swivelHole" ? (p.rest ?? 0) : (p.reach ?? 0);
+    if (p.range) out.set(p.range, i * PACKED + 14);
   });
   return out;
 }
@@ -895,11 +908,10 @@ export function unpackPorts(data: ArrayLike<number>): Port[] {
   for (let i = 0; i + PACKED <= data.length; i += PACKED) {
     const kind = PORT_CODES[data[i]];
     const last = data[i + 13];
+    const range = data[i + 14] !== 0 || data[i + 15] !== 0 ? { range: [data[i + 14], data[i + 15]] as [number, number] } : {};
     const more =
       kind === "swivelHole"
-        ? last !== 0
-          ? { rest: last }
-          : {}
+        ? { ...(last !== 0 ? { rest: last } : {}), ...range }
         : last > 0
           ? kind === "hingeFork"
             ? { clicks: clicksOfCode(last) }
