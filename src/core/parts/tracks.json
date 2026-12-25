@@ -479,6 +479,24 @@
         "contact": 62,
         "radius": 22
       }
+    },
+    "579c03.dat": {
+      "name": "4.5V Train Motor",
+      "rpm": 250,
+      "wheels": {
+        "axles": [-60, 60],
+        "contact": 102.7,
+        "radius": 20
+      }
+    },
+    "579p01c03.dat": {
+      "name": "4.5V Train Motor",
+      "rpm": 250,
+      "wheels": {
+        "axles": [-60, 60],
+        "contact": 102.7,
+        "radius": 20
+      }
     }
   },
   "bogies": {
@@ -508,6 +526,188 @@
       "wheels": {
         "axles": [0, 0],
         "contact": 55
+      }
+    },
+    "270c01.dat": {
+      "name": "Train Base 6 x 12 with Wheels",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 62
+      }
+    },
+    "270c02.dat": {
+      "name": "Train Base 6 x 12 with Wheels",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 62
+      }
+    },
+    "736c01.dat": {
+      "name": "Train Base 6 x 16 with Wheels",
+      "wheels": {
+        "axles": [-100, 100],
+        "contact": 62
+      }
+    },
+    "736c02.dat": {
+      "name": "Train Base 6 x 16 with Wheels",
+      "wheels": {
+        "axles": [-100, 100],
+        "contact": 62
+      }
+    },
+    "3443ac01.dat": {
+      "name": "Train Battery Box Car",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 155
+      }
+    },
+    "3443ac02.dat": {
+      "name": "Train Battery Box Car",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 155
+      }
+    },
+    "3443ac03.dat": {
+      "name": "Train Battery Box Car",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 155
+      }
+    },
+    "3443ac04.dat": {
+      "name": "Train Battery Box Car",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 155
+      }
+    },
+    "3443bc01.dat": {
+      "name": "Train Battery Box Car",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 155
+      }
+    },
+    "3443bc01d01.dat": {
+      "name": "Train Battery Box Car",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 155
+      }
+    },
+    "3443bc02.dat": {
+      "name": "Train Battery Box Car",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 155
+      }
+    },
+    "3443bc02d01.dat": {
+      "name": "Train Battery Box Car",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 155
+      }
+    },
+    "3443bc03.dat": {
+      "name": "Train Battery Box Car",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 155
+      }
+    },
+    "3443bc04.dat": {
+      "name": "Train Battery Box Car",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 155
+      }
+    },
+    "3443bc05.dat": {
+      "name": "Train Battery Box Car",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 155
+      }
+    },
+    "3443bc05d01.dat": {
+      "name": "Train Battery Box Car",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 155
+      }
+    },
+    "3443bc06.dat": {
+      "name": "Train Battery Box Car",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 155
+      }
+    },
+    "3443bc06d01.dat": {
+      "name": "Train Battery Box Car",
+      "wheels": {
+        "axles": [-70, 70],
+        "contact": 155
+      }
+    },
+    "4180c01.dat": {
+      "name": "Brick 2 x 4 with Train Wheels Large",
+      "wheels": {
+        "axles": [0, 0],
+        "contact": 39
+      }
+    },
+    "4180c02.dat": {
+      "name": "Brick 2 x 4 with Train Wheels Small",
+      "wheels": {
+        "axles": [0, 0],
+        "contact": 31
+      }
+    },
+    "u9582ac01.dat": {
+      "name": "Train Sliding Wheel Block",
+      "wheels": {
+        "axles": [76, 76],
+        "contact": 28.9
+      }
+    },
+    "u9582bc01.dat": {
+      "name": "Train Sliding Wheel Block",
+      "wheels": {
+        "axles": [76, 76],
+        "contact": 30.9
+      }
+    },
+    "57877c01.dat": {
+      "name": "Train Wheels on Steel Axle",
+      "wheels": {
+        "axles": [0, 0],
+        "contact": 20.9
+      }
+    },
+    "70720c01.dat": {
+      "name": "Train Wheels on Steel Axle",
+      "wheels": {
+        "axles": [0, 0],
+        "contact": 20.9
+      }
+    },
+    "u9550c01.dat": {
+      "name": "Train Wheels Spoked on Steel Axle",
+      "wheels": {
+        "axles": [0, 0],
+        "contact": 20
+      }
+    },
+    "243c02.dat": {
+      "name": "Train Wheels Spoked on Steel Axle",
+      "wheels": {
+        "axles": [0, 0],
+        "contact": 20
       }
     }
   }

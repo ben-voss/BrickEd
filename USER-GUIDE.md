@@ -325,7 +325,7 @@ Select any part of a minifigure, and **Properties › Pose** puts the whole figu
 - **Gears** that mesh turn each other, the right way and at their ratio, as do worms. Turn a gear (from Properties) and the gears it meshes with turn, with their axles. An axle with a gear on it, held in nothing, spins on its own line.
 - **Motors:** select one, and **Properties** has its **Speed** (rpm; negative turns the other way). **Run** runs every motor, each at its speed, turning the axle in it and what that holds. **Stop** puts back what they turned. Speeds aren't saved with the model.
 - **Track** pieces snap together end to end.
-- **Train motors** dragged over a track go onto it. Running, or turning its wheels from Properties, moves the train along the track at its speed, and stops at the track's end.
+- **Train motors**, bogies, train bases with wheels and wheels on an axle go onto a track when dragged over it or dropped on it, their wheels on the rails. A wagon dragged by itself goes on by its bogies. Running, or turning its wheels from Properties, moves the train along the track at its speed, and stops at the track's end.
 - **Wagons:** buffer beams meet magnet to magnet, and a train takes its wagons, what stands on them and their bogies. Round a curve, a wagon follows the track on its bogies, and its couplings turn on their pins. A buffer beam's coupling turns from Properties.
 
 Running motors is a preview: Stop leaves the model as it was.

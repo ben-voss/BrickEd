@@ -160,6 +160,36 @@ test("a train motor dragged over a track goes onto it, along it", async ({ page 
   expect(errors).toEqual([]);
 });
 
+test("a bogie dropped on a track goes onto it, along it, its wheels on the rails", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const [track] = await model(page, ["1 7 0 -8 0 0 0 1 0 1 0 -1 0 0 74746.dat"]);
+  const over = await onScreen(page, placedAt(track.m, [40, -16, 0]));
+  await editor(page, `e.addPartAt("2878c01.dat", 4, ${over.clientX}, ${over.clientY})`);
+  const [, bogie] = await parts(page);
+  // Its wheels' contact (54.5) on the rails' tops (16 above the track's origin); its axle across the track (Z along it).
+  expect(bogie.m[10]).toBeCloseTo(track.m[10] - 16 - 54.5, 1);
+  expect(Math.abs(bogie.m[8])).toBeCloseTo(1, 2);
+  expect(bogie.m[9]).toBeCloseTo(track.m[9], 1);
+  expect(errors).toEqual([]);
+});
+
+test("a train base dragged over a track goes onto it, along it", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  // A straight along Z; a 6 x 12 base with wheels beside it, across it, on the ground.
+  const [track, base] = await model(page, ["1 7 0 -8 0 0 0 1 0 1 0 -1 0 0 74746.dat", "1 4 260 -70 0 0 0 1 0 1 0 -1 0 0 270c01.dat"]);
+  await editor(page, `e.select([${base.id}])`);
+  // By its end, not its middle (where the gizmo is).
+  const grab = placedAt(base.m, [20, -4, 120]);
+  const over = placedAt(track.m, [40, -8, 0]);
+  await dragAlong(page, grab, [over[0] + 60, grab[1], over[2] + 40], over);
+  const [, on] = await parts(page);
+  // Its wheels' contact (62) on the rails' tops, its Z along the track.
+  expect(on.m[10]).toBeCloseTo(track.m[10] - 16 - 62, 1);
+  expect(Math.abs(on.m[8])).toBeCloseTo(1, 2);
+  expect(on.m[9]).toBeCloseTo(track.m[9], 1);
+  expect(errors).toEqual([]);
+});
+
 test("a train's wheels turned take its wagons: coupled by magnets, with what they stand on, down to their bogies", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   // A 9V motor facing +X with a brick on it and two plates and a buffer beam behind; a second beam coupled to that
