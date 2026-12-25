@@ -5,7 +5,7 @@
 import { LibraryService } from "../../src/main/library/LibraryService";
 import { normaliseName, parseLDraw, type LDrawFile } from "../../src/core/ldraw/parse";
 import { parseLDConfig } from "../../src/core/ldraw/colors";
-import { buildPartGeometry } from "../../src/worker/geometry";
+import { buildPartGeometry, hiResName, lowResName } from "../../src/worker/geometry";
 import { unpackPorts, type Port } from "../../src/core/ldraw/ports";
 import { testLibraryDir } from "../../build/devPaths.ts";
 import { compose, transformPoint } from "../../src/core/ldraw/matrix";
@@ -20,7 +20,7 @@ export async function portsOf(names: string[]): Promise<Map<string, Port[]>> {
   return new Map(names.map((n) => [n, unpackPorts(geometry.get(n)!.ports)]));
 }
 
-/** Library parts' geometry, as the geometry worker builds it. */
+/** Library parts' geometry, as the geometry worker builds it (with a primitive's Fast-Draw and 48-segment versions, as it fetches them). */
 export async function geometriesOf(names: string[]): Promise<Map<string, PartGeometryData>> {
   const s = new LibraryService(testLibraryDir);
   const files = new Map<string, LDrawFile | null>();
@@ -39,6 +39,7 @@ export async function geometriesOf(names: string[]): Promise<Map<string, PartGeo
       }
       files.set(n, f ?? null);
       f?.refs.forEach((x) => files.has(x) || pending.add(x));
+      if (e?.kind === "primitive") for (const alt of [lowResName(n), hiResName(n)]) if (alt && !files.has(alt)) pending.add(alt);
     }
   }
   const colors = parseLDConfig((await s.ldconfig()) ?? "");

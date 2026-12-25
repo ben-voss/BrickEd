@@ -71,7 +71,35 @@ function endMatrix(x: Vector3, y: Vector3, z: Vector3, at: Vector3, r: PieceRang
  * it meets another end to end (the low end of one at the high end of the
  * other), else null.
  */
-export function bendsOf(matrices: readonly Matrix4[], range: PieceRange): (Bent | null)[] {
+export function bendsOf(all: readonly Matrix4[], range: PieceRange): (Bent | null)[] {
+  // Only stretched copies bend: find them cheaply first (most parts, and every
+  // stud, have none), and work on just those.
+  const which: number[] = [];
+  for (let i = 0; i < all.length; i++) if (isStretched(all[i])) which.push(i);
+  const out: (Bent | null)[] = new Array(all.length).fill(null);
+  if (which.length < 2) return out;
+  const bent = bendsOfStretched(
+    which.map((i) => all[i]),
+    range,
+  );
+  which.forEach((i, j) => {
+    const b = bent[j];
+    if (b) out[i] = { ...b, first: which[b.first] };
+  });
+  return out;
+}
+
+/** Whether a copy is stretched along Y (as columnsOf decides), without allocating. */
+function isStretched(m: Matrix4): boolean {
+  const e = m.elements;
+  const lx = Math.hypot(e[0], e[1], e[2]);
+  const ly = Math.hypot(e[4], e[5], e[6]);
+  const lz = Math.hypot(e[8], e[9], e[10]);
+  if (lx < 1e-9 || ly < 1e-9 || lz < 1e-9) return false;
+  return Math.abs(ly / lx - 1) > 1e-3 || Math.abs(ly / lz - 1) > 1e-3;
+}
+
+function bendsOfStretched(matrices: readonly Matrix4[], range: PieceRange): (Bent | null)[] {
   const n = matrices.length;
   const cols = matrices.map(columnsOf);
   const lo = matrices.map((m) => new Vector3(range.cx, range.lo, range.cz).applyMatrix4(m));

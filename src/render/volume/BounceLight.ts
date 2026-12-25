@@ -63,7 +63,17 @@ import {
   type WebGLRenderer,
 } from "three";
 import { SH_IRRADIANCE_GLSL } from "../studioLight";
-import { CONES, CONE_WIDTH_GLSL, PROBE_SKY_GLSL, coneDirections, probeUniforms, type SkyProbes } from "./SkyProbes";
+import {
+  CONES,
+  CONE_WIDTH_GLSL,
+  PROBE_SKY_GLSL,
+  coneDirections,
+  nearBox,
+  probeUniforms,
+  scissorTo,
+  type IndexBox,
+  type SkyProbes,
+} from "./SkyProbes";
 
 /** Steps each cone takes at most. */
 const STEPS = 48;
@@ -279,12 +289,15 @@ export class BounceLight {
   }
 
   /** Lights the cells and gathers at the probes for `light`, now. `wait`: block until the GPU is done (for timing). */
-  update(renderer: WebGLRenderer, light: BounceLighting, wait = false) {
+  update(renderer: WebGLRenderer, light: BounceLighting, wait = false, near: { lo: number[]; hi: number[] } | null = null) {
     const t0 = performance.now();
     this.job = null;
     this.blended = SPREAD_FRAMES;
     this.setLighting(light);
-    for (const s of this.steps(this.radiance, this.current)) this.draw(renderer, s);
+    const v = this.probes.view.volume;
+    const cells = near && nearBox(near, v.origin, v.cell, v.dims);
+    const probes = near && cells && nearBox(near, this.origin.toArray(), this.step.toArray(), this.dims);
+    for (const s of this.steps(this.radiance, this.current, cells && probes ? { cells, probes } : null)) this.draw(renderer, s);
     if (wait) renderer.readRenderTargetPixels(this.current.gathered, 0, 0, 1, 1, new Uint16Array(4));
     this.ms = performance.now() - t0;
   }
@@ -343,18 +356,27 @@ export class BounceLight {
     }
   }
 
-  /** The draws that fill `radiance` then `into`: light the cells layer by layer, their mipmaps, then gather layer by layer. */
-  private steps(radiance: WebGL3DRenderTarget, into: Sides): Step[] {
+  /**
+   * The draws that fill `radiance` then `into`: light the cells layer by layer, their mipmaps,
+   * then gather layer by layer. Only the cells and probes in `only`, if given (the rest as they
+   * were: see SkyProbes.update).
+   */
+  private steps(radiance: WebGL3DRenderTarget, into: Sides, only: { cells: IndexBox; probes: IndexBox } | null = null): Step[] {
     const steps: Step[] = [];
     const [nx, ny] = this.probes.view.volume.dims;
-    for (let z = 0; z < radiance.depth; z++)
+    // (Each draw sets its target's scissor: the targets are shared by the steps of a spread working-out.)
+    const [z0, z1] = scissorTo(radiance, only?.cells ?? null);
+    radiance.scissorTest = false;
+    for (let z = z0; z <= z1; z++)
       steps.push({
         cost: nx * ny * CELL_COST,
         run: (r) => {
           this.quad.material = this.inject;
           this.inject.uniforms.uLayer.value = z;
+          scissorTo(radiance, only?.cells ?? null);
           r.setRenderTarget(radiance, z);
           r.render(this.quad, this.camera);
+          radiance.scissorTest = false;
         },
       });
     steps.push({
@@ -372,7 +394,9 @@ export class BounceLight {
     const [px, py] = this.dims;
     const passes = into.second ? [into.gathered, into.second] : [into.gathered];
     passes.forEach((target, half) => {
-      for (let z = 0; z < target.depth; z++)
+      const [g0, g1] = scissorTo(target, only?.probes ?? null);
+      target.scissorTest = false;
+      for (let z = g0; z <= g1; z++)
         steps.push({
           cost: px * py,
           run: (r) => {
@@ -381,8 +405,10 @@ export class BounceLight {
             u.tRadiance.value = radiance.texture;
             u.uHalf.value = half;
             u.uLayer.value = z;
+            scissorTo(target, only?.probes ?? null);
             r.setRenderTarget(target, z);
             r.render(this.quad, this.camera);
+            target.scissorTest = false;
           },
         });
     });

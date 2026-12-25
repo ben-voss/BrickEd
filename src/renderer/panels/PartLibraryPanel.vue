@@ -11,10 +11,12 @@ import { useEditorStore } from "../stores/editor";
 import { PART_DRAG_TYPE, preparePartDrag, setPartDragImage } from "../dnd";
 import { useSetting } from "../settings";
 import { categoryTree } from "../partCategories";
+import { searchParts } from "../partSearch";
 import { openContextMenu } from "../contextMenu";
 import PartThumb from "../components/PartThumb.vue";
 import CategorySelect, { type CategoryOption } from "../components/CategorySelect.vue";
 import { AlignLeft, ArchiveX, ArrowRightLeft, LayoutGrid, List, ShieldAlert } from "lucide-vue-next";
+import { stableComputed } from "../stable";
 
 /**
  * Part library: pick a category or search
@@ -51,16 +53,41 @@ function setView(v: View) {
 /** The categories, with the groups big ones are split into (partCategories.ts). */
 const tree = computed(() => categoryTree(library.index));
 /** The category dropdown's entries: all, then each category followed by its groups. */
-const categoryOptions = computed((): CategoryOption[] => [
-  { value: ALL, label: ALL, group: false },
-  ...tree.value.tree.flatMap((c) => [
-    { value: c.value, label: c.name, group: false },
-    ...c.groups.map((g) => ({ value: g.value, label: `${c.name} – ${g.name}`, group: true })),
-  ]),
-]);
+/** Whether the toggles show a part: unofficial, obsolete and substitute parts only when theirs is on. */
+function listed(p: PartInfo): boolean {
+  if (!showUnofficial.value && p.iU) return false;
+  // A moved part is marked obsolete too: the Substitutes toggle is the one for it.
+  if (library.substitutes.entries.has(p)) return showSubstitutes.value;
+  return showObsolete.value || !(p.iO || p.d.startsWith("~"));
+}
+
+/** How many parts the toggles show in each category and group ("Brick", "Brick/Modified"). */
+const listedCounts = computed(() => {
+  const counts = new Map<string, number>();
+  const add = (k: string) => counts.set(k, (counts.get(k) ?? 0) + 1);
+  for (const [c, list] of Object.entries(library.index))
+    for (const p of list) {
+      if (!listed(p)) continue;
+      add(c);
+      const g = tree.value.groupOf.get(p);
+      if (g) add(`${c}/${g}`);
+    }
+  return counts;
+});
+
+/** The category dropdown's entries: all, then each category followed by its groups; not those the toggles leave empty (but the one chosen). */
+const categoryOptions = computed((): CategoryOption[] => {
+  const shows = (v: string) => (listedCounts.value.get(v) ?? 0) > 0 || v === category.value;
+  return [
+    { value: ALL, label: ALL, group: false },
+    ...tree.value.tree.flatMap((c) => [
+      ...(shows(c.value) ? [{ value: c.value, label: c.name, group: false }] : []),
+      ...c.groups.filter((g) => shows(g.value)).map((g) => ({ value: g.value, label: `${c.name} – ${g.name}`, group: true })),
+    ]),
+  ];
+});
 
 const results = computed(() => {
-  const q = search.value.trim().toLowerCase();
   // "Brick", or one of its groups: "Brick/Modified".
   const slash = category.value.indexOf("/");
   const [name, group] = slash === -1 ? [category.value, null] : [category.value.slice(0, slash), category.value.slice(slash + 1)];
@@ -69,16 +96,11 @@ const results = computed(() => {
   for (const list of lists) {
     for (const p of list) {
       if (group && tree.value.groupOf.get(p) !== group) continue;
-      if (!showUnofficial.value && p.iU) continue;
-      // A moved part is marked obsolete too: the Substitutes toggle is the one for it.
-      if (library.substitutes.entries.has(p)) {
-        if (!showSubstitutes.value) continue;
-      } else if (!showObsolete.value && (p.iO || p.d.startsWith("~"))) continue;
-      if (q && !p.f.toLowerCase().includes(q) && !p.d.toLowerCase().includes(q)) continue;
-      out.push(p);
+      if (listed(p)) out.push(p);
     }
   }
-  return out;
+  // Any of the search's words, the parts with most of them first (partSearch.ts).
+  return searchParts(out, search.value);
 });
 
 const fileOf = (p: PartInfo) => (/\.dat$/i.test(p.f) ? p.f : `${p.f}.dat`);
@@ -98,8 +120,9 @@ const shown = computed(() => {
 
 const list = ref<HTMLElement>();
 
-// A new category starts at the top.
+// A new category starts at the top, its search cleared.
 watch(category, () => {
+  search.value = "";
   if (list.value) list.value.scrollTop = 0;
 });
 
@@ -150,7 +173,7 @@ const categoryOf = computed(() => {
 });
 
 /** How many copies of each part (lower-case file name) the open model has, every copy counted. */
-const inModel = computed(() => {
+const inModel = stableComputed(() => {
   void store.rev;
   const m = new Map<string, number>();
   for (const e of store.editor?.partsList("model") ?? []) m.set(e.part.toLowerCase(), (m.get(e.part.toLowerCase()) ?? 0) + e.count);
@@ -257,7 +280,12 @@ function addToView(p: PartInfo) {
         </button>
       </div>
       <div class="row">
-        <input v-model="search" type="search" placeholder="Search parts" title="Search by part number or name" />
+        <input
+          v-model="search"
+          type="search"
+          placeholder="Search parts"
+          title="Search by part number or name: any of the words, the parts with most of them first"
+        />
         <div class="segmented views" role="radiogroup" aria-label="How parts are shown">
           <button
             v-for="v in VIEWS"

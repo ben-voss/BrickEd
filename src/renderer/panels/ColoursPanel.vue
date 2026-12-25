@@ -11,6 +11,7 @@ import { useLibraryStore } from "../stores/library";
 import { useEditorStore } from "../stores/editor";
 import { colorLabel, colorName, cssColor } from "../colors";
 import { openContextMenu } from "../contextMenu";
+import { stableComputed } from "../stable";
 
 /**
  * LDConfig colours grouped by finish (after bricked's ColorBrowserPanel),
@@ -48,7 +49,7 @@ const groups = computed(() => {
 });
 
 /** The colours of the model's parts (every copy, as drawn), most used first. */
-const inModel = computed(() => {
+const inModel = stableComputed(() => {
   void store.rev;
   const counts = new Map<number, number>();
   for (const e of store.editor?.partsList("model") ?? []) counts.set(e.color, (counts.get(e.color) ?? 0) + e.count);

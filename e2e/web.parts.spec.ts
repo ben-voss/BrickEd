@@ -293,3 +293,39 @@ test("a part dragged from the panel shows only the part: its picture, not its ro
   expect(await image.jsonValue()).toBe(96);
   expect(errors).toEqual([]);
 });
+
+test("the category dropdown leaves out categories the toggles leave empty; a new category clears the search; any of its words finds a part", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  const library = page.locator(".library");
+  const select = library.getByRole("combobox", { name: "Category" });
+  const options = async () => {
+    await select.click();
+    const all = await page.getByRole("listbox", { name: "Category" }).getByRole("option").allTextContents();
+    await page.keyboard.press("Escape");
+    return all.map((o) => o.trim());
+  };
+  // Moved parts are substitutes, hidden: no Moved category, until they are shown.
+  expect(await options()).not.toContain("Moved");
+  await library.getByRole("button", { name: "Substitutes" }).click();
+  expect(await options()).toContain("Moved");
+  await library.getByRole("button", { name: "Substitutes" }).click();
+
+  // "up down" among the plain brackets: the Up ones and the Down ones.
+  await library.getByRole("radio", { name: "Text" }).click();
+  await chooseCategory(page, "Bracket/Plain");
+  const search = library.getByPlaceholder("Search parts");
+  await search.fill("up down");
+  const descs = library.locator(".results .desc");
+  await expect(descs.first()).toBeVisible();
+  const found = await descs.allTextContents();
+  expect(found.some((d) => /\bUp\b/.test(d))).toBe(true);
+  expect(found.some((d) => /\bDown\b/.test(d))).toBe(true);
+  expect(found.every((d) => /up|down/i.test(d))).toBe(true);
+
+  // Another category: the search is cleared.
+  await chooseCategory(page, "Plate");
+  await expect(search).toHaveValue("");
+  expect(errors).toEqual([]);
+});

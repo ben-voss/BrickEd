@@ -199,6 +199,10 @@ const MAX_IMAGE_SIDE = 8192;
 const MAX_IMAGE_PIXELS = 36e6;
 /** Frames an exported picture is drawn for, so its reflections settle (see ModelView's SETTLE_FRAMES). */
 const IMAGE_SETTLE_FRAMES = 40;
+/** How long replaced probes and bounced light are kept, so their shaders are reused (see retire). */
+const RETIRE_MS = 3000;
+/** How long after the last edit all the sky probes are traced again (see probesNear). */
+const PROBE_SETTLE_MS = 400;
 /** How long changes must pause before the sky occlusion is drawn again, ms. */
 const SKY_SETTLE = 150;
 /** While the sky turns with the view: the rough sky is drawn at most this often (ms), and in at most a quarter of the time. */
@@ -344,6 +348,16 @@ export class Viewer {
   /** The sky probes (see SkyProbes), traced again when the volume changes. */
   private probes: SkyProbes | null = null;
   private probesDirty = true;
+  /**
+   * Where the model changed since the probes were last traced (model space):
+   * the next frame traces the probes near it (SkyProbes.near), and all of them
+   * once the edits stop for PROBE_SETTLE_MS (probesSettleAt, 0 for none due).
+   * Tracing them all takes tens of milliseconds on a big model: at every step
+   * of a drag or a held arrow key, that is what makes it slow.
+   */
+  private probesNear: { lo: number[]; hi: number[] } | null = null;
+  private probesSettleAt = 0;
+  private probesTimer: ReturnType<typeof setTimeout> | null = null;
   /** The sky's light by the height of a normal (see skyIrradianceTable), worked out once. */
   private readonly skyTable = skyIrradianceTable(skyRadiance);
   /** The model's part batches and stud batches. */
@@ -390,6 +404,10 @@ export class Viewer {
   private bloom = true;
   private colorVariation = 1;
   private readonly focusPoint = new Vector3();
+  /** Whether the focus is where the user put it (a click, centring): else it follows the model's centre. */
+  private focusPicked = false;
+  /** The model's bounding sphere the light, shadows, ground and reflections were last fitted to (see fitScene); empty: none yet. */
+  private readonly fitted = new Sphere();
   private readonly lastHit = new Vector3();
   private environments!: Record<RenderStyle, Texture>;
   /** Handed to every PartBatch; its materials follow the current style. */
@@ -852,6 +870,8 @@ export class Viewer {
     settle = true,
   ) {
     const r = this.renderer;
+    // A picture has all the probes up to date, not just those near the last edit.
+    if (this.probesSettleAt > 0) this.probesDirty = true;
     const ratio = r.getPixelRatio();
     const size = r.getSize(new Vector2());
     const bg = this.scene.background as Color;
@@ -981,19 +1001,60 @@ export class Viewer {
    * only), in this frame: there is no settling afterwards. Whether sky
    * occlusion is on.
    */
+  /**
+   * Probes and bounced light replaced (the volume was made anew), disposed a
+   * moment later: their shaders stay compiled until the new ones (the same
+   * code) have been drawn with, so three reuses the programs rather than
+   * compiling them again.
+   */
+  private retired: { item: { dispose(): void }; at: number }[] = [];
+
+  private retire(item: { dispose(): void }) {
+    this.retired.push({ item, at: performance.now() + RETIRE_MS });
+  }
+
+  private disposeRetired(all = false) {
+    const now = performance.now();
+    this.retired = this.retired.filter((r) => {
+      if (!all && r.at > now) return true;
+      r.item.dispose();
+      return false;
+    });
+  }
+
+  /** The volume changed in model-space box `lo`..`hi`: the probes near it now, the rest later (see probesNear). */
+  private probesChanged(box: { lo: number[]; hi: number[] }) {
+    const n = this.probesNear;
+    this.probesNear = n ? { lo: n.lo.map((v, a) => Math.min(v, box.lo[a])), hi: n.hi.map((v, a) => Math.max(v, box.hi[a])) } : box;
+    this.probesSettleAt = performance.now() + PROBE_SETTLE_MS;
+    if (this.probesTimer !== null) clearTimeout(this.probesTimer);
+    this.probesTimer = setTimeout(() => {
+      this.probesTimer = null;
+      this.invalidate();
+    }, PROBE_SETTLE_MS + 10);
+  }
+
   /** `lead`: the bounced light may follow this view's light (see updateBounce). */
   private updateProbes(lead = true): boolean {
+    if (this.retired.length) this.disposeRetired();
     if (this.style !== "realistic" || !this.skyShading) return false;
     const view = this.volume?.view;
     if (!view) return false;
     if (this.probes?.view !== view) {
-      this.probes?.dispose();
+      if (this.probes) this.retire(this.probes);
       this.probes = new SkyProbes(this.renderer, view);
       this.probesDirty = true;
     }
+    if (!this.probesDirty && this.probesSettleAt > 0 && performance.now() >= this.probesSettleAt) this.probesDirty = true;
     if (this.probesDirty) {
       this.probes.update(this.renderer, this.probeWait);
       this.probesDirty = false;
+      this.probesNear = null;
+      this.probesSettleAt = 0;
+    } else if (this.probesNear) {
+      this.probes.update(this.renderer, this.probeWait, this.probesNear);
+      this.probesNear = null;
+      if (!this.probes.lastNear) this.probesSettleAt = 0;
     }
     this.modelRoot.updateMatrixWorld();
     this.probes.bind(this.modelRoot.matrixWorld, this.skyUp);
@@ -1022,7 +1083,7 @@ export class Viewer {
     if (!this.bounceOn) return;
     const coarse = this.bounceUpdates === "coarse";
     if (this.bounce?.light.probes !== probes || this.bounce.light.coarse !== coarse) {
-      this.bounce?.light.dispose();
+      if (this.bounce) this.retire(this.bounce.light);
       this.bounce = { light: new BounceLight(this.renderer, probes, coarse), key: "", pending: "", traced: -1 };
     }
     if (!lead && this.bounce?.light.probes === probes && this.bounce.traced >= 0) {
@@ -1043,8 +1104,10 @@ export class Viewer {
       .join(",");
     const b = this.bounce;
     if (b.traced !== probes.traced || (key !== b.key && this.bounceUpdates !== "spread")) {
-      // The model changed (or it is worked out whole): now.
-      b.light.update(this.renderer, lighting, this.probeWait);
+      // The model changed (or it is worked out whole): now. Only near the change, if that is all
+      // that changed since (the probes were traced just there: the rest follows when they all are).
+      const near = b.traced === probes.traced - 1 && key === b.key ? probes.lastNear : null;
+      b.light.update(this.renderer, lighting, this.probeWait, near);
       b.key = key;
       b.traced = probes.traced;
     } else if (key !== b.key && !b.light.spreading) {
@@ -1609,6 +1672,7 @@ export class Viewer {
     this.setSelection(this.selectedKeys);
     this.scheduleTieLevels();
     this.applyGround();
+    this.fitScene();
     this.updateVolume(changes);
     if (this.volumeShown) for (const b of this.modelBatches) b.group.visible = false;
     this.resetHistory();
@@ -1640,7 +1704,7 @@ export class Viewer {
    */
   private updateVolume(changes: Map<string, Placement[]>) {
     const t0 = performance.now();
-    if (!this.volume || this.volume.view.volume.overflowed) this.rebuildVolume();
+    if (!this.volume || this.volume.view.volume.overflowed) this.rebuildVolume(!!this.volume);
     else {
       const { view, stamped } = this.volume;
       const v = view.volume;
@@ -1665,8 +1729,11 @@ export class Viewer {
           stamped.delete(key);
         }
       }
-      if (v.overflowed) this.rebuildVolume();
-      else if (view.update()) this.probesDirty = true;
+      if (v.overflowed) this.rebuildVolume(true);
+      else {
+        const changed = view.update(this.renderer);
+        if (changed) this.probesChanged(changed);
+      }
     }
     this.volumeMs = performance.now() - t0;
   }
@@ -1683,8 +1750,14 @@ export class Viewer {
     return out;
   }
 
-  /** A new volume around the model, every copy stamped in. */
-  private rebuildVolume() {
+  /**
+   * A new volume around the model, every copy stamped in. `grow`: the model
+   * outgrew the last one (a part moved or added past its edge), so leave a
+   * quarter of the model's size spare (a tenth of its largest, at least) on
+   * each side it passed, or dragging a part
+   * outwards would make a new volume (and new probes) at every step.
+   */
+  private rebuildVolume(grow = false) {
     const old = this.volume;
     if (old) {
       old.view.mesh.removeFromParent();
@@ -1693,6 +1766,18 @@ export class Viewer {
     this.volume = null;
     const box = this.localBounds(this.batches);
     if (box.isEmpty()) return;
+    if (grow && old) {
+      const size = box.getSize(new Vector3());
+      const most = Math.max(size.x, size.y, size.z);
+      const was = old.view.volume;
+      for (let a = 0; a < 3; a++) {
+        const room = Math.max(0.25 * size.getComponent(a), 0.1 * most);
+        const lo = was.origin[a];
+        const hi = lo + was.dims[a] * was.cell[a];
+        if (box.min.getComponent(a) < lo) box.min.setComponent(a, box.min.getComponent(a) - room);
+        if (box.max.getComponent(a) > hi) box.max.setComponent(a, box.max.getComponent(a) + room);
+      }
+    }
     const v = BrickVolume.around(box.min.toArray(), box.max.toArray());
     const stamped = new Map<string, Stamped>();
     for (const b of this.batches) {
@@ -1761,6 +1846,8 @@ export class Viewer {
   }
 
   clear() {
+    this.fitted.makeEmpty();
+    this.focusPicked = false;
     this.syncParts(new Map([...this.batchByPart.keys()].map((k) => [k, []])));
     this.setSelection([]);
     this.clearGround();
@@ -1885,18 +1972,37 @@ export class Viewer {
     const box = this.modelBounds();
     if (box.isEmpty()) return;
     this.pendingCameras.clear();
+    for (const v of this.views.values()) this.fitView(v, START_DIRECTIONS[v.start]);
+    this.focusPicked = false;
+    this.fitScene(true);
+  }
+
+  /**
+   * Fits what depends on the model's size and place to it, the cameras
+   * aside: the sun and its shadows, the ground, how far reflections reach,
+   * and the depth of field's focus (its centre, unless the user put it
+   * somewhere). On framing (`always`), and as the model changes: then only
+   * once it has moved or changed size by a tenth, so that small edits don't
+   * shift the light. A model built from nothing (a new document) gets them
+   * as its first parts go in, as if it had been opened.
+   */
+  private fitScene(always = false) {
+    const box = this.modelBounds();
+    if (box.isEmpty()) return;
     const sphere = box.getBoundingSphere(new Sphere());
     const r = Math.max(sphere.radius, 1);
     const c = sphere.center;
-    for (const v of this.views.values()) this.fitView(v, START_DIRECTIONS[v.start]);
-    this.focusPoint.copy(c);
-
+    const was = this.fitted;
+    const near = !was.isEmpty() && c.distanceTo(was.center) <= was.radius * 0.1 && Math.abs(r - was.radius) <= was.radius * 0.1;
+    if (!always && near) return;
+    this.fitted.set(c.clone(), r);
+    if (!this.focusPicked) this.focusPoint.copy(c);
     this.pipeline.maxDistance = r * 0.6;
     this.ground.position.set(c.x, box.min.y - 0.5, c.z);
     this.ground.scale.setScalar(r * 8);
     this.applyGround();
-
     this.placeSun();
+    this.resetHistory();
     this.invalidate();
   }
 
@@ -2214,6 +2320,7 @@ export class Viewer {
       // Focus where the user clicked (the miss case keeps the last focus).
       if (hit) {
         this.focusPoint.copy(this.lastHit);
+        this.focusPicked = true;
         this.invalidate(); // depth of field focuses there
       }
       this.onPick(hit, e);
@@ -2825,6 +2932,7 @@ export class Viewer {
     v.controls.target.copy(world);
     v.camera.position.copy(world).add(offset);
     this.focusPoint.copy(world);
+    this.focusPicked = true;
     v.controls.update();
     this.invalidate();
   }
@@ -2834,6 +2942,7 @@ export class Viewer {
     renderHub.remove(this);
     this.clear();
     if (this.tieTimer !== null) clearTimeout(this.tieTimer);
+    if (this.probesTimer !== null) clearTimeout(this.probesTimer);
     for (const id of [...this.views.keys()]) this.removeView(id);
     this.indicatorStage?.dispose();
     this.gizmo.dispose();
@@ -2843,6 +2952,7 @@ export class Viewer {
     this.forgetPartOcclusion();
     this.occlusionBaker?.dispose();
     this.bounce?.light.dispose();
+    this.disposeRetired(true);
   }
 }
 

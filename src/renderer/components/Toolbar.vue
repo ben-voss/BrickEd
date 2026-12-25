@@ -183,7 +183,7 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
     <span class="sep" />
 
     <div class="group" role="group" aria-label="View">
-      <button class="tool" title="Frame the model in the active view (F)" aria-label="Frame model" :disabled="noDoc" @click="cmd('frame')">
+      <button class="tool" title="Frame the model in the active view (⇧F)" aria-label="Frame model" :disabled="noDoc" @click="cmd('frame')">
         <Focus :size="17" />
       </button>
       <div class="segmented" role="radiogroup" aria-label="Layout">

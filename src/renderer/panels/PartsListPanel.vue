@@ -12,6 +12,7 @@ import { colorName, cssColor } from "../colors";
 import { partNumber } from "@core/document/partsList";
 import type { PartsListScope } from "../editor/Editor";
 import { openContextMenu } from "../contextMenu";
+import { stableComputed } from "../stable";
 
 /**
  * How many of each part in each colour: in the whole model, the submodel
@@ -31,7 +32,7 @@ const SCOPES: { value: PartsListScope; label: string }[] = [
   { value: "step", label: "This step" },
 ];
 
-const entries = computed(() => {
+const entries = stableComputed(() => {
   void store.rev;
   return store.editor?.partsList(scope.value) ?? [];
 });

@@ -185,6 +185,27 @@ export function lowResName(name: string): string | null {
 }
 
 /**
+ * The smallest radius (LDU) at which a curve is drawn with 48 segments at
+ * full detail: 16 miss a circle by 2% of its radius, which shows on a pin
+ * hole (6) or a beam's end (9), not on smaller curves.
+ */
+const HI_RES_RADIUS = 6;
+
+/** A curved primitive: a fraction of a circle (4-4cyli, 1-4edge, 2-4ndis, 4-4ring3, 3-16cylo, 4-4con2…). */
+const CURVE = /^\d+-\d+[a-z]+\d*\.dat$/;
+
+/**
+ * High-detail substitute for a curved primitive: LDraw's 48-segment (p/48/)
+ * version, the same shape, for full detail. A beam's rounded end and its
+ * holes, drawn with 16 segments to the circle, show their corners along
+ * their outlines; with 48 they look round. Null if it isn't a curve (the
+ * library has no 48-segment version of some: then the 16-segment one stays).
+ */
+export function hiResName(name: string): string | null {
+  return CURVE.test(name) ? "48/" + name : null;
+}
+
+/**
  * Studs that have an LDraw logo version. "-logo3" is the 3D logo with a sharp
  * top: far lighter than the rounded "-logo4" (whose letters are built from
  * dozens of 16-segment curves), and the realistic shader rounds its edges anyway.
@@ -212,10 +233,12 @@ export interface StudRef {
 }
 
 /**
- * Detail level: 0 full, 1 Fast-Draw primitives, 3 full with Fast-Draw
- * primitives inside the logo (for a logo stud's own geometry).
+ * Detail level: 0 full, with curves at 48 segments (see hiResName); 1
+ * Fast-Draw primitives; 2 full, curves as the library draws them (a stud's
+ * own geometry: studs are instanced by the thousand); 3 as 2, with Fast-Draw
+ * primitives inside the logo (a logo stud's).
  */
-type Mode = 0 | 1 | 3;
+type Mode = 0 | 1 | 2 | 3;
 
 /**
  * Flattens a part's sub-file tree into part-space primitives. With `studs`,
@@ -285,6 +308,12 @@ function flatten(
               name = low;
               substituted = true;
             }
+          } else if (mode === 0) {
+            // (Only where a curve is big enough for its corners to show: a pin hole's, a beam's end; not a small detail's.)
+            const high = hiResName(name);
+            const placed = compose(m, cmd.m);
+            const radius = Math.max(Math.hypot(placed[0], placed[3], placed[6]), Math.hypot(placed[2], placed[5], placed[8]));
+            if (high && radius >= HI_RES_RADIUS && resolve(high)) name = high;
           }
           const child = resolve(name);
           if (!child) {
@@ -378,7 +407,7 @@ export function buildStudGeometry(
     ...smoothMesh(f.tri.a, f.triKey.a, f.triKey.n, f.lin.a, f.linKey.n, colors, false, f.triCert.a),
     ...linesOf(f, colors),
   });
-  const f0 = flatten(file, resolve, missing, 0);
+  const f0 = flatten(file, resolve, missing, 2);
   const f1 = flatten(file, resolve, missing, 1);
   const logoName_ = logoName(name);
   const logoFile = logoName_ ? resolve(logoName_) : null;

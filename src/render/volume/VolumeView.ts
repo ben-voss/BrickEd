@@ -26,6 +26,7 @@ import {
   UnsignedByteType,
   Vector3,
   type Camera,
+  type WebGLRenderer,
 } from "three";
 import { GBUFFER_GLSL } from "../materials";
 import type { BrickVolume } from "./BrickVolume";
@@ -117,11 +118,17 @@ export class VolumeView {
     return true;
   }
 
-  /** Copies the cells changed since the last call to the GPU. Returns whether any had. */
-  update(): boolean {
+  /**
+   * Copies the cells changed since the last call to the GPU. Returns the
+   * model-space box they are in, or null if none had. With `renderer`, only the box of changed cells is sent (three
+   * sends a whole 3D texture on each change: a model's worth of cells for
+   * one part moved).
+   */
+  update(renderer?: WebGLRenderer): { lo: number[]; hi: number[] } | null {
     const d = this.volume.takeDirty();
-    if (!d) return false;
-    const glass = this.makeGlass() ? null : this.glassBytes;
+    if (!d) return null;
+    const made = this.makeGlass();
+    const glass = made ? null : this.glassBytes;
     const [nx, ny] = this.volume.dims;
     for (let z = d.min[2]; z <= d.max[2]; z++)
       for (let y = d.min[1]; y <= d.max[1]; y++)
@@ -131,10 +138,17 @@ export class VolumeView {
           this.volume.colourByte(i, this.colourBytes);
           if (glass) this.volume.glassByte(i, glass);
         }
-    this.texture.needsUpdate = true;
-    if (glass) this.glassTexture!.needsUpdate = true;
-    this.colourTexture.needsUpdate = true;
-    return true;
+    const send = (t: Data3DTexture) => {
+      if (!renderer || !uploadBox(renderer, t, d.min, d.max)) t.needsUpdate = true;
+    };
+    send(this.texture);
+    if (glass) send(this.glassTexture!);
+    send(this.colourTexture);
+    const { origin, cell } = this.volume;
+    return {
+      lo: [0, 1, 2].map((a) => origin[a] + d.min[a] * cell[a]),
+      hi: [0, 1, 2].map((a) => origin[a] + (d.max[a] + 1) * cell[a]),
+    };
   }
 
   dispose() {
@@ -144,6 +158,45 @@ export class VolumeView {
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
   }
+}
+
+/**
+ * Sends cells `min`..`max` (inclusive) of a byte 3D texture already on the
+ * GPU, and makes its mipmaps again if it has them. False, sending nothing, if
+ * it isn't there yet or a whole upload is already due: set needsUpdate then.
+ */
+function uploadBox(renderer: WebGLRenderer, t: Data3DTexture, min: readonly number[], max: readonly number[]): boolean {
+  const props = renderer.properties.get(t) as { __webglTexture?: WebGLTexture; __version?: number };
+  if (!props.__webglTexture || props.__version !== t.version) return false;
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  const { width, height } = t.image;
+  const channels = t.format === RGBAFormat ? 4 : 1;
+  renderer.state.bindTexture(gl.TEXTURE_3D, props.__webglTexture);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.pixelStorei(gl.UNPACK_ROW_LENGTH, width);
+  gl.pixelStorei(gl.UNPACK_IMAGE_HEIGHT, height);
+  gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, min[0]);
+  gl.pixelStorei(gl.UNPACK_SKIP_ROWS, min[1]);
+  gl.pixelStorei(gl.UNPACK_SKIP_IMAGES, min[2]);
+  gl.texSubImage3D(
+    gl.TEXTURE_3D,
+    0,
+    min[0],
+    min[1],
+    min[2],
+    max[0] - min[0] + 1,
+    max[1] - min[1] + 1,
+    max[2] - min[2] + 1,
+    channels === 4 ? gl.RGBA : gl.RED,
+    gl.UNSIGNED_BYTE,
+    t.image.data as Uint8Array,
+  );
+  for (const p of [gl.UNPACK_ROW_LENGTH, gl.UNPACK_IMAGE_HEIGHT, gl.UNPACK_SKIP_PIXELS, gl.UNPACK_SKIP_ROWS, gl.UNPACK_SKIP_IMAGES])
+    gl.pixelStorei(p, 0);
+  if (t.generateMipmaps) gl.generateMipmap(gl.TEXTURE_3D);
+  return true;
 }
 
 const VERTEX = /* glsl */ `

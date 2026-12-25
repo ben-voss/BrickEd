@@ -610,6 +610,8 @@ export class PartBatch {
     extraBounds?: Box3,
     /** room for this many copies (at least placements.length), so adding copies needn't recreate the batch */
     capacity = 0,
+    /** whether copies that meet end to end bend (see bend.ts): not for studs, whose stretched copies are cylinders */
+    private readonly bends = true,
   ) {
     const n = Math.max(placements.length, capacity);
     this.capacity = n;
@@ -794,14 +796,18 @@ export class PartBatch {
     const c = this.geometry.boundingSphere!.center;
     const v = new Vector3();
     this.centers = new Float32Array(this.placements.length * 3);
-    this.placements.forEach((p, i) => {
-      v.copy(c).applyMatrix4(p.matrix);
-      this.centers.set([v.x, v.y, v.z], i * 3);
-    });
-    this.bent = bendsOf(
-      this.placements.map((p) => p.matrix),
-      this.range,
-    );
+    for (let i = 0; i < this.placements.length; i++) {
+      v.copy(c).applyMatrix4(this.placements[i].matrix);
+      this.centers[i * 3] = v.x;
+      this.centers[i * 3 + 1] = v.y;
+      this.centers[i * 3 + 2] = v.z;
+    }
+    this.bent = this.bends
+      ? bendsOf(
+          this.placements.map((p) => p.matrix),
+          this.range,
+        )
+      : new Array<null>(this.placements.length).fill(null);
     bendTable.remove(this.bendEntry);
     this.bendEntry = Uint32Array.from(this.bent, (b) => (b ? bendTable.add(b, this.range) : 0));
     // Full detail until the next updateLod (normally later this frame).
