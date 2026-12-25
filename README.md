@@ -57,7 +57,7 @@ The **Release** workflow (`.github/workflows/release.yml`) makes release builds 
 
 Packaged builds leave **View > Reload** and **Toggle Developer Tools** out of the menu, as reloading would throw away the open documents without asking. Start the app with `BRICKED_DEVTOOLS=1` to get them back, to look into a problem.
 
-The packages carry no LDraw library: on first launch BrickEd asks for the folder holding `complete.zip`. They include Rebrickable's data when `resources/rebrickable/all_downloads.zip` is there as they're built, so packages built from a clone, or by the workflow, go without it.
+The packages carry no LDraw library: on first launch BrickEd asks for the folder holding `complete.zip`. They include Rebrickable's data when `resources/rebrickable/all_downloads.zip` is there as they're built. The Release workflow downloads Rebrickable's tables and zips them as that file before it builds, so releases carry data as fresh as the release. Packages built from a clone without the file, and the Package workflow's, go without it.
 
 ### Updates
 
@@ -168,7 +168,7 @@ The realistic style's lighting keeps up with an edit in the same frame:
 - The whole is worked out again once edits pause for 400 ms, and before a picture is saved.
 - When a part is moved past the volume's edge, the new volume leaves room on that side, so a drag outwards doesn't make a new one at every step.
 
-A nudge in the train model takes 40–60 ms. While motors run, panels that show only counts and colours aren't redrawn, since moving parts changes neither (`stableComputed` in `src/renderer/stable.ts`).
+A nudge in a large model takes 40–60 ms. While motors run, panels that show only counts and colours aren't redrawn, since moving parts changes neither (`stableComputed` in `src/renderer/stable.ts`).
 
 ### Files are written back unchanged
 
@@ -190,7 +190,7 @@ All views, in every document, draw with one WebGL renderer (`src/render/RenderHu
 - A resized view is redrawn straight away, in the resize callback. Resizing a canvas clears it, and waiting for the next frame would show it black for a frame.
 - Each view has both cameras (`ModelView.perspectiveCamera` and `orthographicCamera`). An orthographic camera's distance doesn't change the picture, so the Viewer keeps it behind the whole model (`keepInFront`), or its near plane would cut through it. Shaders that need the view direction or a size on screen use the projection rather than assuming perspective.
 
-The worker draws a part's curves as round as it can. Wherever a curve primitive (a cylinder, disc, edge or ring of a circle) has a radius of 6 LDU or more, as a pin hole or a beam's rounded end does, it uses the library's 48-segment version (`p/48/`) in place of the usual 16. Smaller curves keep 16, and distant copies use the 8-segment versions (`p/8/`). Studs keep the library's own, as there can be tens of thousands of them. In the train model this takes the parts' geometry from 50k to 95k triangles, with no change in frame time (`hiResName` in `src/worker/geometry.ts`).
+The worker draws a part's curves as round as it can. Wherever a curve primitive (a cylinder, disc, edge or ring of a circle) has a radius of 6 LDU or more, as a pin hole or a beam's rounded end does, it uses the library's 48-segment version (`p/48/`) in place of the usual 16. Smaller curves keep 16, and distant copies use the 8-segment versions (`p/8/`). Studs keep the library's own, as there can be tens of thousands of them. In a large model this takes the parts' geometry from 50k to 95k triangles, with no change in frame time (`hiResName` in `src/worker/geometry.ts`).
 
 The realistic style's light comes from the **brick-grid volume** (`src/render/volume/`): how full of plastic each cell of the model's space is, in cells of half a stud by half a plate, kept up to date as copies move. The light worked out from it is the same from every view and every frame, so nothing has to settle:
 

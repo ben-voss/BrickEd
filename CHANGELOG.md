@@ -44,7 +44,7 @@ quicker edits.
 
 ### Also
 
-- Edits are much quicker on big models: a nudge on a large train model took up to half a second and now takes
+- Edits are much quicker on big models: a nudge on a large model that took up to half a second now takes
   about a twentieth. Running motors have a better frame rate.
 - A new model is lit and focused properly from its first part, rather than looking dark and soft until it is saved
   and opened again.

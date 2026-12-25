@@ -6,7 +6,9 @@
 # (v0.1.0 for 0.1.0), or run it from the Actions tab for a tag that's already pushed.
 # Each platform builds on its own runner, then the packages go on a draft GitHub release
 # for that tag, to check and publish by hand: nothing is public until then.
-# Rebrickable's data isn't in the repository, so these packages go without it.
+# Rebrickable's data isn't in the repository: the check job downloads the tables BrickEd reads
+# from Rebrickable's downloads (once a run, as Rebrickable asks no more than once a day) and zips
+# them as resources/rebrickable/all_downloads.zip, which each build puts in its package.
 # Beside the packages go the latest*.yml files (and .blockmap files) that installed apps
 # read to find and download updates (src/main/updater.ts).
 
@@ -45,6 +47,23 @@ jobs:
             echo "::error::Tag $TAG doesn't match package.json's version ($version)."
             exit 1
           fi
+      - name: Download Rebrickable's data
+        run: |
+          mkdir -p rebrickable
+          cd rebrickable
+          # The tables src/main/rebrickable reads: four it needs, then three for sets.
+          for t in elements inventory_parts color_mappings part_mappings inventories sets inventory_minifigs; do
+            curl -fsSL --retry 3 -A "BrickEd release build" -o "$t.csv.gz" "https://cdn.rebrickable.com/media/downloads/$t.csv.gz"
+            gunzip "$t.csv.gz"
+          done
+          zip -q -9 all_downloads.zip *.csv
+          unzip -l all_downloads.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rebrickable
+          path: rebrickable/all_downloads.zip
+          if-no-files-found: error
+          retention-days: 1
 
   build:
     needs: check
@@ -80,6 +99,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - uses: actions/download-artifact@v4
+        with:
+          name: rebrickable
+          path: resources/rebrickable
       - run: npm ci
       # Typechecks, then builds the app with electron-vite.
       - run: npm run build
