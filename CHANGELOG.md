@@ -10,6 +10,50 @@ The Start page shows the section for the running version (the version in package
 Unreleased to the new version. Each section takes paragraphs, `###` headings and `-` lists, with **bold**, `code`
 and [links](https://example.com) in them.
 
+## 0.4.0-beta
+
+A fourth beta: trains that run on their track, hinges and swivels that join and turn, more parts that snap, and
+quicker edits.
+
+### Trains
+
+- Train track snaps together end to end: 9V and RC, 4.5V and 12V, and the 4-wide curve, with their straights,
+  curves, crossings, switches and flexible pieces.
+- A train motor dragged or dropped by a track goes onto it. Its **Wheels**, in Properties, move it along the track,
+  from piece to piece the way a switch is set, and **Run** drives it.
+- A train takes all of itself: the wagons coupled behind it, what they stand on and their bogies. Wagons follow the
+  track round curves on their bogies, and their couplings turn on their pins.
+- Buffer beams go onto studs, coupling magnets snap two wagons together, and a brick pointed into a bogie's well
+  goes down onto the well's studs.
+
+### Joints
+
+- Click hinges join and turn in their clicks, with each fork's own clicks, and go on either way up.
+- The articulated hinge plates and the swivel plate join and turn a quarter turn either way.
+- The digger bucket holder and the excavator arm's tip turn on the female hinge plate and on the excavator buckets,
+  either way up.
+- Selecting a posed part picks its library part in the Parts panel and the preview.
+
+### Snapping
+
+- Parts sit on the studs by the open ends of their underside tubes, so a part with a towball, a bar or a ladder
+  below no longer stands up off them.
+- Duplo parts snap onto Duplo studs, and bricks onto the studs at the ends of window and door frames.
+- Pins go into the pin holes of wheel rims, round bricks, propellers and some gears, and axles into more axle holes,
+  such as the touch sensor's button.
+
+### Also
+
+- Edits are much quicker on big models: a nudge on a large train model took up to half a second and now takes
+  about a twentieth. Running motors have a better frame rate.
+- A new model is lit and focused properly from its first part, rather than looking dark and soft until it is saved
+  and opened again.
+- The rounded ends and holes of beams are drawn smoothly, not in segments.
+- The Parts panel leaves out empty categories, choosing a category clears the search, and the search finds parts
+  with any of the words typed, those with the most first.
+- [Using BrickEd](https://github.com/ben-voss/BrickEd/blob/master/USER-GUIDE.md), a guide to building and editing
+  models, and an example model, Lighthouse Point, in `examples/`.
+
 ## 0.3.0-beta
 
 A third beta: the view turns freely, substitute parts can be reviewed and replaced, and parts that share a face no

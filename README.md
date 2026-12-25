@@ -8,6 +8,8 @@
 
 BrickEd is a free, open-source editor for building LEGO® models on your computer, brick by brick. It is built on LDraw, the library of more than 20,000 LEGO parts that fans have been modelling since the 1990s, so almost any part you could find in a set is ready to drop in, colour and click into place: studs snap onto studs, and parts that would collide are flagged. It stays quick with big builds. Models of tens of thousands of bricks still turn and edit smoothly, and one switch takes the view from a clean editing style to a realistic one, with soft shadows, reflections and depth of field, that you can save as a picture. When the model is done, BrickEd counts its parts and exports a BrickLink Wanted List so you can buy them. It can also open and save BrickLink Studio files, and export to Blender and other 3D programs.
 
+![BrickEd editing Lighthouse Point, an example model in examples/lighthouse-point.ldr, in the realistic style](images/screenshot.png)
+
 BrickEd runs as a desktop app on Mac, Linux and Windows. Download it from the [releases page](https://github.com/ben-voss/BrickEd/releases), and it tells you when a new version is out.
 
 **[Using BrickEd](USER-GUIDE.md)** explains how to build and edit models. This README covers installing, building and how BrickEd works inside.
