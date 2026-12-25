@@ -390,6 +390,10 @@ export class Viewer {
   private bloom = true;
   private colorVariation = 1;
   private readonly focusPoint = new Vector3();
+  /** Whether the focus is where the user put it (a click, centring): else it follows the model's centre. */
+  private focusPicked = false;
+  /** The model's bounding sphere the light, shadows, ground and reflections were last fitted to (see fitScene); empty: none yet. */
+  private readonly fitted = new Sphere();
   private readonly lastHit = new Vector3();
   private environments!: Record<RenderStyle, Texture>;
   /** Handed to every PartBatch; its materials follow the current style. */
@@ -1609,6 +1613,7 @@ export class Viewer {
     this.setSelection(this.selectedKeys);
     this.scheduleTieLevels();
     this.applyGround();
+    this.fitScene();
     this.updateVolume(changes);
     if (this.volumeShown) for (const b of this.modelBatches) b.group.visible = false;
     this.resetHistory();
@@ -1761,6 +1766,8 @@ export class Viewer {
   }
 
   clear() {
+    this.fitted.makeEmpty();
+    this.focusPicked = false;
     this.syncParts(new Map([...this.batchByPart.keys()].map((k) => [k, []])));
     this.setSelection([]);
     this.clearGround();
@@ -1885,18 +1892,37 @@ export class Viewer {
     const box = this.modelBounds();
     if (box.isEmpty()) return;
     this.pendingCameras.clear();
+    for (const v of this.views.values()) this.fitView(v, START_DIRECTIONS[v.start]);
+    this.focusPicked = false;
+    this.fitScene(true);
+  }
+
+  /**
+   * Fits what depends on the model's size and place to it, the cameras
+   * aside: the sun and its shadows, the ground, how far reflections reach,
+   * and the depth of field's focus (its centre, unless the user put it
+   * somewhere). On framing (`always`), and as the model changes: then only
+   * once it has moved or changed size by a tenth, so that small edits don't
+   * shift the light. A model built from nothing (a new document) gets them
+   * as its first parts go in, as if it had been opened.
+   */
+  private fitScene(always = false) {
+    const box = this.modelBounds();
+    if (box.isEmpty()) return;
     const sphere = box.getBoundingSphere(new Sphere());
     const r = Math.max(sphere.radius, 1);
     const c = sphere.center;
-    for (const v of this.views.values()) this.fitView(v, START_DIRECTIONS[v.start]);
-    this.focusPoint.copy(c);
-
+    const was = this.fitted;
+    const near = !was.isEmpty() && c.distanceTo(was.center) <= was.radius * 0.1 && Math.abs(r - was.radius) <= was.radius * 0.1;
+    if (!always && near) return;
+    this.fitted.set(c.clone(), r);
+    if (!this.focusPicked) this.focusPoint.copy(c);
     this.pipeline.maxDistance = r * 0.6;
     this.ground.position.set(c.x, box.min.y - 0.5, c.z);
     this.ground.scale.setScalar(r * 8);
     this.applyGround();
-
     this.placeSun();
+    this.resetHistory();
     this.invalidate();
   }
 
@@ -2214,6 +2240,7 @@ export class Viewer {
       // Focus where the user clicked (the miss case keeps the last focus).
       if (hit) {
         this.focusPoint.copy(this.lastHit);
+        this.focusPicked = true;
         this.invalidate(); // depth of field focuses there
       }
       this.onPick(hit, e);
@@ -2825,6 +2852,7 @@ export class Viewer {
     v.controls.target.copy(world);
     v.camera.position.copy(world).add(offset);
     this.focusPoint.copy(world);
+    this.focusPicked = true;
     v.controls.update();
     this.invalidate();
   }
