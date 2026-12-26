@@ -657,7 +657,6 @@ export const useEditorStore = defineStore("editor", () => {
       const n = studio.customParts.length;
       notes.push(`${n} custom part${n === 1 ? " is" : "s are"} embedded in the document`);
     }
-    if (studio.textured) notes.push("Studio textures (decorations) aren't drawn");
     if (notes.length) notice.value = `Opened ${file.name} from Studio. ${notes.join("; ")}.`;
   }
 

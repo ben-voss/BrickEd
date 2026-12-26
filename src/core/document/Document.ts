@@ -123,6 +123,24 @@ export function isEmbeddedPart(file: ModelFile): boolean {
   return geometry;
 }
 
+/**
+ * Whether a file of the document is embedded data, not LDraw: an MPD's
+ * `0 !DATA <name>` block, its content base64 on the `0 !:` lines that follow
+ * (LDraw's embedded data extension; a texmap's image, say). It is kept as
+ * written, and is neither a submodel nor a part.
+ */
+export function isDataFile(file: ModelFile): boolean {
+  return file.header !== null && /^\s*0\s+!DATA\s/i.test(file.header);
+}
+
+/** The document's embedded images (see isDataFile): each by its normalised name, base64. */
+export function embeddedImages(doc: LdrDocument): { name: string; data: string }[] {
+  return doc.files.filter(isDataFile).map((f) => ({
+    name: f.key,
+    data: f.lines.map((l) => (l.kind === "raw" ? (/^\s*0\s+!:\s*(\S*)/.exec(l.text)?.[1] ?? "") : "")).join(""),
+  }));
+}
+
 /** Whether each file is a flexible part's path, by its lines (a file's kind never changes while its lines stay). */
 const flexible = new WeakMap<DocLine[], boolean>();
 

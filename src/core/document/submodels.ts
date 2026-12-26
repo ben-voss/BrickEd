@@ -4,7 +4,18 @@
 
 import { compose } from "../ldraw/matrix";
 import { normaliseName } from "../ldraw/parse";
-import { findFile, indexRefs, actsAsPart, mainFile, newRefId, refsOf, type LdrDocument, type ModelFile, type PartRef } from "./Document";
+import {
+  findFile,
+  indexRefs,
+  actsAsPart,
+  isDataFile,
+  mainFile,
+  newRefId,
+  refsOf,
+  type LdrDocument,
+  type ModelFile,
+  type PartRef,
+} from "./Document";
 import type { NewRef, Operation } from "./history";
 
 /**
@@ -14,10 +25,10 @@ import type { NewRef, Operation } from "./history";
  * command is one undo step.
  */
 
-/** The document's submodels (not the main model, not embedded parts), in file order. */
+/** The document's submodels (not the main model, not embedded parts or data), in file order. */
 export function submodelFiles(doc: LdrDocument): ModelFile[] {
   const main = mainFile(doc);
-  return doc.files.filter((f) => f !== main && !actsAsPart(f));
+  return doc.files.filter((f) => f !== main && !actsAsPart(f) && !isDataFile(f));
 }
 
 /** Every reference to a file, in any file of the document. */

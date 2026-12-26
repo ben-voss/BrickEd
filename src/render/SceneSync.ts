@@ -4,7 +4,7 @@
 
 import { Matrix4 } from "three";
 import { flatten, type FlatPlacement } from "@core/document/flatten";
-import { isEmbeddedPart, type LdrDocument, type ModelFile } from "@core/document/Document";
+import { embeddedImages, isEmbeddedPart, type LdrDocument, type ModelFile } from "@core/document/Document";
 import { parseDocument, writeDocument } from "@core/document/io";
 import { toColumnMajor } from "@core/ldraw/matrix";
 import type { GeometryClient } from "./GeometryClient";
@@ -143,6 +143,7 @@ export class SceneSync {
         name: f.key,
         text: writeDocument({ ...doc, files: [{ ...f, header: null, noFile: null }], preamble: [], lineEnds: null }),
       })),
+      images: embeddedImages(doc),
     });
     this.viewer.addGeometry(result.parts, result.studKinds);
     for (const m of result.missing) this.missing.add(m);

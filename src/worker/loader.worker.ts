@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 /// <reference lib="webworker" />
-import { parseLDraw, type LDrawFile } from "@core/ldraw/parse";
+import { imageHash, parseLDraw, type LDrawFile } from "@core/ldraw/parse";
 import { parseLDConfig } from "@core/ldraw/colors";
 import { buildPartGeometry, buildStudGeometry, hiResName, logoName, lowResName } from "./geometry";
 import {
@@ -66,6 +66,7 @@ async function fetchBatch(names: string[]) {
       if (main.kind === "unknown") main.kind = entry!.kind === "model" ? "model" : "part";
     }
     library.set(name, main ?? null);
+    keepOwnImages(main);
     if (entry?.kind === "primitive") primitives.add(name);
   }
 }
@@ -78,20 +79,56 @@ let studKindsBuilt = 0;
 
 const resolve = (n: string) => embedded.get(n) ?? library.get(n);
 
-/** Texmap images seen so far; the index is MeshData.texcoords' (see PartsResult.images). */
-const imageNames: string[] = [];
+/**
+ * Texmap images seen so far, by key (see PartsResult.images): "lib:" and a
+ * library name, or "data:" and the hash of an embedded image. The index is
+ * MeshData.texcoords'.
+ */
+const imageKeys: string[] = [];
 let imagesSent = 0;
-/** Images that couldn't be found or read (reported missing for every part that uses one). */
+/** Images that couldn't be found or read, by key (reported missing for every part that uses one). */
 const badImages = new Set<string>();
-const imageIndex = (name: string) => {
-  let k = imageNames.indexOf(name);
-  if (k < 0) k = imageNames.push(name) - 1;
+/** The open document's embedded images (0 !DATA), by name, as their keys; and each key's base64. */
+const embeddedImages = new Map<string, string>();
+const embeddedData = new Map<string, string>();
+
+/** The images a parsed file carries itself (Studio's), kept for when a part uses them. */
+function keepOwnImages(f: LDrawFile | undefined) {
+  for (const [key, data] of f?.ownImages ?? []) embeddedData.set(key, data);
+}
+
+/**
+ * A texmap image's key: a file's own image is one already (see imageHash);
+ * else an embedded image of that name first, then the library's (each under
+ * textures/ first).
+ */
+function imageKey(name: string): string {
+  if (name.startsWith("data:")) return name;
+  const own = embeddedImages.get(`textures/${name}`) ?? embeddedImages.get(name);
+  return own ?? `lib:${name}`;
+}
+
+const imageIndex = (key: string) => {
+  let k = imageKeys.indexOf(key);
+  if (k < 0) k = imageKeys.push(key) - 1;
   return k;
 };
 
-/** The images, fetched from the library, as PartsResult.images carries them. */
-async function fetchImages(names: string[]): Promise<(Uint8Array | null)[]> {
-  if (!names.length) return [];
+/** The images, by key: embedded ones decoded, the rest fetched from the library; as PartsResult.images carries them. */
+async function fetchImages(keys: string[]): Promise<(Uint8Array | null)[]> {
+  const fromLibrary = await fetchLibraryImages(keys.filter((k) => k.startsWith("lib:")).map((k) => k.slice(4)));
+  return Promise.all(
+    keys.map((k) => {
+      const b64 = k.startsWith("lib:") ? fromLibrary.get(k.slice(4)) : embeddedData.get(k);
+      return b64 ? decodeImage(b64) : null;
+    }),
+  );
+}
+
+/** Library images, base64, by name (none for those it hasn't). */
+async function fetchLibraryImages(names: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!names.length) return out;
   let files: Record<string, string | null> = {};
   try {
     const res = await fetch(`${BASE}ldraw/images`, {
@@ -103,7 +140,8 @@ async function fetchImages(names: string[]): Promise<(Uint8Array | null)[]> {
   } catch {
     // (No images: the parts are drawn without them.)
   }
-  return Promise.all(names.map((n) => (files[n] ? decodeImage(files[n]) : null)));
+  for (const n of names) if (files[n]) out.set(n, files[n]);
+  return out;
 }
 
 /** sRGB to linear and back, for 8-bit values. */
@@ -151,6 +189,12 @@ async function buildParts(id: number, request: PartsRequest): Promise<PartsResul
     f.name = e.name;
     f.kind = "part";
     embedded.set(e.name, f);
+    keepOwnImages(f);
+  }
+  for (const im of request.images ?? []) {
+    const key = imageHash(im.data);
+    embeddedImages.set(im.name, key);
+    embeddedData.set(key, im.data);
   }
 
   // Fetch dependencies wave by wave: one request per level of the tree.
@@ -195,10 +239,12 @@ async function buildParts(id: number, request: PartsRequest): Promise<PartsResul
     return k;
   };
   const parts: PartGeometryData[] = [];
-  const usedImages = new Set<string>();
+  /** The images these parts use: name to key. */
+  const usedImages = new Map<string, string>();
   const image = (name: string) => {
-    usedImages.add(name);
-    return imageIndex(name);
+    const key = imageKey(name);
+    usedImages.set(name, key);
+    return imageIndex(key);
   };
   request.names.forEach((name, i) => {
     if (i % 25 === 0) progress(`Building geometry ${i + 1} / ${request.names.length}…`);
@@ -215,15 +261,15 @@ async function buildParts(id: number, request: PartsRequest): Promise<PartsResul
   }
   // Every image so far by name (a part may use one another request is still fetching), each one's data once.
   const first = imagesSent;
-  const fresh = imageNames.slice(first);
-  imagesSent = imageNames.length;
+  const fresh = imageKeys.slice(first);
+  imagesSent = imageKeys.length;
   const decoded = await fetchImages(fresh);
-  const images: PartsResult["images"] = imageNames.map((name) => ({ name }));
+  const images: PartsResult["images"] = imageKeys.map((name) => ({ name }));
   fresh.forEach((name, i) => {
     images[first + i].data = decoded[i];
     if (!decoded[i]) badImages.add(name);
   });
-  for (const name of usedImages) if (badImages.has(name)) missing.add(`textures/${name}`);
+  for (const [name, key] of usedImages) if (badImages.has(key)) missing.add(`textures/${name}`);
   const t2 = performance.now();
   return { parts, studKinds, images, missing: [...missing].sort(), filesLoaded, timings: { fetchParse: t1 - t0, geometry: t2 - t1 } };
 }

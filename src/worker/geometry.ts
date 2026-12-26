@@ -270,6 +270,8 @@ function flatten(
   const triTex = new I32(256);
   /** The texmaps met, taken into part space. */
   const projections: Projection[] = [];
+  /** Per triangle with Studio's own coordinates: u, v per corner, in the order its corners were written out (v from the top). */
+  const triUV = new Map<number, number[]>();
   let substituted = false;
 
   // `fast`: use Fast-Draw primitives in this subtree (whole part in mode 1, inside the logo in mode 3).
@@ -283,6 +285,8 @@ function flatten(
     fast: boolean,
     certParent: boolean,
     tex: number,
+    /** Studio's texture for triangles with their own coordinates, from the file drawing this one (see StudioTexCmd), or -1. */
+    studio: number,
   ) => {
     // A mirrored matrix or BFC INVERTNEXT each flip winding; output is always CCW.
     const mirrored = det3(m) < 0 !== invert;
@@ -291,6 +295,7 @@ function flatten(
     let ccw = true;
     // Texmaps: the one in force, those it covers (END goes back to them), and one for the next line only (NEXT).
     let current = tex;
+    let studioNow = studio;
     const covered: number[] = [];
     let next: number | null = null;
     for (const cmd of file.commands) {
@@ -310,6 +315,11 @@ function flatten(
           }
           break;
         }
+        case "studiotex":
+          studioNow =
+            projections.push({ method: "uv", o: [0, 0, 0], u: [0, 0, 0], v: [0, 0, 0], w: [0, 0, 0], h: 0, a: 0, b: 0, image: cmd.image }) -
+            1;
+          break;
         case "texend":
           // (An END without its START, in this file, does nothing.)
           if (covered.length) current = covered.pop()!;
@@ -357,7 +367,17 @@ function flatten(
           }
           if (depth > 64) break;
           const first = triKey.n;
-          walk(child, compose(m, cmd.m), inheritColor(cmd.color, ctx), invert !== cmd.invert, depth + 1, childFast, cert === 1, texNow);
+          walk(
+            child,
+            compose(m, cmd.m),
+            inheritColor(cmd.color, ctx),
+            invert !== cmd.invert,
+            depth + 1,
+            childFast,
+            cert === 1,
+            texNow,
+            studioNow,
+          );
           if (connectors && (isSnapStud(cmd.file) || isDuploStud(cmd.file) || isJoint(cmd.file))) studTris.push([first, triKey.n]);
           break;
         }
@@ -376,7 +396,13 @@ function flatten(
           pushPoint(tri, m, p, flip ? 3 : 6);
           triKey.push(key);
           triCert.push(cert);
-          triTex.push(texNow + 1);
+          if (cmd.t === 3 && cmd.uv && studioNow >= 0) {
+            // (As the corners were written: 0, then 1 and 2 swapped if flipped. v turned to run from the top.)
+            const uv = cmd.uv;
+            const at = (c: number) => [uv[c * 2], 1 - uv[c * 2 + 1]];
+            triUV.set(triKey.n - 1, [...at(0), ...at(flip ? 2 : 1), ...at(flip ? 1 : 2)]);
+            triTex.push(studioNow + 1);
+          } else triTex.push(texNow + 1);
           if (cmd.t === 4) {
             pushPoint(tri, m, p, 0);
             pushPoint(tri, m, p, flip ? 9 : 6);
@@ -394,8 +420,8 @@ function flatten(
       }
     }
   };
-  walk(part, IDENTITY, INHERIT, false, 0, mode === 1, true, -1);
-  return { tri, triKey, triCert, triTex, projections, lin, linKey, cond, condKey, substituted, studTris };
+  walk(part, IDENTITY, INHERIT, false, 0, mode === 1, true, -1, -1);
+  return { tri, triKey, triCert, triTex, triUV, projections, lin, linKey, cond, condKey, substituted, studTris };
 }
 
 /**
@@ -573,7 +599,7 @@ type Flat = ReturnType<typeof flatten>;
 
 /** A flattened part's texmaps, for smoothMesh, or null if it has none. */
 function texturedOf(f: Flat, image: (name: string) => number): Textured | null {
-  return f.projections.length ? { tri: f.triTex.a, projections: f.projections, image } : null;
+  return f.projections.length ? { tri: f.triTex.a, uv: f.triUV, projections: f.projections, image } : null;
 }
 
 // --- 4. Lines: non-indexed pairs, conditional lines with their controls. ---
@@ -798,7 +824,8 @@ function smoothMesh(
     for (let k = 0; k < 3; k++) {
       const r = find(t * 3 + k);
       const vkey = r * 4096 + ci;
-      const tkey = proj >= 0 ? `${vkey}:${proj}` : "";
+      const own = proj >= 0 ? tex!.uv.get(t) : undefined;
+      const tkey = proj >= 0 ? (own ? `${vkey}:${proj}:${own[k * 2]},${own[k * 2 + 1]}` : `${vkey}:${proj}`) : "";
       let v = proj >= 0 ? texMap.get(tkey) : outMap.get(vkey);
       if (v === undefined) {
         v = positions.n / 3;
@@ -807,7 +834,9 @@ function smoothMesh(
         const p = corner[t * 3 + k];
         if (texcoords) {
           if (proj >= 0) {
-            const [u, w] = texCoordOf(tex!.projections[proj], wpos[p * 3], wpos[p * 3 + 1], wpos[p * 3 + 2]);
+            const [u, w] = own
+              ? [own[k * 2], own[k * 2 + 1]]
+              : texCoordOf(tex!.projections[proj], wpos[p * 3], wpos[p * 3 + 1], wpos[p * 3 + 2]);
             texcoords.push(u);
             texcoords.push(w);
             texcoords.push(imageOf[proj] + 1);
@@ -854,6 +883,8 @@ function smoothMesh(
 /** What smoothMesh needs for texmaps: flatten's, and the index of each image (by name). */
 interface Textured {
   tri: Int32Array;
+  /** Triangles with their own coordinates (Studio's): u, v per corner. */
+  uv: Map<number, number[]>;
   projections: Projection[];
   image: (name: string) => number;
 }

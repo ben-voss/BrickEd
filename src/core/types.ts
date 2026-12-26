@@ -144,6 +144,8 @@ export interface PartsRequest {
   names: string[];
   /** Parts embedded in the document (MPD files with geometry), by normalised name. Override the library. */
   embedded: { name: string; text: string }[];
+  /** Images embedded in the document (0 !DATA, base64), by normalised name: texmaps find them before the library's. */
+  images?: { name: string; data: string }[];
 }
 
 export interface PartsResult {
@@ -156,7 +158,10 @@ export interface PartsResult {
   studKinds: { kind: number; data: PartGeometryData }[];
   /**
    * Every texmap image the worker has met, by the index MeshData.texcoords
-   * refers to (stable for the life of the worker). Each one's `data` comes
+   * refers to (stable for the life of the worker). `name` is a key: "lib:"
+   * and the library's name, or "data:" and a hash of an embedded image's
+   * content (so two documents' images of the same name are kept apart).
+   * Each one's `data` comes
    * once, in the first result after it is met: the image as RGBA bytes
    * (premultiplied by alpha), TEXMAP_SIZE square (stretched to it: texmaps
    * cover their image 0 to 1 whatever its shape), or null if it couldn't be

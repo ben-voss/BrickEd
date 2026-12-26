@@ -3,12 +3,15 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import { parseLDraw, type LDrawFile, type TexmapCmd } from "../../src/core/ldraw/parse";
+import { imageHash, parseLDraw, type LDrawFile, type TexmapCmd } from "../../src/core/ldraw/parse";
 import { projectionOf, texCoordOf } from "../../src/core/ldraw/texmap";
 import { buildPartGeometry } from "../../src/worker/geometry";
 import { LibraryService } from "../../src/main/library/LibraryService";
 import { testLibraryDir } from "../../build/devPaths.ts";
 import type { ColorDef } from "../../src/core/types";
+import { embeddedImages, isDataFile, isEmbeddedPart } from "../../src/core/document/Document";
+import { parseDocument, writeDocument } from "../../src/core/document/io";
+import { submodelFiles } from "../../src/core/document/submodels";
 
 const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 const texmap = (method: TexmapCmd["method"], p: number[], a: number[] = []): TexmapCmd => ({
@@ -204,5 +207,111 @@ describe.runIf(LibraryService.isLibrary(testLibraryDir))("texmap images from the
     expect([...png.subarray(1, 4)].map((c) => String.fromCharCode(c)).join("")).toBe("PNG");
     expect(files["textures/87079pxf.png"]).toBe(files["87079PXF.png"]);
     expect(files["nope.png"]).toBeNull();
+  });
+});
+
+describe("images embedded in a model (0 !DATA)", () => {
+  // A 1 x 1 PNG, base64 (made here, not taken from anywhere), split over two lines as files carry it.
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4/5/hPwAHAQL/lG4ldwAAAABJRU5ErkJggg==";
+  const text = [
+    "0 FILE main.ldr",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 printed.dat",
+    "0 NOFILE",
+    "0 FILE printed.dat",
+    "0 !LDRAW_ORG Unofficial_Part",
+    "0 !TEXMAP START PLANAR -10 0 -10 10 0 -10 -10 0 10 Pic.png",
+    "0 !: 4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10",
+    "0 !TEXMAP END",
+    "0 NOFILE",
+    "0 !DATA Pic.png",
+    `0 !: ${PNG.slice(0, 40)}`,
+    `0 !: ${PNG.slice(40)}`,
+    "",
+  ].join("\r\n");
+
+  it("is a data file of its own: written back as it was, neither a submodel nor a part", () => {
+    const doc = parseDocument(text, "m.mpd");
+    expect(doc.files.map((f) => f.key)).toEqual(["main.ldr", "printed.dat", "pic.png"]);
+    const data = doc.files[2];
+    expect(isDataFile(data)).toBe(true);
+    expect(isDataFile(doc.files[1])).toBe(false);
+    expect(isEmbeddedPart(data)).toBe(false);
+    expect(submodelFiles(doc)).toEqual([]);
+    expect(writeDocument(doc)).toBe(text);
+  });
+
+  it("gives its image, base64, by its normalised name", () => {
+    expect(embeddedImages(parseDocument(text, "m.mpd"))).toEqual([{ name: "pic.png", data: PNG }]);
+  });
+
+  it("isn't geometry to the library parser", () => {
+    const files = parseLDraw(text, "m.mpd");
+    expect(files.map((f) => f.name)).toEqual(["main.ldr", "printed.dat"]);
+    expect(files[1].commands.map((c) => c.t)).toEqual(["texmap", 4, "texend"]);
+  });
+});
+
+describe("Studio's textures (PE_TEX_INFO)", () => {
+  const text = [
+    "0 FILE custom.dat",
+    "0 Custom brick",
+    "0 PE_TEX_PATH -1",
+    "0 PE_TEX_INFO aGVsbG8=",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 s/inner.dat",
+    // The front face, its top corners at the image's top (Studio's v runs from the bottom).
+    "3 16 -10 0 -10 -10 24 -10 10 24 -10 0 1 0 0 1 0",
+    "3 16 -10 0 -10 10 24 -10 10 0 -10 0 1 1 0 1 1",
+    "3 16 0 -5 0 1 -5 0 0 -5 1",
+    "0 NOFILE",
+    "0 FILE s/inner.dat",
+    "0 Inner",
+    "3 16 -10 30 -10 10 30 -10 10 30 10 0.25 0.25 0.75 0.25 0.75 0.75",
+    "0 NOFILE",
+  ].join("\n");
+  const [custom, inner] = parseLDraw(text, "custom.dat");
+
+  it("reads the image (by a key from its content) and each triangle's own coordinates", () => {
+    const key = imageHash("aGVsbG8=");
+    expect(key).toMatch(/^data:/);
+    expect(custom.ownImages).toEqual(new Map([[key, "aGVsbG8="]]));
+    expect(custom.commands.map((c) => c.t)).toEqual(["studiotex", 1, 3, 3, 3]);
+    expect(custom.commands[0]).toEqual({ t: "studiotex", image: key });
+    expect((custom.commands[2] as { uv?: number[] }).uv).toEqual([0, 1, 0, 0, 1, 0]);
+    expect((custom.commands[4] as { uv?: number[] }).uv).toBeUndefined();
+    expect(imageHash("aGVsbG8x")).not.toBe(key);
+  });
+
+  it("lays it on the triangles with coordinates, in the file and the files it draws, v from the top", () => {
+    const files = new Map([
+      ["custom.dat", custom],
+      ["s/inner.dat", inner],
+    ]);
+    const images: string[] = [];
+    const g = buildPartGeometry(
+      custom,
+      (n) => files.get(n),
+      new Map(),
+      new Set(),
+      () => 0,
+      (n) => {
+        if (!images.includes(n)) images.push(n);
+        return images.indexOf(n);
+      },
+    );
+    expect(images).toEqual([imageHash("aGVsbG8=")]);
+    const t = g.texcoords!;
+    const at = (x: number, y: number, z: number) => {
+      const out: number[][] = [];
+      for (let v = 0; v < g.positions.length / 3; v++) {
+        const p = g.positions.subarray(v * 3, v * 3 + 3);
+        if (Math.abs(p[0] - x) + Math.abs(p[1] - y) + Math.abs(p[2] - z) < 1e-4) out.push([...t.subarray(v * 3, v * 3 + 3)]);
+      }
+      return out;
+    };
+    expect(at(-10, 0, -10)).toEqual([[0, 0, 1]]);
+    expect(at(10, 24, -10)).toEqual([[1, 1, 1]]);
+    expect(at(10, 0, -10)).toEqual([[1, 0, 1]]);
+    expect(at(10, 30, 10)).toEqual([[0.75, 0.25, 1]]);
+    expect(at(1, -5, 0)).toEqual([[0, 0, 0]]); // (no coordinates: not textured)
   });
 });

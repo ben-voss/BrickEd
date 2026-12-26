@@ -2,8 +2,10 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
+import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { openModel } from "./helpers.ts";
+import { exampleModel } from "../build/devPaths.ts";
 
 // A white 2 x 4 tile printed with LDraw's texmap extension (87079pxf: a yellow and red "DEFENDER"
 // on black, its image in the library's parts/textures/), beside the same tile plain (87079).
@@ -77,4 +79,120 @@ test("the part preview shows a texmap's image too", async ({ page }) => {
   await expect(page.locator(".preview .caption")).toContainText("DEFENDER");
   const view = page.locator(".preview .view");
   await expect.poll(async () => yellow(page, await view.screenshot()), { timeout: 10_000 }).toBeGreaterThan(500);
+});
+
+test("a texmap's image embedded in the model (0 !DATA) is drawn, and the model saves as it was", async ({ page }) => {
+  await openModel(page, "pyramid4", "editor");
+  // A yellow image, made in the page, embedded in an MPD whose own part (a white square) is printed with it.
+  const png = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 16;
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#f2cd37";
+    g.fillRect(0, 0, 16, 16);
+    return c.toDataURL("image/png").split(",")[1];
+  });
+  const lines = png.match(/.{1,76}/g)!.map((l) => `0 !: ${l}`);
+  const model = [
+    "0 FILE main.ldr",
+    "1 15 0 0 0 1 0 0 0 1 0 0 0 1 printed.dat",
+    "0 NOFILE",
+    "0 FILE printed.dat",
+    "0 Printed square",
+    "0 !LDRAW_ORG Unofficial_Part",
+    "0 BFC CERTIFY CCW",
+    "0 !TEXMAP START PLANAR -40 0 -40 40 0 -40 -40 0 40 e2e-own-yellow.png",
+    "0 !: 4 16 -40 0 -40 -40 0 40 40 0 40 40 0 -40",
+    "0 !TEXMAP FALLBACK",
+    "4 16 -40 0 -40 -40 0 40 40 0 40 40 0 -40",
+    "0 !TEXMAP END",
+    "0 NOFILE",
+    "0 !DATA e2e-own-yellow.png",
+    ...lines,
+    "",
+  ].join("\n");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Open…" }).click();
+  await (await chooser).setFiles({ name: "own.mpd", mimeType: "text/plain", buffer: Buffer.from(model) });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const e = (window as any).brickedStore.editor;
+        return e.name === "own.mpd" && !e.loading && !!e.lastSync;
+      }),
+    )
+    .toBe(true);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).brickedStore.editor.lastSync.missing)).toEqual([]);
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const v = (window as any).brickedStore.editor.viewer;
+    v.setDepthOfField(false);
+    v.setAxisIndicator("off");
+    v.frameModel();
+  });
+  await page.waitForTimeout(1000);
+  const view = page.locator(".viewport-host").filter({ visible: true });
+  expect(await yellow(page, await view.screenshot())).toBeGreaterThan(5000);
+  // The model tree shows the part, not the image.
+  await expect(page.locator(".tree")).not.toContainText("e2e-own-yellow");
+  // Saved (downloaded, in the browser) as it was read.
+  const download = page.waitForEvent("download");
+  await page.keyboard.press("ControlOrMeta+s");
+  const saved = await (await download).path();
+  expect((await import("node:fs")).readFileSync(saved, "utf8")).toBe(model);
+});
+
+const STUDIO_SAMPLE = exampleModel("studio_texmaps1.io") ?? "";
+
+test("Studio's textures (PE_TEX_INFO) on a Studio file's custom parts are drawn", async ({ page }) => {
+  test.skip(!fs.existsSync(STUDIO_SAMPLE), "needs buildinginstructions.js's Studio sample");
+  // (Realistic: it draws no black edge lines, so black is the textures' checkers.)
+  await openModel(page, "pyramid4", "realistic");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Open…" }).click();
+  await (await chooser).setFiles(STUDIO_SAMPLE);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const e = (window as any).brickedStore.editor;
+          return e.name === "studio_texmaps1.ldr" && !e.loading && !!e.lastSync;
+        }),
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).brickedStore.editor.lastSync.missing)).toEqual([]);
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const v = (window as any).brickedStore.editor.viewer;
+    v.setDepthOfField(false);
+    v.setAxisIndicator("off");
+    v.frameModel();
+  });
+  await page.waitForTimeout(1500);
+  const png = await page.locator(".viewport-host").filter({ visible: true }).screenshot();
+  const p = await page.context().newPage();
+  const black = await p.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = img.width;
+    c.height = img.height;
+    const g = c.getContext("2d")!;
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] < 45 && d[i + 1] < 45 && d[i + 2] < 45) n++;
+    return n;
+  }, png.toString("base64"));
+  await p.close();
+  // (About 2,750 with them, at the test's screen size; about 850 without, the darkest shade of the black parts.)
+  expect(black).toBeGreaterThan(1800);
 });

@@ -28,6 +28,8 @@ export interface TriCmd {
   t: 3;
   color: number;
   p: number[];
+  /** Studio's texture coordinates, u and v per corner (v from the image's bottom), when the line has them (see StudioTexCmd). */
+  uv?: number[];
 }
 export interface QuadCmd {
   t: 4;
@@ -66,8 +68,19 @@ export interface TexmapCmd {
 export interface TexmapEndCmd {
   t: "texend";
 }
+/**
+ * BrickLink Studio's texture: `0 PE_TEX_INFO <base64 PNG>`, laid on the
+ * triangles that give their own texture coordinates (TriCmd.uv), in this
+ * file and the files it draws. (Its `0 PE_TEX_PATH` line, always -1 in
+ * practice, isn't read.)
+ */
+export interface StudioTexCmd {
+  t: "studiotex";
+  /** The image's key: "data:" and a hash of its content (see imageHash). */
+  image: string;
+}
 
-export type Cmd = RefCmd | LineCmd | TriCmd | QuadCmd | CondCmd | WindingCmd | TexmapCmd | TexmapEndCmd;
+export type Cmd = RefCmd | LineCmd | TriCmd | QuadCmd | CondCmd | WindingCmd | TexmapCmd | TexmapEndCmd | StudioTexCmd;
 
 export interface LDrawFile {
   name: string;
@@ -82,6 +95,24 @@ export interface LDrawFile {
   primitive?: boolean;
   /** The images its texmaps lay on (normalised names, deduplicated), if any. */
   images?: string[];
+  /** Images it carries itself (Studio's PE_TEX_INFO): base64, by key. */
+  ownImages?: Map<string, string>;
+}
+
+/**
+ * A key for an image given in a file (embedded, or Studio's): "data:" and a
+ * hash of its base64 (two 32-bit FNV-1a hashes and its length), so images are
+ * told apart by content, whatever they are called.
+ */
+export function imageHash(base64: string): string {
+  let a = 0x811c9dc5,
+    b = 0x01000193 ^ 0x5bd1e995;
+  for (let i = 0; i < base64.length; i++) {
+    const c = base64.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x5bd1e995);
+  }
+  return `data:${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}${base64.length.toString(36)}`;
 }
 
 export function normaliseName(name: string): string {
@@ -145,6 +176,8 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
   let fallback = false;
   /** Texmaps started inside a fallback (left out with it): their ENDs aren't the fallback's. */
   let fallbackDepth = 0;
+  /** In a `0 !DATA` block (an embedded image: its `0 !:` lines are base64, not geometry). */
+  let inData = false;
   let images = new Set<string>();
 
   const finish = (f: LDrawFile) => {
@@ -167,6 +200,14 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
   for (const raw of text.split(/\r?\n/)) {
     let line = raw.trim();
     if (!line) continue;
+    if (inData) {
+      if (/^0\s+!:/.test(line)) continue;
+      inData = false;
+    }
+    if (/^0\s+!DATA\s/.test(line)) {
+      inData = true;
+      continue;
+    }
     let type = line.charCodeAt(0) - 48;
 
     // "0 !: <line>": geometry only programs that draw texmaps draw (as we do).
@@ -178,6 +219,13 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
 
     if (type === 0) {
       const t = line.split(/\s+/);
+      if (t[1] === "PE_TEX_INFO" && t[2]) {
+        const f = cur ?? start(defaultName);
+        const image = imageHash(t[2]);
+        (f.ownImages ??= new Map()).set(image, t[2]);
+        f.commands.push({ t: "studiotex", image });
+        continue;
+      }
       if (t[1] === "!TEXMAP") {
         const f = cur ?? start(defaultName);
         if (fallback) {
@@ -252,6 +300,14 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
     if (t.length < 2 + n) continue;
     const p = new Array<number>(n);
     for (let i = 0; i < n; i++) p[i] = +t[2 + i];
+    if (type === 3 && t.length === 17) {
+      const uv = t.slice(11, 17).map(Number);
+      if (uv.every(Number.isFinite)) {
+        f.commands.push({ t: 3, color, p, uv });
+        invertNext = false;
+        continue;
+      }
+    }
     f.commands.push({ t: type, color, p } as LineCmd | TriCmd | QuadCmd | CondCmd);
     invertNext = false;
   }

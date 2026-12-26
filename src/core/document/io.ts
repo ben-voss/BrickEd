@@ -60,7 +60,8 @@ export function parseDocument(text: string, fileName: string): LdrDocument {
   for (const raw of rawLines) {
     const trimmed = raw.trim();
     if (isMpd) {
-      if (/^0\s+FILE\s/i.test(trimmed)) {
+      // (An embedded image, 0 !DATA, is a file of its own: see isDataFile.)
+      if (/^0\s+(FILE|!DATA)\s/i.test(trimmed)) {
         const name = restAfterTokens(trimmed, 2);
         cur = { name, key: normaliseName(name), header: raw, lines: [], noFile: null };
         doc.files.push(cur);

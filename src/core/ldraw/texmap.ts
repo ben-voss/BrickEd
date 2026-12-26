@@ -23,7 +23,8 @@ import type { TexmapCmd, TexmapMethod } from "./parse";
  *                image covers `a` degrees across and `b` up and down.
  */
 export interface Projection {
-  method: TexmapMethod;
+  /** "uv": Studio's, each triangle giving its corners' own coordinates (not projected; see texCoordOf's callers). */
+  method: TexmapMethod | "uv";
   /** P1, in the space the points were taken into. */
   o: [number, number, number];
   /** PLANAR: P1 to P2 and P1 to P3, each over its length squared. Else the frame: right, up, forward (unit). */
@@ -92,6 +93,7 @@ export function projectionOf(cmd: TexmapCmd, m: readonly number[]): Projection |
 export function texCoordOf(p: Projection, x: number, y: number, z: number): [number, number] {
   const d: V3 = [x - p.o[0], y - p.o[1], z - p.o[2]];
   if (p.method === "planar") return [dot(d, p.u), dot(d, p.v)];
+  if (p.method === "uv") return [0, 0];
   const right = dot(d, p.u),
     up = dot(d, p.v),
     fwd = dot(d, p.w);

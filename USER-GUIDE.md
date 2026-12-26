@@ -424,7 +424,7 @@ Both are the right way up and in metres (1 LDU = 0.4 mm). Edge lines and submode
 
 BrickLink Studio's `.io` files open with **File › Open**, and **File › Export Studio Model (.io)…** writes one.
 
-- **Opening** reads the model as a new, untitled document, so the `.io` is never overwritten. Custom parts in the file come in with it. Studio's textures aren't drawn (LDraw's own printed parts are), and parts only Studio's library has count as missing.
+- **Opening** reads the model as a new, untitled document, so the `.io` is never overwritten. Custom parts in the file come in with it. Their textures are drawn, and parts only Studio's library has count as missing.
 - **Exporting** writes the model and its submodels, the document's own parts, and a picture of the active view. Exported files haven't been tried in Studio itself.
 
 ## Settings and rendering
