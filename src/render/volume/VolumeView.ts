@@ -224,7 +224,7 @@ uniform float uOrtho;
 in vec3 vLocal;
 
 void main() {
-  gInfo = vec4(0.0, 0.0, 0.0, 1.0);
+  gInfo = vec4(0.5, 0.5, 0.0, 1.0);
   gAlbedo = vec4(0.0, 0.0, 0.0, 1.0);
   gEnvSpec = vec4(0.0, 0.0, 0.0, 1.0);
   vec3 dir = uOrtho > 0.5 ? normalize(uOrthoDir) : normalize(vLocal - uEye);

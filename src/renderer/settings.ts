@@ -55,6 +55,11 @@ export interface ViewSettings {
   motionResolution: boolean;
   halfReflections: boolean;
   halfDepthOfField: boolean;
+  /** The screen-space pipeline's G-buffer: multisampling (4, 2, 0), precision, three targets in place of four, and FXAA after. */
+  gbufferSamples: number;
+  gbufferPrecision: "half" | "albedo8" | "all8";
+  gbufferPacked: boolean;
+  fxaa: boolean;
 }
 
 export interface Settings {
@@ -104,6 +109,11 @@ export const DEFAULTS: Readonly<Settings> = {
     motionResolution: true,
     halfReflections: true,
     halfDepthOfField: true,
+    // Light by default (see the Speed settings): no multisampling, 8-bit targets, edges smoothed after.
+    gbufferSamples: 0,
+    gbufferPrecision: "all8",
+    gbufferPacked: false,
+    fxaa: true,
   },
   // The large grid (a stud across, a brick up, quarter turns), as Editor.ts's GRID_PRESETS.large.
   grid: { across: 20, vertical: 24, angle: 90, snap: true, studs: true, collide: false },
@@ -172,6 +182,10 @@ const CHECKS: { [K in Key]: Settings[K] extends object ? Record<keyof Settings[K
     motionResolution: isBool,
     halfReflections: isBool,
     halfDepthOfField: isBool,
+    gbufferSamples: oneOf(0, 2, 4),
+    gbufferPrecision: oneOf("half", "albedo8", "all8"),
+    gbufferPacked: isBool,
+    fxaa: isBool,
   },
   grid: { across: isPositive, vertical: isPositive, angle: isPositive, snap: isBool, studs: isBool, collide: isBool },
   pivot: oneOf("auto", "centre", "origin"),
