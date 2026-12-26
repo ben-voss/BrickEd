@@ -370,7 +370,7 @@ function webHost(): Host {
     exportFile: async (name, data, _filter, companions = []) => {
       const base = baseName(name);
       download(name, fillName(data, base));
-      for (const c of companions) download(`${base}.${c.extension}`, fillName(c.data, base));
+      for (const c of companions) download(`${base}${c.suffix ?? ""}.${c.extension}`, fillName(c.data, base));
       return name;
     },
     setWindowState: (s) => {

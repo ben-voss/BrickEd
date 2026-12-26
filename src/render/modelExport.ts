@@ -34,9 +34,10 @@ import type { PartModel } from "./parts/PartModels";
  * the model turned upright (half a turn about X) and in metres, so it
  * arrives the right way up and at its real size.
  *
- * glTF also gets the texmaps' images. A glTF material can't lay an image
- * over its colour by the image's alpha, as the brick shader does, so each
- * image is baked onto each colour it is on (see bakeTexmap).
+ * Both also get the texmaps' images. Neither format's material can lay an
+ * image over its colour by the image's alpha, as the brick shader does, so
+ * each image is baked onto each colour it is on (see bakeTexmap). glTF keeps
+ * them inside; OBJ's go beside it as PNGs its MTL names.
  */
 
 /** Metres per LDU. */
@@ -316,14 +317,128 @@ export function objVertexCount(source: ExportSource): number {
   return n;
 }
 
+/** A corner made where a printed triangle is cut at its image's edge: in part space, with its image coordinates. */
+interface CutCorner {
+  pos: number[];
+  nor: number[];
+  u: number;
+  v: number;
+  wraps: boolean;
+}
+
+/**
+ * A printed group's triangles cut where they cross the image's edge: the
+ * pieces on the image (`inside`) and off it (`outside`), as polygons of
+ * vertex indices, those past the model's own vertices being `extra`'s.
+ */
+interface PrintCut {
+  inside: number[][];
+  outside: number[][];
+}
+
+/**
+ * Cuts each printed group's triangles at the edges of its image (only
+ * above and below for one that repeats across). OBJ can't say an image
+ * stops at its edge (MTL's `-clamp` is for both directions, and not every
+ * program reads it), so the part beyond the image is written in the plain
+ * colour, as it is drawn.
+ */
+function cutAtImages(model: PartModel, cg: ColourGroups): { cuts: (PrintCut | null)[]; extra: CutCorner[] } {
+  const tex = model.texcoords;
+  const extra: CutCorner[] = [];
+  const nv = model.positions.length / 3;
+  if (!tex) return { cuts: cg.groups.map(() => null), extra };
+  const corner = (i: number): CutCorner =>
+    i < nv
+      ? {
+          pos: [...model.positions.subarray(i * 3, i * 3 + 3)],
+          nor: [...model.normals.subarray(i * 3, i * 3 + 3)],
+          u: tex[i * 3],
+          v: tex[i * 3 + 1],
+          wraps: tex[i * 3 + 2] < 0,
+        }
+      : extra[i - nv];
+  const EPS = 1e-7;
+  const cuts = cg.groups.map((gr) => {
+    if (!gr.layer) return null;
+    const planes: ((c: CutCorner) => number)[] = [(c) => c.v, (c) => 1 - c.v];
+    if (gr.layer > 0)
+      planes.push(
+        (c) => c.u,
+        (c) => 1 - c.u,
+      );
+    const cut: PrintCut = { inside: [], outside: [] };
+    for (let t = gr.start; t < gr.start + gr.count; t += 3) {
+      let poly = [cg.indices[t], cg.indices[t + 1], cg.indices[t + 2]];
+      for (const f of planes) {
+        const fs = poly.map((i) => {
+          const d = f(corner(i));
+          return Math.abs(d) < EPS ? 0 : d;
+        });
+        if (fs.every((d) => d >= 0)) continue;
+        const inside: number[] = [],
+          outside: number[] = [];
+        for (let k = 0; k < poly.length; k++) {
+          const a = poly[k],
+            b = poly[(k + 1) % poly.length];
+          const fa = fs[k],
+            fb = fs[(k + 1) % poly.length];
+          if (fa >= 0) inside.push(a);
+          if (fa <= 0) outside.push(a);
+          if ((fa > 0 && fb < 0) || (fa < 0 && fb > 0)) {
+            // Where the edge crosses, everything in between.
+            const s = fa / (fa - fb);
+            const ca = corner(a),
+              cb = corner(b);
+            const mix = (x: number[], y: number[]) => x.map((xv, j) => xv + (y[j] - xv) * s);
+            extra.push({
+              pos: mix(ca.pos, cb.pos),
+              nor: mix(ca.nor, cb.nor),
+              u: ca.u + (cb.u - ca.u) * s,
+              v: ca.v + (cb.v - ca.v) * s,
+              wraps: ca.wraps,
+            });
+            const x = nv + extra.length - 1;
+            inside.push(x);
+            outside.push(x);
+          }
+        }
+        if (outside.length >= 3) cut.outside.push(outside);
+        poly = inside;
+        if (poly.length < 3) break;
+      }
+      if (poly.length >= 3) cut.inside.push(poly);
+    }
+    return cut;
+  });
+  return { cuts, extra };
+}
+
+/** A baked texmap image for an OBJ: RGBA rows from the top, to save as `file` (a PNG) beside the MTL. */
+export interface ObjImage {
+  file: string;
+  data: Uint8Array;
+  width: number;
+  height: number;
+}
+
 /**
  * The model as Wavefront OBJ and its MTL. `mtlFile` is the MTL's file name
  * as the OBJ refers to it. Each copy is an object ("o"), with a material per
  * colour; positions in metres, +Y up. MTL colours are sRGB (as LDraw's and
  * other LDraw tools' exports are), with the PBR extension's Pr and Pm.
  * Returned as chunks: a large model's OBJ can be bigger than one string.
+ *
+ * With `source.image`, printed triangles get texture coordinates and a
+ * material of their own per image and colour, whose `map_Kd` is the image
+ * baked onto the colour: `imageFile(n)` names the nth (from 1), as the MTL
+ * refers to it, and `images` holds them to write.
  */
-export function exportObj(source: ExportSource, mtlFile: string): { obj: string[]; mtl: string } {
+export function exportObj(
+  source: ExportSource,
+  mtlFile: string,
+  imageFile: (n: number) => string = (n) => `print-${n}.png`,
+): { obj: string[]; mtl: string; images: ObjImage[] } {
   const toExport = ldrawToExport();
   const obj: string[] = [`# BrickEd\nmtllib ${mtlFile}\n`];
   const mtl: string[] = ["# BrickEd\n"];
@@ -346,13 +461,47 @@ export function exportObj(source: ExportSource, mtlFile: string): { obj: string[
   const fixedMaterial = (rgba: readonly number[]) =>
     material(`fixed_${fixedKey(rgba)}`, rgba, rgba[3], rgba[3] < 1 ? [0, 0.06] : [0, 0.28]);
 
+  // An image baked onto a colour: a material like the colour's, white, with the image as its map.
+  const images: ObjImage[] = [];
+  const printed = new Map<string, string | null>();
+  const textured = (name: string, rgb: readonly number[], alpha: number, finish: [number, number], layer: number) => {
+    const key = `${name} ${layer}`;
+    let m = printed.get(key);
+    if (m !== undefined) return m;
+    const pixels = source.image?.(Math.abs(layer) - 1);
+    if (!pixels) {
+      printed.set(key, null);
+      return null;
+    }
+    const wraps = layer < 0;
+    const file = imageFile(images.length + 1);
+    images.push({ file, ...bakeTexmap(pixels, rgb, wraps) });
+    m = `${name}_print_${images.length}`;
+    mtl.push(
+      `\nnewmtl ${m}\nKd 1 1 1\nKa 0 0 0\nKs 0.2 0.2 0.2\nNs ${num((1 - finish[1]) * 200)}\nd ${num(alpha)}\nillum 2\nPr ${num(finish[1])}\nPm ${num(finish[0])}\nmap_Kd ${file}\n`,
+    );
+    printed.set(key, m);
+    return m;
+  };
+  /** A group's material, and whether it is printed (a printed group whose image is missing is plain). */
+  const groupMaterial = (gr: ColourGroups["groups"][number], code: number): { name: string; printed: boolean } => {
+    const plain = gr.colour ? fixedMaterial(gr.colour) : ownMaterial(code);
+    if (!gr.layer) return { name: plain, printed: false };
+    const c = gr.colour ? null : source.colour(code);
+    const rgb = gr.colour ?? c?.rgb ?? [0.5, 0.5, 0.5];
+    const alpha = gr.colour ? gr.colour[3] : (c?.alpha ?? 1);
+    const finish: [number, number] = gr.colour ? (gr.colour[3] < 1 ? [0, 0.06] : [0, 0.28]) : c ? finishOf(c) : [0, 0.28];
+    const t = textured(plain, rgb, alpha, finish, gr.layer);
+    return { name: t ?? plain, printed: t !== null };
+  };
+
   const vertices = objVertexCount(source);
   if (vertices > OBJ_MAX_VERTICES)
     throw new Error(
       `The model is too big for OBJ (${(vertices / 1e6).toFixed(1)} million vertices; OBJ can't share a part's geometry between copies). Export it as glTF instead.`,
     );
 
-  const groups = new Map<string, ColourGroups | null>();
+  const groups = new Map<string, (ColourGroups & ReturnType<typeof cutAtImages>) | null>();
   // Normals are shared across the file: most are a handful of directions.
   const normalIndex = new Map<string, number>();
   const m = new Matrix4();
@@ -360,13 +509,17 @@ export function exportObj(source: ExportSource, mtlFile: string): { obj: string[
   const v = new Vector3();
   const placement = new Float32Array(16);
   let base = 1; // OBJ indices count from 1, across the whole file
+  let vtBase = 1; // and so do texture coordinates, written only for printed parts
   let n = 0;
   for (const p of source.placements) {
     const drawn = p.drawn ?? p.part;
     const model = source.model(drawn);
     if (!model || !model.indices.length) continue;
     let g = groups.get(drawn);
-    if (g === undefined) groups.set(drawn, (g = colourGroups(model)));
+    if (g === undefined) {
+      const cg = colourGroups(model, !!source.image);
+      groups.set(drawn, (g = { ...cg, ...cutAtImages(model, cg) }));
+    }
     if (!g) continue;
     m.fromArray(toColumnMajor(p.m, placement)).premultiply(toExport);
     nm.getNormalMatrix(m);
@@ -376,33 +529,65 @@ export function exportObj(source: ExportSource, mtlFile: string): { obj: string[
     const lines: string[] = [`o ${++n} ${source.label(p.part)} (${c ? colourName(c) : p.color})\n`];
     const pos = model.positions;
     const nor = model.normals;
+    const { extra } = g;
     for (let i = 0; i < pos.length; i += 3) {
       v.fromArray(pos, i).applyMatrix4(m);
       lines.push(`v ${num(v.x)} ${num(v.y)} ${num(v.z)}\n`);
     }
+    for (const x of extra) {
+      v.fromArray(x.pos).applyMatrix4(m);
+      lines.push(`v ${num(v.x)} ${num(v.y)} ${num(v.z)}\n`);
+    }
     // Each vertex's normal, as an index into the file's normals (written as they first appear).
-    const vn = new Uint32Array(nor.length / 3);
-    for (let i = 0; i < nor.length; i += 3) {
-      v.fromArray(nor, i).applyMatrix3(nm).normalize();
-      const key = `${num(Math.round(v.x * 1e4) / 1e4)} ${num(Math.round(v.y * 1e4) / 1e4)} ${num(Math.round(v.z * 1e4) / 1e4)}`;
+    const vn = new Uint32Array(nor.length / 3 + extra.length);
+    const normal = (i: number, d: Vector3) => {
+      d.applyMatrix3(nm).normalize();
+      const key = `${num(Math.round(d.x * 1e4) / 1e4)} ${num(Math.round(d.y * 1e4) / 1e4)} ${num(Math.round(d.z * 1e4) / 1e4)}`;
       let k = normalIndex.get(key);
       if (k === undefined) {
         normalIndex.set(key, (k = normalIndex.size + 1));
         lines.push(`vn ${key}\n`);
       }
-      vn[i / 3] = k;
+      vn[i] = k;
+    };
+    for (let i = 0; i < nor.length; i += 3) normal(i / 3, v.fromArray(nor, i));
+    for (const [j, x] of extra.entries()) normal(nor.length / 3 + j, v.fromArray(x.nor));
+    // Texture coordinates, one per vertex, if any triangle is printed: into the baked image's
+    // inside (one that repeats across has no border there), and v up from the image's bottom.
+    const tex = model.texcoords;
+    const hasVt = !!tex && g.groups.some((gr) => gr.layer !== 0);
+    const vt = (u: number, tv: number, wraps: boolean) => `vt ${num(wraps ? u : toBaked(u))} ${num(1 - toBaked(tv))}\n`;
+    if (hasVt) {
+      for (let i = 0; i < tex.length; i += 3) lines.push(vt(tex[i], tex[i + 1], tex[i + 2] < 0));
+      for (const x of extra) lines.push(vt(x.u, x.v, x.wraps));
     }
-    for (const gr of g.groups) {
-      lines.push(`usemtl ${gr.colour ? fixedMaterial(gr.colour) : ownMaterial(p.color)}\n`);
-      for (let t = gr.start; t < gr.start + gr.count; t += 3) {
-        const a = g.indices[t],
-          b = g.indices[t + (flip ? 2 : 1)],
-          d = g.indices[t + (flip ? 1 : 2)];
-        lines.push(`f ${a + base}//${vn[a]} ${b + base}//${vn[b]} ${d + base}//${vn[d]}\n`);
+    const face = (poly: readonly number[], uv: boolean) => {
+      const corner = (i: number) => `${i + base}/${uv ? i + vtBase : ""}/${vn[i]}`;
+      // As triangles (a fan: the pieces are convex), turned back if mirrored.
+      for (let k = 1; k + 1 < poly.length; k++) {
+        const a = poly[0],
+          b = poly[flip ? k + 1 : k],
+          d = poly[flip ? k : k + 1];
+        lines.push(`f ${corner(a)} ${corner(b)} ${corner(d)}\n`);
       }
+    };
+    for (const [gi, gr] of g.groups.entries()) {
+      const { name, printed } = groupMaterial(gr, p.color);
+      lines.push(`usemtl ${name}\n`);
+      const cut = printed ? g.cuts[gi] : null;
+      if (cut) {
+        for (const poly of cut.inside) face(poly, true);
+        if (cut.outside.length) {
+          lines.push(`usemtl ${gr.colour ? fixedMaterial(gr.colour) : ownMaterial(p.color)}\n`);
+          for (const poly of cut.outside) face(poly, false);
+        }
+        continue;
+      }
+      for (let t = gr.start; t < gr.start + gr.count; t += 3) face([g.indices[t], g.indices[t + 1], g.indices[t + 2]], false);
     }
-    base += pos.length / 3;
+    base += pos.length / 3 + extra.length;
+    if (hasVt) vtBase += tex.length / 3 + extra.length;
     obj.push(lines.join(""));
   }
-  return { obj, mtl: mtl.join("") };
+  return { obj, mtl: mtl.join(""), images };
 }

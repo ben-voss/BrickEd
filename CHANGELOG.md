@@ -22,7 +22,7 @@ and [links](https://example.com) in them.
 - Studio files' custom parts show their textures, each on the lines its `PE_TEX_PATH` picks.
 - A printed part whose image is missing shows the plain version its file gives for that (`FALLBACK`).
 - Prints on transparent parts are opaque ink, not tinted glass.
-- glTF export carries the prints.
+- glTF and OBJ export carry the prints (OBJ's as PNG images beside it).
 - Copying printed parts copies the images the model carries for them.
 - Prints' images are freed once nothing shows them, and small images take a quarter of the memory.
 

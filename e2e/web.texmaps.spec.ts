@@ -4,7 +4,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Download, type Page } from "@playwright/test";
 import { command, openModel } from "./helpers.ts";
 import { exampleModel } from "../build/devPaths.ts";
 
@@ -336,4 +336,30 @@ test("export as glTF carries the prints: images baked onto their colours, with t
   const withPrint = prims.filter((p: { material: number }) => printed.includes(json.materials[p.material]));
   expect(withPrint.length).toBeGreaterThan(0);
   for (const p of withPrint) expect(p.attributes.TEXCOORD_0).toBeDefined();
+});
+
+test("export as OBJ carries the prints: baked PNGs beside it, named by its MTL, on faces with texture coordinates", async ({ page }) => {
+  await openExample(page, "texmaps-own.mpd");
+  const got = new Map<string, Download>();
+  page.on("download", (d) => got.set(d.suggestedFilename(), d));
+  await command(page, "export-obj");
+  await expect.poll(() => got.has("texmaps-own.mtl")).toBe(true);
+  const mtl = fs.readFileSync((await got.get("texmaps-own.mtl")!.path())!, "utf8");
+  const maps = [...mtl.matchAll(/^map_Kd (?:-clamp on )?(\S+)$/gm)].map((m) => m[1]);
+  expect(maps.length).toBeGreaterThanOrEqual(4);
+  expect(maps[0]).toBe("texmaps-own-print-1.png");
+  await expect.poll(() => maps.every((f) => got.has(f))).toBe(true);
+  for (const f of maps) {
+    const png = fs.readFileSync((await got.get(f)!.path())!);
+    expect(png.subarray(1, 4).toString("latin1")).toBe("PNG");
+  }
+  const obj = fs.readFileSync((await got.get("texmaps-own.obj")!.path())!, "utf8");
+  expect(obj).toMatch(/^vt [\d.]+ [\d.]+$/m);
+  // Each printed material's faces have texture coordinates; the others none.
+  const printed = new Set([...mtl.matchAll(/^newmtl (\S+)\n(?:(?!newmtl)[\s\S])*?map_Kd/gm)].map((m) => m[1]));
+  let material = "";
+  for (const line of obj.split("\n")) {
+    if (line.startsWith("usemtl ")) material = line.slice(7);
+    else if (line.startsWith("f ")) expect(/\/\d+\//.test(line.split(" ")[1])).toBe(printed.has(material));
+  }
 });
