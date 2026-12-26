@@ -190,6 +190,7 @@ export class GeometryClient {
     return {
       parts: r.names.filter((n) => n !== "missing.dat").map((name) => ({ name }) as PartGeometryData),
       studKinds: [],
+      images: [],
       missing: r.names.filter((n) => n === "missing.dat"),
       filesLoaded: 0,
       timings: { fetchParse: 0, geometry: 0 },

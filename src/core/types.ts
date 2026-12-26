@@ -16,6 +16,9 @@ export interface ColorDef {
   material: "plastic" | "chrome" | "metal" | "pearl" | "rubber" | "other";
 }
 
+/** The size, in pixels, each texmap image is stretched to (square) for the texture holding them all. */
+export const TEXMAP_SIZE = 1024;
+
 /** Shaded triangles (indexed, welded, smoothed) for one detail level. */
 export interface MeshData {
   positions: Float32Array;
@@ -46,6 +49,14 @@ export interface MeshData {
   bevel: Float32Array;
   /** indices[0, solidIndexCount) are solid; the rest are fixed-transparent ("glass"). */
   solidIndexCount: number;
+  /**
+   * Texmaps (LDraw's !TEXMAP), only for a mesh with any: per vertex (u, v,
+   * image), u and v across the image from its top-left (0 to 1 over it; outside
+   * it, the image doesn't cover the vertex), image its index + 1, or 0 for an
+   * untextured vertex. The worker's index is PartsResult.images'; GeometryClient
+   * turns it into the texture's layer (see render/texmaps.ts).
+   */
+  texcoords?: Float32Array;
 }
 
 /**
@@ -143,6 +154,15 @@ export interface PartsResult {
    * PartStuds.kind refers to; it is stable for the life of the worker.
    */
   studKinds: { kind: number; data: PartGeometryData }[];
+  /**
+   * Every texmap image the worker has met, by the index MeshData.texcoords
+   * refers to (stable for the life of the worker). Each one's `data` comes
+   * once, in the first result after it is met: the image as RGBA bytes
+   * (premultiplied by alpha), TEXMAP_SIZE square (stretched to it: texmaps
+   * cover their image 0 to 1 whatever its shape), or null if it couldn't be
+   * found or read.
+   */
+  images: { name: string; data?: Uint8Array | null }[];
   /** Files that couldn't be found (requested parts or their subfiles). */
   missing: string[];
   filesLoaded: number;

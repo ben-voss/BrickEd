@@ -1,0 +1,208 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+import { describe, expect, it } from "vitest";
+import { parseLDraw, type LDrawFile, type TexmapCmd } from "../../src/core/ldraw/parse";
+import { projectionOf, texCoordOf } from "../../src/core/ldraw/texmap";
+import { buildPartGeometry } from "../../src/worker/geometry";
+import { LibraryService } from "../../src/main/library/LibraryService";
+import { testLibraryDir } from "../../build/devPaths.ts";
+import type { ColorDef } from "../../src/core/types";
+
+const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+const texmap = (method: TexmapCmd["method"], p: number[], a: number[] = []): TexmapCmd => ({
+  t: "texmap",
+  next: false,
+  method,
+  p,
+  a,
+  image: "x.png",
+});
+const close = (got: number[], want: number[]) => got.forEach((g, i) => expect(g).toBeCloseTo(want[i], 5));
+
+describe("texmap parsing", () => {
+  const part = (lines: string[]) => parseLDraw(["0 A part", "0 !LDRAW_ORG Part", ...lines].join("\n"), "p.dat")[0];
+
+  it("reads START with its points and image, draws the !: lines, and leaves out the fallback", () => {
+    const f = part([
+      "0 !TEXMAP START PLANAR -10 0 -10 10 0 -10 -10 0 10 Pic.PNG",
+      "0 !: 4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10",
+      "0 !: 1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\in.dat",
+      "0 !TEXMAP FALLBACK",
+      "4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\fallback.dat",
+      "0 !TEXMAP END",
+      "3 16 0 0 0 1 0 0 0 0 1",
+    ]);
+    expect(f.commands.map((c) => c.t)).toEqual(["texmap", 4, 1, "texend", 3]);
+    const t = f.commands[0] as TexmapCmd;
+    expect(t).toMatchObject({ next: false, method: "planar", image: "pic.png", a: [] });
+    expect(t.p).toEqual([-10, 0, -10, 10, 0, -10, -10, 0, 10]);
+    expect(f.refs).toEqual(["s/in.dat"]);
+    expect(f.images).toEqual(["pic.png"]);
+  });
+
+  it("reads NEXT, the angles of the curved methods, quoted names and a glossmap after the image", () => {
+    const f = part([
+      '0 !TEXMAP NEXT CYLINDRICAL 0 0 0 0 -10 0 10 0 0 90 "my pics\\\\a \\"b\\".png" GLOSSMAP g.png',
+      "3 16 0 0 0 1 0 0 0 0 1",
+      "0 !TEXMAP START SPHERICAL 0 0 0 0 0 -10 10 0 0 180 90 s/ball.png",
+      "0 !TEXMAP END",
+    ]);
+    const [c, , s] = f.commands as TexmapCmd[];
+    expect(c).toMatchObject({ next: true, method: "cylindrical", a: [90], image: 'my pics/a "b".png' });
+    expect(s).toMatchObject({ next: false, method: "spherical", a: [180, 90], image: "s/ball.png" });
+  });
+
+  it("keeps a START it can't read paired with its END, and an END inside a fallback is the fallback's own", () => {
+    const f = part([
+      "0 !TEXMAP START PLANAR 1 2 nope.png",
+      "0 !TEXMAP END",
+      "0 !TEXMAP START PLANAR 0 0 0 1 0 0 0 1 0 a.png",
+      "0 !TEXMAP FALLBACK",
+      "0 !TEXMAP START PLANAR 0 0 0 1 0 0 0 1 0 b.png",
+      "0 !TEXMAP END",
+      "3 16 0 0 0 1 0 0 0 0 1",
+      "0 !TEXMAP END",
+    ]);
+    expect(f.commands.map((c) => c.t)).toEqual(["texmap", "texend", "texmap", "texend"]);
+    expect((f.commands[0] as TexmapCmd).image).toBe("");
+    expect(f.images).toEqual(["a.png"]);
+  });
+});
+
+describe("texmap projections", () => {
+  it("planar: P1 the image's top-left, P2 its top-right, P3 its bottom-left", () => {
+    const p = projectionOf(texmap("planar", [-10, 0, -20, 10, 0, -20, -10, 0, 20]), IDENTITY)!;
+    close(texCoordOf(p, -10, 0, -20), [0, 0]);
+    close(texCoordOf(p, 10, 0, -20), [1, 0]);
+    close(texCoordOf(p, -10, 0, 20), [0, 1]);
+    close(texCoordOf(p, 0, -7, 0), [0.5, 0.5]); // (straight through the plane)
+    close(texCoordOf(p, 30, 0, 60), [2, 2]); // outside: past 1
+  });
+
+  it("takes its points through the matrix of the file it is in", () => {
+    // A quarter turn about Y and moved: the image goes with the geometry.
+    const m = [0, 0, 1, 0, 1, 0, -1, 0, 0, 100, 0, 0];
+    const p = projectionOf(texmap("planar", [0, 0, 0, 10, 0, 0, 0, 10, 0]), m)!;
+    close(texCoordOf(p, 100, 0, -10), [1, 0]);
+    close(texCoordOf(p, 100, 10, 0), [0, 1]);
+  });
+
+  it("cylindrical: P3's side the image's middle, left to right seen from outside, from the top (P2) down", () => {
+    // Bottom at the origin, top 10 up (LDraw -Y), the image's middle facing -Z (the front), a quarter of the way round.
+    const p = projectionOf(texmap("cylindrical", [0, 0, 0, 0, -10, 0, 0, 0, -5], [90]), IDENTITY)!;
+    close(texCoordOf(p, 0, 0, -5), [0.5, 1]);
+    close(texCoordOf(p, 0, -10, -5), [0.5, 0]);
+    // Seen from the front (from -Z, with +X to the right), 45° to the right is the image's right edge.
+    const r = Math.SQRT1_2 * 5;
+    close(texCoordOf(p, r, -5, -r), [1, 0.5]);
+    close(texCoordOf(p, -r, -5, -r), [0, 0.5]);
+  });
+
+  it("spherical: P2 the image's middle, up (P2 - P1) x (P3 - P1), left to right seen from outside", () => {
+    // As 61287p01 (a ball's face): centre, the middle facing -X, P3 making the plane level.
+    const p = projectionOf(texmap("spherical", [0, -20, 0, -26, -20, 0, 0, -20, -26], [180, 90]), IDENTITY)!;
+    close(texCoordOf(p, -26, -20, 0), [0.5, 0.5]);
+    // Up (LDraw -Y) 45°: a quarter of the way up the image's 90°, from its middle.
+    close(texCoordOf(p, -13, -33, 0), [0.5, 0]);
+    // Seen from -X, with up -Y, the right is -Z (P3's side): 90° there is the image's right edge (it covers 180°).
+    close(texCoordOf(p, 0, -20, -26), [1, 0.5]);
+    close(texCoordOf(p, 0, -20, 26), [0, 0.5]);
+  });
+
+  it("none for degenerate points", () => {
+    expect(projectionOf(texmap("planar", [0, 0, 0, 0, 0, 0, 0, 1, 0]), IDENTITY)).toBeNull();
+    expect(projectionOf(texmap("cylindrical", [0, 0, 0, 0, -1, 0, 0, -3, 0], [90]), IDENTITY)).toBeNull();
+  });
+});
+
+describe("texmapped geometry", () => {
+  const colors = new Map<number, ColorDef>();
+  const files = new Map<string, LDrawFile>();
+  const add = (name: string, lines: string[]) => {
+    const f = parseLDraw(lines.join("\n"), name)[0];
+    f.name = name;
+    files.set(name, f);
+    return f;
+  };
+  // A square in the subfile; the texmap, in the part, covers its left half (and a triangle after the texmap, none).
+  add("s/sq.dat", ["0 Square", "0 !LDRAW_ORG Subpart", "4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10"]);
+  const part = add("p.dat", [
+    "0 Part",
+    "0 !LDRAW_ORG Part",
+    "0 !TEXMAP START PLANAR -10 0 -10 0 0 -10 -10 0 10 pic.png",
+    "1 16 0 -8 0 1 0 0 0 1 0 0 0 1 s/sq.dat",
+    "0 !TEXMAP END",
+    "0 !TEXMAP NEXT PLANAR 0 0 0 1 0 0 0 0 1 other.png",
+    "3 16 0 -20 0 5 -20 0 0 -20 5",
+    "3 16 0 -30 0 5 -30 0 0 -30 5",
+  ]);
+  const images: string[] = [];
+  const g = buildPartGeometry(
+    part,
+    (n) => files.get(n),
+    colors,
+    new Set(),
+    () => 0,
+    (n) => {
+      if (!images.includes(n)) images.push(n);
+      return images.indexOf(n);
+    },
+  );
+
+  it("each vertex: where on its image, and which image (+ 1), or 0 untextured", () => {
+    expect(images).toEqual(["pic.png", "other.png"]);
+    const t = g.texcoords!;
+    expect(t.length).toBe((g.positions.length / 3) * 3);
+    const at = (x: number, y: number, z: number) => {
+      for (let v = 0; v < g.positions.length / 3; v++) {
+        const p = g.positions.subarray(v * 3, v * 3 + 3);
+        if (Math.abs(p[0] - x) + Math.abs(p[1] - y) + Math.abs(p[2] - z) < 1e-4) return [...t.subarray(v * 3, v * 3 + 3)];
+      }
+      return null;
+    };
+    close(at(-10, -8, -10)!, [0, 0, 1]);
+    close(at(10, -8, -10)!, [2, 0, 1]); // (beyond the image: it covers the left half)
+    close(at(10, -8, 10)!, [2, 1, 1]);
+    close(at(5, -20, 0)!, [5, 0, 2]); // NEXT: the next line only
+    close(at(5, -30, 0)!, [0, 0, 0]);
+  });
+
+  it("none without an image index, or in a part without texmaps", () => {
+    expect(
+      buildPartGeometry(
+        part,
+        (n) => files.get(n),
+        colors,
+        new Set(),
+        () => 0,
+      ).texcoords,
+    ).toBeUndefined();
+    expect(
+      buildPartGeometry(
+        files.get("s/sq.dat")!,
+        (n) => files.get(n),
+        colors,
+        new Set(),
+        () => 0,
+        () => 0,
+      ).texcoords,
+    ).toBeUndefined();
+  });
+});
+
+describe.runIf(LibraryService.isLibrary(testLibraryDir))("texmap images from the library", () => {
+  it("looks under textures/ first, then as named; null for none", async () => {
+    const s = new LibraryService(testLibraryDir);
+    const r = await s.handle("ldraw/images", new URLSearchParams(), "POST", async () =>
+      JSON.stringify({ names: ["87079PXF.png", "textures/87079pxf.png", "nope.png"] }),
+    );
+    const { files } = JSON.parse(r!.body) as { files: Record<string, string | null> };
+    const png = Buffer.from(files["87079PXF.png"]!, "base64");
+    expect([...png.subarray(1, 4)].map((c) => String.fromCharCode(c)).join("")).toBe("PNG");
+    expect(files["textures/87079pxf.png"]).toBe(files["87079PXF.png"]);
+    expect(files["nope.png"]).toBeNull();
+  });
+});

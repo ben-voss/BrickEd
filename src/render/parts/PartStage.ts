@@ -25,6 +25,7 @@ import { finishOf } from "@core/ldraw/colors";
 import type { ColorDef } from "@core/types";
 import { EDITOR_LOOK, EDITOR_SUN, StudioEnvironment } from "../StudioEnvironment";
 import type { PartModel } from "./PartModels";
+import { withTexmaps } from "../texmaps";
 
 /**
  * One part on its own, lit and drawn in the editor style (the viewport's
@@ -75,8 +76,8 @@ export class PartStage {
     this.scene.add(this.root);
 
     const common = { vertexColors: true, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 };
-    this.opaque = new MeshStandardMaterial({ ...common, roughness: 0.28 });
-    this.glass = new MeshStandardMaterial({ ...common, roughness: 0.1, transparent: true, depthWrite: false });
+    this.opaque = withTexmaps(new MeshStandardMaterial({ ...common, roughness: 0.28 }));
+    this.glass = withTexmaps(new MeshStandardMaterial({ ...common, roughness: 0.1, transparent: true, depthWrite: false }));
   }
 
   get current(): PartModel | null {
@@ -105,6 +106,7 @@ export class PartStage {
     g.setAttribute("position", new BufferAttribute(model.positions, 3));
     g.setAttribute("normal", new BufferAttribute(model.normals, 3));
     g.setAttribute("color", new BufferAttribute(resolve(model.colours), 4));
+    if (model.texcoords) g.setAttribute("vtex", new BufferAttribute(model.texcoords, 3));
     g.setIndex(new BufferAttribute(model.indices, 1));
     g.addGroup(0, model.solid, rgba[3] < 1 ? 1 : 0);
     g.addGroup(model.solid, Infinity, 1);

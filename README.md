@@ -198,6 +198,8 @@ All views, in every document, draw with one WebGL renderer (`src/render/RenderHu
 
 The worker draws a part's curves as round as it can. Wherever a curve primitive (a cylinder, disc, edge or ring of a circle) has a radius of 6 LDU or more, as a pin hole or a beam's rounded end does, it uses the library's 48-segment version (`p/48/`) in place of the usual 16. Smaller curves keep 16, and distant copies use the 8-segment versions (`p/8/`). Studs keep the library's own, as there can be tens of thousands of them. In a large model this takes the parts' geometry from 50k to 95k triangles, with no change in frame time (`hiResName` in `src/worker/geometry.ts`).
 
+Printed parts drawn with LDraw's texmap extension (`!TEXMAP`) show their images. The parser keeps the texmaps and the `0 !:` lines, and leaves out the fallback geometry (`parseLDraw`). The worker works out where each vertex lies on its image (`src/core/ldraw/texmap.ts`, the same planar, cylindrical and spherical projections as LDView's), and sends each image once, stretched to 1024 pixels square and premultiplied by its alpha in linear light. Every image is a layer of one array texture that all views share (`src/render/texmaps.ts`), so a textured part needs no material of its own. The brick shader lays the image over the part's colour by its alpha, only where it covers the part. A textured mesh carries `vtex`, (u, v, layer + 1); other meshes have none, and read 0. The realistic style's instanced parts used all 16 of WebGL's vertex attributes with it, so two of the rounded edges' values ride in the spare half of `vfin`.
+
 The realistic style's light comes from the **brick-grid volume** (`src/render/volume/`): how full of plastic each cell of the model's space is, in cells of half a stud by half a plate, kept up to date as copies move. The light worked out from it is the same from every view and every frame, so nothing has to settle:
 
 - **Sky probes** (`SkyProbes.ts`) trace cones from a grid of probes through the volume, for how much sky each side of each probe sees.
@@ -236,7 +238,8 @@ The icon is a 2×2 brick in isometric view, held in the teal selection corners t
 
 - Directions in a submodel assume it is placed with a rotation (no mirroring or scaling), as submodels are in practice.
 - Part pictures aren't saved between sessions.
-- Texmaps (LDraw's `!TEXMAP` images on parts) aren't drawn, and transparent parts are sorted rather than drawn with order-independent transparency.
+- Transparent parts are sorted rather than drawn with order-independent transparency.
+- Texmap images embedded in a model (`0 !DATA`) and Studio's textures (`PE_TEX_INFO`) aren't drawn, nor are texmaps' glossmaps. Model export leaves texmap images out.
 - Motor speeds aren't saved with the model.
 - Document tabs can't be dragged to reorder them, or to show two documents side by side.
 - The unsaved-changes prompts in Electron (closing a tab or the window), and the native Open and Save dialogs, haven't been tested automatically. The Electron spec saves to a path it already knows.

@@ -22,6 +22,7 @@ import { ZipArchive, type ZipFileEntry } from "./ZipArchive";
  * geometry worker see identical endpoints in both:
  *
  *   POST <base>/ldraw/batch   { names: string[] } -> { files: { [name]: { kind, text } | null } }
+ *   POST <base>/ldraw/images  { names: string[] } -> { files: { [name]: base64 PNG | null } } (texmaps)
  *   GET  <base>/ldconfig      -> LDConfig.ldr text
  *   GET  <base>/models        -> [{ id, label, size }]
  *   GET  <base>/model?id=...  -> model text
@@ -147,15 +148,42 @@ export class LibraryService {
   }
 
   async batch(names: string[]) {
-    const idx = this.getIndex();
+    const read = await this.read(names);
     const files: Record<string, { kind: LibraryKind; text: string } | null> = {};
+    for (const name of names) {
+      const r = read.get(name);
+      files[name] = r ? { kind: r.kind, text: r.data.toString("utf8") } : null;
+    }
+    return { files };
+  }
+
+  /**
+   * Texmap images (PNG), base64: each looked up under textures/ first, then
+   * as named (as LDraw's texmap extension says), in the parts' folders.
+   */
+  async images(names: string[]) {
+    const idx = this.getIndex();
+    const where = names.map((n) => [`textures/${normalise(n)}`, normalise(n)].find((k) => idx.has(k)) ?? null);
+    const read = await this.read(where.filter((w): w is string => w !== null));
+    const files: Record<string, string | null> = {};
+    names.forEach((name, i) => {
+      const r = where[i] ? read.get(where[i]) : undefined;
+      files[name] = r ? r.data.toString("base64") : null;
+    });
+    return { files };
+  }
+
+  /** Library files' bytes, by name (as indexed). */
+  private async read(names: string[]): Promise<Map<string, { kind: LibraryKind; data: Buffer }>> {
+    const idx = this.getIndex();
+    const files = new Map<string, { kind: LibraryKind; data: Buffer }>();
     // Files from the zips are read together, one open per archive.
     const fromZip = new Map<ZipArchive, { name: string; entry: ZipFileEntry; kind: LibraryKind }[]>();
     await Promise.all(
       names.map(async (name) => {
         const hit = idx.get(normalise(name));
-        if (!hit) files[name] = null;
-        else if ("file" in hit) files[name] = { kind: hit.kind, text: await fsp.readFile(hit.file, "utf8") };
+        if (!hit) return;
+        if ("file" in hit) files.set(name, { kind: hit.kind, data: await fsp.readFile(hit.file) });
         else {
           let list = fromZip.get(hit.zip);
           if (!list) fromZip.set(hit.zip, (list = []));
@@ -165,9 +193,9 @@ export class LibraryService {
     );
     for (const [zip, list] of fromZip) {
       const data = await zip.read(list.map((l) => l.entry));
-      list.forEach((l, i) => (files[l.name] = { kind: l.kind, text: data[i].toString("utf8") }));
+      list.forEach((l, i) => files.set(l.name, { kind: l.kind, data: data[i] }));
     }
-    return { files };
+    return files;
   }
 
   async ldconfig(): Promise<string | null> {
@@ -249,6 +277,11 @@ export class LibraryService {
           if (method !== "POST") return json({ error: "POST only" }, 405);
           const { names } = JSON.parse(await body()) as { names: string[] };
           return json(await this.batch(names));
+        }
+        case "ldraw/images": {
+          if (method !== "POST") return json({ error: "POST only" }, 405);
+          const { names } = JSON.parse(await body()) as { names: string[] };
+          return json(await this.images(names));
         }
         case "ldconfig": {
           const t = await this.ldconfig();

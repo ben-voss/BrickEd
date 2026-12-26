@@ -12,6 +12,11 @@ and [links](https://example.com) in them.
 
 ## Unreleased
 
+### Printed parts
+
+- Parts printed with LDraw texmaps show their prints: minifig faces and torsos, printed tiles, stickers and the rest,
+  in the 3D view and the part preview.
+
 ### Building
 
 - A part goes under another as well as on top: pointed at a part's underside from below, a new, pasted or dragged

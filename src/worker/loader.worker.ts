@@ -6,7 +6,15 @@
 import { parseLDraw, type LDrawFile } from "@core/ldraw/parse";
 import { parseLDConfig } from "@core/ldraw/colors";
 import { buildPartGeometry, buildStudGeometry, hiResName, logoName, lowResName } from "./geometry";
-import type { ColorDef, PartGeometryData, PartsRequest, PartsResult, WorkerRequest, WorkerResponse } from "@core/types";
+import {
+  TEXMAP_SIZE,
+  type ColorDef,
+  type PartGeometryData,
+  type PartsRequest,
+  type PartsResult,
+  type WorkerRequest,
+  type WorkerResponse,
+} from "@core/types";
 
 /**
  * Geometry service: builds the meshes of the parts the editor asks for, off
@@ -70,6 +78,68 @@ let studKindsBuilt = 0;
 
 const resolve = (n: string) => embedded.get(n) ?? library.get(n);
 
+/** Texmap images seen so far; the index is MeshData.texcoords' (see PartsResult.images). */
+const imageNames: string[] = [];
+let imagesSent = 0;
+/** Images that couldn't be found or read (reported missing for every part that uses one). */
+const badImages = new Set<string>();
+const imageIndex = (name: string) => {
+  let k = imageNames.indexOf(name);
+  if (k < 0) k = imageNames.push(name) - 1;
+  return k;
+};
+
+/** The images, fetched from the library, as PartsResult.images carries them. */
+async function fetchImages(names: string[]): Promise<(Uint8Array | null)[]> {
+  if (!names.length) return [];
+  let files: Record<string, string | null> = {};
+  try {
+    const res = await fetch(`${BASE}ldraw/images`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ names }),
+    });
+    if (res.ok) files = ((await res.json()) as { files: Record<string, string | null> }).files;
+  } catch {
+    // (No images: the parts are drawn without them.)
+  }
+  return Promise.all(names.map((n) => (files[n] ? decodeImage(files[n]) : null)));
+}
+
+/** sRGB to linear and back, for 8-bit values. */
+const toLinear = Float32Array.from({ length: 256 }, (_, i) => {
+  const c = i / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+});
+const toSrgb = (l: number) => Math.round(255 * (l <= 0.0031308 ? l * 12.92 : 1.055 * l ** (1 / 2.4) - 0.055));
+
+/**
+ * A PNG (base64) as TEXMAP_SIZE square RGBA, premultiplied by its alpha (so
+ * it filters cleanly: no fringe of the colour under clear pixels), or null if
+ * it can't be read. Premultiplied in linear light and stored as sRGB, which
+ * the GPU turns back into linear exactly as it samples.
+ */
+async function decodeImage(base64: string): Promise<Uint8Array | null> {
+  try {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const canvas = new OffscreenCanvas(TEXMAP_SIZE, TEXMAP_SIZE);
+    const g = canvas.getContext("2d")!;
+    g.imageSmoothingQuality = "high";
+    g.drawImage(bitmap, 0, 0, TEXMAP_SIZE, TEXMAP_SIZE);
+    bitmap.close();
+    const data = new Uint8Array(g.getImageData(0, 0, TEXMAP_SIZE, TEXMAP_SIZE).data.buffer);
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3];
+      if (a === 255) continue;
+      for (let c = 0; c < 3; c++) data[i + c] = toSrgb(toLinear[data[i + c]] * (a / 255));
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 async function buildParts(id: number, request: PartsRequest): Promise<PartsResult> {
   const progress = (message: string) => post({ type: "progress", id, message });
   const t0 = performance.now();
@@ -125,6 +195,11 @@ async function buildParts(id: number, request: PartsRequest): Promise<PartsResul
     return k;
   };
   const parts: PartGeometryData[] = [];
+  const usedImages = new Set<string>();
+  const image = (name: string) => {
+    usedImages.add(name);
+    return imageIndex(name);
+  };
   request.names.forEach((name, i) => {
     if (i % 25 === 0) progress(`Building geometry ${i + 1} / ${request.names.length}…`);
     const file = resolve(name);
@@ -132,18 +207,29 @@ async function buildParts(id: number, request: PartsRequest): Promise<PartsResul
       missing.add(name);
       return;
     }
-    parts.push(buildPartGeometry(file, resolve, colors, missing, studKind));
+    parts.push(buildPartGeometry(file, resolve, colors, missing, studKind, image));
   });
   const studKinds: PartsResult["studKinds"] = [];
   for (; studKindsBuilt < studNames.length; studKindsBuilt++) {
     studKinds.push({ kind: studKindsBuilt, data: buildStudGeometry(studNames[studKindsBuilt], resolve, colors, missing) });
   }
+  // Every image so far by name (a part may use one another request is still fetching), each one's data once.
+  const first = imagesSent;
+  const fresh = imageNames.slice(first);
+  imagesSent = imageNames.length;
+  const decoded = await fetchImages(fresh);
+  const images: PartsResult["images"] = imageNames.map((name) => ({ name }));
+  fresh.forEach((name, i) => {
+    images[first + i].data = decoded[i];
+    if (!decoded[i]) badImages.add(name);
+  });
+  for (const name of usedImages) if (badImages.has(name)) missing.add(`textures/${name}`);
   const t2 = performance.now();
-  return { parts, studKinds, missing: [...missing].sort(), filesLoaded, timings: { fetchParse: t1 - t0, geometry: t2 - t1 } };
+  return { parts, studKinds, images, missing: [...missing].sort(), filesLoaded, timings: { fetchParse: t1 - t0, geometry: t2 - t1 } };
 }
 
 function transferables(r: PartsResult): Transferable[] {
-  const out: Transferable[] = [];
+  const out: Transferable[] = r.images.flatMap((im) => (im.data ? [im.data.buffer] : []));
   for (const p of [...r.parts, ...r.studKinds.map((k) => k.data)]) {
     out.push(
       p.studs.kind.buffer,
@@ -172,6 +258,7 @@ function transferables(r: PartsResult): Transferable[] {
         l.condControl2.buffer,
         l.condColors.buffer,
       );
+      if (l.texcoords) out.push(l.texcoords.buffer);
     }
   }
   return out;

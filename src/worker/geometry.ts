@@ -26,6 +26,7 @@ import {
   type Port,
 } from "@core/ldraw/ports";
 import { partPortSpecs } from "@core/parts/config";
+import { projectionOf, texCoordOf, type Projection } from "@core/ldraw/texmap";
 
 /** What flatten finds for ports (see core/ldraw/ports.ts): the holes and axles, and the round primitives nozzles and bars are made of. */
 interface PortsFound {
@@ -265,19 +266,53 @@ function flatten(
   const linKey = new I32(256);
   const cond = new F32(12 * 64);
   const condKey = new I32(64);
+  /** per triangle: its texmap (index into projections) + 1, or 0 */
+  const triTex = new I32(256);
+  /** The texmaps met, taken into part space. */
+  const projections: Projection[] = [];
   let substituted = false;
 
   // `fast`: use Fast-Draw primitives in this subtree (whole part in mode 1, inside the logo in mode 3).
-  const walk = (file: LDrawFile, m: number[], ctx: number, invert: boolean, depth: number, fast: boolean, certParent: boolean) => {
+  // `tex`: the texmap laid on this file by the one drawing it (index into projections), or -1.
+  const walk = (
+    file: LDrawFile,
+    m: number[],
+    ctx: number,
+    invert: boolean,
+    depth: number,
+    fast: boolean,
+    certParent: boolean,
+    tex: number,
+  ) => {
     // A mirrored matrix or BFC INVERTNEXT each flip winding; output is always CCW.
     const mirrored = det3(m) < 0 !== invert;
     // BFC only holds if this file and every file above it are certified.
     const cert = certParent && file.certified ? 1 : 0;
     let ccw = true;
+    // Texmaps: the one in force, those it covers (END goes back to them), and one for the next line only (NEXT).
+    let current = tex;
+    const covered: number[] = [];
+    let next: number | null = null;
     for (const cmd of file.commands) {
+      const texNow = next ?? current;
+      if (typeof cmd.t === "number") next = null;
       switch (cmd.t) {
         case "winding":
           ccw = cmd.ccw;
+          break;
+        case "texmap": {
+          const p = cmd.image ? projectionOf(cmd, m) : null;
+          const k = p ? projections.push(p) - 1 : -1;
+          if (cmd.next) next = k;
+          else {
+            covered.push(current);
+            current = k;
+          }
+          break;
+        }
+        case "texend":
+          // (An END without its START, in this file, does nothing.)
+          if (covered.length) current = covered.pop()!;
           break;
         case 1: {
           let name = cmd.file;
@@ -322,7 +357,7 @@ function flatten(
           }
           if (depth > 64) break;
           const first = triKey.n;
-          walk(child, compose(m, cmd.m), inheritColor(cmd.color, ctx), invert !== cmd.invert, depth + 1, childFast, cert === 1);
+          walk(child, compose(m, cmd.m), inheritColor(cmd.color, ctx), invert !== cmd.invert, depth + 1, childFast, cert === 1, texNow);
           if (connectors && (isSnapStud(cmd.file) || isDuploStud(cmd.file) || isJoint(cmd.file))) studTris.push([first, triKey.n]);
           break;
         }
@@ -341,12 +376,14 @@ function flatten(
           pushPoint(tri, m, p, flip ? 3 : 6);
           triKey.push(key);
           triCert.push(cert);
+          triTex.push(texNow + 1);
           if (cmd.t === 4) {
             pushPoint(tri, m, p, 0);
             pushPoint(tri, m, p, flip ? 9 : 6);
             pushPoint(tri, m, p, flip ? 6 : 9);
             triKey.push(key);
             triCert.push(cert);
+            triTex.push(texNow + 1);
           }
           break;
         }
@@ -357,8 +394,8 @@ function flatten(
       }
     }
   };
-  walk(part, IDENTITY, INHERIT, false, 0, mode === 1, true);
-  return { tri, triKey, triCert, lin, linKey, cond, condKey, substituted, studTris };
+  walk(part, IDENTITY, INHERIT, false, 0, mode === 1, true, -1);
+  return { tri, triKey, triCert, triTex, projections, lin, linKey, cond, condKey, substituted, studTris };
 }
 
 /**
@@ -401,10 +438,12 @@ export function buildStudGeometry(
   resolve: (name: string) => LDrawFile | null | undefined,
   colors: Map<number, ColorDef>,
   missing: Set<string>,
+  /** index for a texmap's image (by name; MeshData.texcoords), or none: texmaps left out */
+  image: ((name: string) => number) | null = null,
 ): PartGeometryData {
   const file = resolve(name)!;
   const levelOf = (f: Flat): LodData => ({
-    ...smoothMesh(f.tri.a, f.triKey.a, f.triKey.n, f.lin.a, f.linKey.n, colors, false, f.triCert.a),
+    ...smoothMesh(f.tri.a, f.triKey.a, f.triKey.n, f.lin.a, f.linKey.n, colors, false, f.triCert.a, image && texturedOf(f, image)),
     ...linesOf(f, colors),
   });
   const f0 = flatten(file, resolve, missing, 2);
@@ -452,6 +491,8 @@ export function buildPartGeometry(
   missing: Set<string>,
   /** index for a stud primitive's name (PartsResult.studKinds[].kind) */
   studKind: (name: string) => number,
+  /** index for a texmap's image (by name; MeshData.texcoords), or none: texmaps left out */
+  image: ((name: string) => number) | null = null,
 ): PartGeometryData {
   const studRefs: StudRef[] = [];
   const found: number[][] = [];
@@ -461,7 +502,7 @@ export function buildPartGeometry(
   const pneumatic = /pneumatic/i.test(part.description) && !/pneumatic tube/i.test(part.description);
   const nozzles = pneumatic ? nozzlesOf(portsFound.rounds) : [];
   const levelOf = (f: Flat): LodData => ({
-    ...smoothMesh(f.tri.a, f.triKey.a, f.triKey.n, f.lin.a, f.linKey.n, colors, true, f.triCert.a),
+    ...smoothMesh(f.tri.a, f.triKey.a, f.triKey.n, f.lin.a, f.linKey.n, colors, true, f.triCert.a, image && texturedOf(f, image)),
     ...linesOf(f, colors),
   });
 
@@ -530,6 +571,11 @@ function portsOf(name: string, description: string, f: Flat, portsFound: PortsFo
 
 type Flat = ReturnType<typeof flatten>;
 
+/** A flattened part's texmaps, for smoothMesh, or null if it has none. */
+function texturedOf(f: Flat, image: (name: string) => number): Textured | null {
+  return f.projections.length ? { tri: f.triTex.a, projections: f.projections, image } : null;
+}
+
 // --- 4. Lines: non-indexed pairs, conditional lines with their controls. ---
 function linesOf(f: Flat, colors: Map<number, ColorDef>): LineData {
   const { lin, linKey, cond, condKey } = f;
@@ -587,6 +633,8 @@ function smoothMesh(
   boundaryBevel = true,
   /** per triangle: 1 if its winding faces outwards (BFC-certified) */
   cert: Int32Array | null = null,
+  /** Texmaps: per triangle its projection + 1 (0: none), and each image's index (see MeshData.texcoords). */
+  tex: Textured | null = null,
 ) {
   // Weld positions.
   const posMap = new Map<string, number>();
@@ -720,6 +768,11 @@ function smoothMesh(
   // index range, so they can be blended even when the placement is opaque.
   const colorIdx = new Map<number, number>();
   const outMap = new Map<number, number>();
+  /** Textured vertices: also one per texmap (its own image coordinates). */
+  const texMap = new Map<string, number>();
+  const textured = tex !== null && tex.tri.subarray(0, nTri).some((k) => k > 0 && tex.projections[k - 1] !== undefined);
+  const texcoords = textured ? new F32(liveCount * 3) : null;
+  const imageOf = tex?.projections.map((p) => tex.image(p.image)) ?? [];
   const positions = new F32(liveCount * 3);
   const normals = new F32(liveCount * 3);
   const vcolors = new F32(liveCount * 4);
@@ -741,14 +794,25 @@ function smoothMesh(
     const isGlass = rgba[3] >= 0 && rgba[3] < 1;
     if (isGlass) bevelOf(t, bevelGlass, (gi / 3) * BEVEL_FLOATS);
     else bevelOf(t, bevelSolid, (ii / 3) * BEVEL_FLOATS);
+    const proj = texcoords ? tex!.tri[t] - 1 : -1;
     for (let k = 0; k < 3; k++) {
       const r = find(t * 3 + k);
       const vkey = r * 4096 + ci;
-      let v = outMap.get(vkey);
+      const tkey = proj >= 0 ? `${vkey}:${proj}` : "";
+      let v = proj >= 0 ? texMap.get(tkey) : outMap.get(vkey);
       if (v === undefined) {
         v = positions.n / 3;
-        outMap.set(vkey, v);
+        if (proj >= 0) texMap.set(tkey, v);
+        else outMap.set(vkey, v);
         const p = corner[t * 3 + k];
+        if (texcoords) {
+          if (proj >= 0) {
+            const [u, w] = texCoordOf(tex!.projections[proj], wpos[p * 3], wpos[p * 3 + 1], wpos[p * 3 + 2]);
+            texcoords.push(u);
+            texcoords.push(w);
+            texcoords.push(imageOf[proj] + 1);
+          } else for (let q = 0; q < 3; q++) texcoords.push(0);
+        }
         positions.push(wpos[p * 3]);
         positions.push(wpos[p * 3 + 1]);
         positions.push(wpos[p * 3 + 2]);
@@ -783,7 +847,15 @@ function smoothMesh(
     indices: vertexCount < 65536 ? Uint16Array.from(all) : all,
     solidIndexCount: ii,
     bevel,
+    ...(texcoords ? { texcoords: texcoords.done() } : {}),
   };
+}
+
+/** What smoothMesh needs for texmaps: flatten's, and the index of each image (by name). */
+interface Textured {
+  tri: Int32Array;
+  projections: Projection[];
+  image: (name: string) => number;
 }
 
 /**

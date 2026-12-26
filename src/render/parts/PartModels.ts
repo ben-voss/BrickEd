@@ -23,6 +23,8 @@ export interface PartModel {
   normals: Float32Array;
   /** rgba per vertex: alpha < 0 = the part's colour */
   colours: Float32Array;
+  /** Texmaps' (u, v, layer + 1) per vertex (see MeshData.texcoords), if any piece has them. */
+  texcoords?: Float32Array;
   indices: Uint16Array | Uint32Array;
   /** indices [0, solid) are drawn in the part's colour; [solid, end) are fixed-transparent ("glass"). */
   solid: number;
@@ -135,6 +137,7 @@ export function assemblePart(
   const positions = new Float32Array(nv * 3),
     normals = new Float32Array(nv * 3),
     colours = new Float32Array(nv * 4);
+  const texcoords = pieces.some(({ lod }) => lod.texcoords) ? new Float32Array(nv * 3) : null;
   const indices = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
   const linePositions = new Float32Array(nl * 3),
     lineColours = new Float32Array(nl * 4);
@@ -176,6 +179,7 @@ export function assemblePart(
       if (m) v.applyMatrix3(nm).normalize();
       v.toArray(normals, vo * 3);
       writeColour(colours, vo * 4, lod.colors, i * 4, colour);
+      if (texcoords && lod.texcoords) texcoords.set(lod.texcoords.subarray(i * 3, i * 3 + 3), vo * 3);
     }
   }
   // Solid triangles of every piece first, then the transparent ones.
@@ -209,5 +213,17 @@ export function assemblePart(
   }
 
   const box = new Box3().setFromArray(positions);
-  return { name: part.name, positions, normals, colours, indices, solid, box, linePositions, lineColours, cond };
+  return {
+    name: part.name,
+    positions,
+    normals,
+    colours,
+    ...(texcoords ? { texcoords } : {}),
+    indices,
+    solid,
+    box,
+    linePositions,
+    lineColours,
+    cond,
+  };
 }

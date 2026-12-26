@@ -27,6 +27,7 @@ import type { ColorDef } from "@core/types";
 import { sunShadowUniforms, withSoftSun } from "./volume/sunShadow";
 import { PART_OCCLUSION_GLSL, partOcclusionUniforms, type PartOcclusionUniforms } from "./volume/partOcclusion";
 import { PROBE_SKY_GLSL, probeUniforms } from "./volume/SkyProbes";
+import { TEXMAP_GLSL, texmapUniforms } from "./texmaps";
 
 /**
  * Copies outside the submodel being edited are drawn faded: their colour
@@ -266,13 +267,15 @@ function injectBrick(
     shader.uniforms.uIfin = { value: single.finish };
     if (instanced) shader.uniforms.uBendTable = bendTable.uniform;
     if (realistic) Object.assign(shader.uniforms, realisticUniforms);
-    Object.assign(shader.uniforms, gbufferUniforms);
+    Object.assign(shader.uniforms, gbufferUniforms, texmapUniforms);
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
         `#include <common>
 attribute vec4 vcol;
-attribute vec2 vfin;
+attribute vec4 vfin; // finish (metalness, roughness); realistic: and two rounded edges' along (see realisticShared)
+attribute vec3 vtex; // texmap: u, v, layer + 1 (0: none; see texmaps.ts)
+varying vec3 vTex;
 ${instanced ? "attribute vec4 icol;\nattribute vec3 ifin; // finish (metalness, roughness), bend table entry" : "uniform vec4 uIcol;\nuniform vec2 uIfin;\n#define icol uIcol\n#define ifin uIfin"}
 varying vec4 vRgba;
 varying vec2 vFinish;
@@ -294,7 +297,8 @@ vec4 iRgba = icol;
 float level = levelOf(iRgba.a);
 iRgba.a -= level * ${LEVEL_STEP.toFixed(1)};
 vRgba = vcol.a < 0.0 ? iRgba : vcol;
-vFinish = vfin.x < 0.0 ? ifin.xy : vfin;
+vFinish = vfin.x < 0.0 ? ifin.xy : vfin.xy;
+vTex = vtex;
 // Instance alpha 2 marks an opaque copy outside the submodel being edited
 // (PartBatch): faded, faces with their own colour included, and plain
 // plastic (GHOST_FINISH), so chrome and metal fade too.
@@ -319,7 +323,7 @@ if (iRgba.a > 1.5) {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        `#include <common>\nvarying vec4 vRgba;\nvarying vec2 vFinish;\nvarying float vMirror;\n${GBUFFER_GLSL}`,
+        `#include <common>\nvarying vec4 vRgba;\nvarying vec2 vFinish;\nvarying float vMirror;\n${TEXMAP_GLSL}\n${GBUFFER_GLSL}`,
       )
       .replace("#include <normal_fragment_begin>", MIRRORED_NORMAL_BEGIN)
       .replace("void main() {", "void main() {\n\tgInfo = vec4(0.0);\n\tgAlbedo = vec4(0.0);\n\tgEnvSpec = vec4(0.0);")
@@ -359,7 +363,10 @@ gAlbedo = vec4(diffuseColor.rgb, 1.0);
   }
 }`,
       )
-      .replace("vec4 diffuseColor = vec4( diffuse, opacity );", "vec4 diffuseColor = vRgba;")
+      .replace(
+        "vec4 diffuseColor = vec4( diffuse, opacity );",
+        "vec4 diffuseColor = vRgba;\ndiffuseColor.rgb = texmapped(diffuseColor.rgb);",
+      )
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = vFinish.y;")
       .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = vFinish.x;");
     if (realistic) {
@@ -393,6 +400,9 @@ gAlbedo = vec4(diffuseColor.rgb, 1.0);
         );
     }
   };
+  // (Parts without texmaps have no vtex: it reads 0, no image.)
+  // (three.js reads defaultAttributeValues on any material, though only ShaderMaterial declares it.)
+  (material as unknown as { defaultAttributeValues: Record<string, number[]> }).defaultAttributeValues = { vtex: [0, 0, 0] };
   const pass = material.defines?.TRANSPARENT_PASS ?? "";
   const key = `brick-${instanced ? "instanced" : "single"}-${material.transparent ? "blend" : "solid"}${realistic ? "-real" : ""}${pass}`;
   material.customProgramCacheKey = () => key;
@@ -711,7 +721,6 @@ attribute vec4 bevelD0;
 attribute vec4 bevelD1;
 attribute vec4 bevelS0;
 attribute vec4 bevelS1;
-attribute vec2 bevelA;
 varying vec4 vBevelD0;
 varying vec4 vBevelD1;
 varying vec4 vBevelS0;
@@ -730,7 +739,7 @@ vBevelD0 = bevelD0;
 vBevelD1 = bevelD1;
 vBevelS0 = bevelS0;
 vBevelS1 = bevelS1;
-vBevelA = bevelA;
+vBevelA = vfin.zw; // (packed there: see realisticShared)
 vPartPos = position;
 vPartNormal = objectNormal;
 #ifdef USE_INSTANCING
