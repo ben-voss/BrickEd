@@ -226,6 +226,27 @@ export const useLibraryStore = defineStore("library", () => {
     return codes ? new Set(codes) : null;
   }
 
+  /**
+   * The parts made in a colour (LDraw code), by their number in lower case
+   * ("3001", as partColours has them), or null without Rebrickable's data.
+   * Worked out once a colour.
+   */
+  const madeInColour = computed(() => {
+    void partData.value;
+    return new Map<number, ReadonlySet<string>>();
+  });
+  function partsMadeIn(code: number): ReadonlySet<string> | null {
+    const data = partData.value;
+    if (!data) return null;
+    let parts = madeInColour.value.get(code);
+    if (!parts) {
+      const found = new Set<string>();
+      for (const [part, codes] of Object.entries(data.partColours)) if (codes.includes(code)) found.add(part);
+      madeInColour.value.set(code, (parts = found));
+    }
+    return parts;
+  }
+
   return {
     index,
     flexCandidates,
@@ -248,6 +269,8 @@ export const useLibraryStore = defineStore("library", () => {
     partData,
     changeRebrickable,
     madeIn,
+    partKey,
+    partsMadeIn,
     rebrickableReady,
   };
 });

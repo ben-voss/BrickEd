@@ -17,3 +17,28 @@ export function cssColor(c: ColorDef | undefined, alpha = true): string {
 export const colorName = (c: ColorDef | undefined, code: number) => (c ? c.name.replace(/_/g, " ") : `Colour ${code}`);
 
 export const colorLabel = (c: ColorDef | undefined, code: number) => (c ? `${c.name.replace(/_/g, " ")} (${code})` : `Colour ${code}`);
+
+const FINISHES: { label: string; test: (c: ColorDef) => boolean }[] = [
+  { label: "Solid", test: (c) => c.material === "plastic" && c.alpha >= 1 },
+  { label: "Transparent", test: (c) => c.alpha < 1 },
+  { label: "Chrome", test: (c) => c.material === "chrome" },
+  { label: "Metallic", test: (c) => c.material === "metal" },
+  { label: "Pearl", test: (c) => c.material === "pearl" },
+  { label: "Rubber", test: (c) => c.material === "rubber" },
+  { label: "Other", test: () => true },
+];
+
+/**
+ * Colours grouped by finish (after bricked's ColorBrowserPanel): solid,
+ * transparent, chrome, metallic, pearl, rubber, then the rest, each in the
+ * order given; without 16 and 24 (the part's own colour and edge), and
+ * without empty groups.
+ */
+export function colourGroups(colours: readonly ColorDef[]): { label: string; items: ColorDef[] }[] {
+  const left = colours.filter((c) => c.code !== 16 && c.code !== 24);
+  return FINISHES.map((g) => {
+    const items = left.filter((c) => g.test(c));
+    for (const c of items) left.splice(left.indexOf(c), 1);
+    return { label: g.label, items };
+  }).filter((g) => g.items.length > 0);
+}

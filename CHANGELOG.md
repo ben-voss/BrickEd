@@ -27,6 +27,12 @@ and [links](https://example.com) in them.
 - Prints' images are freed once nothing shows them, and small images take a quarter of the memory.
 - Moving parts under a model's texmap is several times faster: 64 at once take 10 to 25 ms.
 
+### Parts panel
+
+- Parts can be filtered by a colour they were made in, from Rebrickable's data: the palette button beside the search
+  lists the colours by finish, with how many parts each has. **Any colour** clears the filter.
+- Grid, list and text views are chosen from one button beside the search.
+
 ### Export
 
 - glTF and OBJ export keep the faces of older parts, whose sides aren't known, visible from both sides, as the app draws them.

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, type Page } from "@playwright/test";
-import { chooseCategory, compareImages, openModel } from "./helpers.ts";
+import { chooseCategory, compareImages, openModel, showPartsAs } from "./helpers.ts";
 
 /** Thumbnails of the rows on screen in the parts panel: [finished, total]. */
 const onScreen = (page: Page) =>
@@ -20,7 +20,7 @@ test("parts panel draws thumbnails of the parts on screen, in the current colour
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
-  await page.locator(".library").getByRole("radio", { name: "Grid" }).click();
+  await showPartsAs(page, "Grid");
   await chooseCategory(page, "Brick");
 
   await expect
@@ -63,8 +63,40 @@ test("parts panel draws thumbnails of the parts on screen, in the current colour
   expect(colour.cover).toBeGreaterThan(0.2);
   expect(colour.r).toBeGreaterThan(colour.gb * 2);
 
-  await page.locator(".library").getByRole("radio", { name: "Text" }).click();
+  await showPartsAs(page, "Text");
   await expect(page.locator(".results .thumb")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("parts can be filtered by a colour they were made in (from Rebrickable's data), and the filter cleared", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  const library = page.locator(".library");
+  await showPartsAs(page, "Text");
+  await chooseCategory(page, "Brick");
+  const numbers = () => library.locator(".results .num").allTextContents();
+  await expect.poll(async () => (await numbers()).length).toBeGreaterThan(50);
+  const all = await numbers();
+
+  const made: Record<string, number[]> = (await (await page.request.get("/api/rebrickable/data")).json()).partColours;
+  const filter = library.getByRole("button", { name: "Filter by colour" });
+  await expect(filter).toBeEnabled();
+  await filter.click();
+  const colours = page.getByRole("dialog", { name: "Filter by colour" });
+  // Trans-Clear (47): fewer bricks, each one Rebrickable lists in it.
+  await colours.locator(".chip[data-code='47']").click();
+  await expect(colours).toBeHidden();
+  await expect(library.locator(".filtered")).toContainText("Made in Trans Clear");
+  await expect.poll(async () => (await numbers()).length).toBeLessThan(all.length);
+  const clear = await numbers();
+  expect(clear.length).toBeGreaterThan(0);
+  for (const n of clear) expect(made[n.toLowerCase()], n).toContain(47);
+  // The button shows the colour; Any Colour clears it.
+  await expect(library.getByRole("button", { name: "Made in Trans Clear" })).toBeVisible();
+  await library.locator(".filtered").getByRole("button", { name: "Any colour" }).click();
+  await expect.poll(async () => (await numbers()).length).toBe(all.length);
+  await expect(library.locator(".filtered")).toBeHidden();
   expect(errors).toEqual([]);
 });
 
@@ -204,7 +236,7 @@ test("big categories split into groups; a new category starts at the top; a part
   const errors = await openModel(page, "pyramid4");
   const select = page.locator(".library").getByRole("combobox", { name: "Category" });
   const results = page.locator(".library .results");
-  await page.locator(".library").getByRole("radio", { name: "Text" }).click();
+  await showPartsAs(page, "Text");
 
   // Brick has groups: Plain, Modified, Printed… Plain lists no printed bricks.
   await select.click();
@@ -313,7 +345,7 @@ test("the category dropdown leaves out categories the toggles leave empty; a new
   await library.getByRole("button", { name: "Substitutes" }).click();
 
   // "up down" among the plain brackets: the Up ones and the Down ones.
-  await library.getByRole("radio", { name: "Text" }).click();
+  await showPartsAs(page, "Text");
   await chooseCategory(page, "Bracket/Plain");
   const search = library.getByPlaceholder("Search parts");
   await search.fill("up down");

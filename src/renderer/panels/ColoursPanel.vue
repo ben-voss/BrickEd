@@ -9,7 +9,7 @@ import { computed, onMounted, ref } from "vue";
 import type { ColorDef } from "@core/types";
 import { useLibraryStore } from "../stores/library";
 import { useEditorStore } from "../stores/editor";
-import { colorLabel, colorName, cssColor } from "../colors";
+import { colorLabel, colorName, colourGroups, cssColor } from "../colors";
 import { openContextMenu } from "../contextMenu";
 import { stableComputed } from "../stable";
 
@@ -29,24 +29,7 @@ const library = useLibraryStore();
 const store = useEditorStore();
 onMounted(() => library.load());
 
-const GROUPS: { label: string; test: (c: ColorDef) => boolean }[] = [
-  { label: "Solid", test: (c) => c.material === "plastic" && c.alpha >= 1 },
-  { label: "Transparent", test: (c) => c.alpha < 1 },
-  { label: "Chrome", test: (c) => c.material === "chrome" },
-  { label: "Metallic", test: (c) => c.material === "metal" },
-  { label: "Pearl", test: (c) => c.material === "pearl" },
-  { label: "Rubber", test: (c) => c.material === "rubber" },
-  { label: "Other", test: () => true },
-];
-
-const groups = computed(() => {
-  const left = library.colors.filter((c) => c.code !== 16 && c.code !== 24);
-  return GROUPS.map((g) => {
-    const items = left.filter((c) => g.test(c));
-    for (const c of items) left.splice(left.indexOf(c), 1);
-    return { label: g.label, items };
-  }).filter((g) => g.items.length > 0);
-});
+const groups = computed(() => colourGroups(library.colors));
 
 /** The colours of the model's parts (every copy, as drawn), most used first. */
 const inModel = stableComputed(() => {

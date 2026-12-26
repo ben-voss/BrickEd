@@ -15,7 +15,10 @@ import { searchParts } from "../partSearch";
 import { openContextMenu } from "../contextMenu";
 import PartThumb from "../components/PartThumb.vue";
 import CategorySelect, { type CategoryOption } from "../components/CategorySelect.vue";
-import { AlignLeft, ArchiveX, ArrowRightLeft, LayoutGrid, List, ShieldAlert } from "lucide-vue-next";
+import PartsViewMenu from "../components/PartsViewMenu.vue";
+import PartColourFilter from "../components/PartColourFilter.vue";
+import { colorName, cssColor } from "../colors";
+import { ArchiveX, ArrowRightLeft, ShieldAlert } from "lucide-vue-next";
 import { stableComputed } from "../stable";
 
 /**
@@ -24,7 +27,8 @@ import { stableComputed } from "../stable";
  * double-click it to drop one in the middle of the view; click it to see it
  * in the part preview. Parts are shown as
  * a grid of pictures, a list with pictures, or text only; pictures are in the
- * current colour.
+ * current colour. With Rebrickable's data, the list can be narrowed to the
+ * parts made in one colour.
  */
 const library = useLibraryStore();
 const store = useEditorStore();
@@ -39,16 +43,12 @@ const showObsolete = ref(false);
 const showSubstitutes = ref(false);
 const LIMIT = 400;
 
-type View = "grid" | "list" | "text";
-const VIEWS = [
-  { value: "grid", label: "Grid", title: "Pictures in a grid", icon: LayoutGrid },
-  { value: "list", label: "List", title: "A list with pictures", icon: List },
-  { value: "text", label: "Text", title: "Text only", icon: AlignLeft },
-] as const;
 const view = useSetting("partsView");
-function setView(v: View) {
-  view.value = v;
-}
+
+/** Only the parts made in this colour (LDraw code), from Rebrickable's data; null: any colour. */
+const colourFilter = ref<number | null>(null);
+/** The parts made in it (by lower-case number), or null for no filter (none chosen, or no data to go by). */
+const madeIn = computed(() => (colourFilter.value === null ? null : library.partsMadeIn(colourFilter.value)));
 
 /** The categories, with the groups big ones are split into (partCategories.ts). */
 const tree = computed(() => categoryTree(library.index));
@@ -56,6 +56,8 @@ const tree = computed(() => categoryTree(library.index));
 /** Whether the toggles show a part: unofficial, obsolete and substitute parts only when theirs is on. */
 function listed(p: PartInfo): boolean {
   if (!showUnofficial.value && p.iU) return false;
+  // (Parts Rebrickable doesn't know aren't known to be made in the colour.)
+  if (madeIn.value && !madeIn.value.has(library.partKey(p.f))) return false;
   // A moved part is marked obsolete too: the Substitutes toggle is the one for it.
   if (library.substitutes.entries.has(p)) return showSubstitutes.value;
   return showObsolete.value || !(p.iO || p.d.startsWith("~"));
@@ -138,6 +140,7 @@ async function reveal(file: string) {
     const group = tree.value.groupOf.get(hit.part);
     if (category.value !== ALL) category.value = category.value.includes("/") && group ? `${hit.category}/${group}` : hit.category;
     search.value = "";
+    if (madeIn.value && !madeIn.value.has(library.partKey(hit.part.f))) colourFilter.value = null;
     if (hit.part.iU) showUnofficial.value = true;
     if (library.substitutes.entries.has(hit.part)) showSubstitutes.value = true;
     else if (hit.part.iO || hit.part.d.startsWith("~")) showObsolete.value = true;
@@ -286,21 +289,15 @@ function addToView(p: PartInfo) {
           placeholder="Search parts"
           title="Search by part number or name: any of the words, the parts with most of them first"
         />
-        <div class="segmented views" role="radiogroup" aria-label="How parts are shown">
-          <button
-            v-for="v in VIEWS"
-            :key="v.value"
-            :class="{ on: view === v.value }"
-            role="radio"
-            :aria-checked="view === v.value"
-            :aria-label="v.label"
-            :title="v.title"
-            @click="setView(v.value)"
-          >
-            <component :is="v.icon" :size="14" />
-          </button>
-        </div>
+        <PartColourFilter v-model="colourFilter" />
+        <PartsViewMenu v-model="view" />
       </div>
+      <p v-if="madeIn" class="filtered">
+        Made in <span class="swatch" :style="{ background: cssColor(library.colorOf(colourFilter!)) }" />
+        {{ colorName(library.colorOf(colourFilter!), colourFilter!) }}: {{ results.length.toLocaleString("en") }}
+        {{ results.length === 1 ? "part" : "parts" }}
+        <button class="link" @click="colourFilter = null">Any colour</button>
+      </p>
     </div>
     <p v-if="library.error" class="muted">{{ library.error }} <button class="link" @click="openSettings">Settings…</button></p>
     <p v-else-if="!library.loaded" class="muted">Loading the part index…</p>
@@ -348,15 +345,22 @@ function addToView(p: PartInfo) {
   flex: 1;
   width: 0; /* shrink to the space left, not the input's natural width */
 }
-.views {
-  margin-left: 4px;
+.filtered {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.filtered .link {
+  margin-left: auto;
 }
 .toggle.on {
   background: var(--accent-dim);
   border-color: var(--accent);
 }
-.toggle,
-.views button {
+.toggle {
   flex: none;
   display: grid;
   place-items: center;

@@ -77,3 +77,10 @@ export async function chooseCategory(page: Page, value: string) {
   await page.locator(".library").getByRole("combobox", { name: "Category" }).click();
   await page.getByRole("listbox", { name: "Category" }).locator(`[data-value="${value}"]`).click();
 }
+
+/** Shows the parts panel's parts as a grid, a list or text: from its view menu. */
+export async function showPartsAs(page: Page, view: "Grid" | "List" | "Text") {
+  const library = page.locator(".library");
+  await library.getByRole("button", { name: /^Show parts as/ }).click();
+  await library.getByRole("radio", { name: view }).click();
+}

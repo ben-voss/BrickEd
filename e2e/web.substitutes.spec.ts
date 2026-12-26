@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, type Page } from "@playwright/test";
-import { chooseCategory, command, openModel } from "./helpers.ts";
+import { chooseCategory, command, openModel, showPartsAs } from "./helpers.ts";
 
 // Substitute parts: 3062.dat is "~Moved to 3062b", 31459.dat is "=Duplo Brick 2 x 4", an alias of 3011.
 const MODEL = [
@@ -102,7 +102,7 @@ test("a model with moved and alias parts offers to review them; the dialog repla
 test("the Parts panel hides substitute parts until its Substitutes toggle shows them", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   const library = page.locator(".library");
-  await library.getByRole("radio", { name: "Text" }).click();
+  await showPartsAs(page, "Text");
   // A moved part is in the Moved category: search them all.
   await chooseCategory(page, "All categories");
   const numbers = () => library.locator(".results .num").allTextContents();
