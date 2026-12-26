@@ -12,6 +12,11 @@ and [links](https://example.com) in them.
 
 ## Unreleased
 
+### Building
+
+- A part goes under another as well as on top: pointed at a part's underside from below, a new, pasted or dragged
+  part goes under it, its studs up in the underside.
+
 ### Faster drawing
 
 - A view being turned, or with parts being dragged in it, is drawn with fewer pixels, and sharp again as soon as it

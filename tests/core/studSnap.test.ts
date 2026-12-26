@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compose, IDENTITY, inverse, transformPoint } from "../../src/core/ldraw/matrix";
-import { DUPLO_STUD, isDuploStud, isSnapStud, isTube, snapToStuds, socketsOf, type Vec3 } from "../../src/core/ldraw/studSnap";
+import { DUPLO_STUD, isDuploStud, isSnapStud, isTube, snapToStuds, snapUnder, socketsOf, type Vec3 } from "../../src/core/ldraw/studSnap";
 import { geometriesOf } from "./libraryPorts";
 
 const at = (x: number, y: number, z: number, r: readonly number[] = IDENTITY) => [...r.slice(0, 9), x, y, z];
@@ -216,5 +216,54 @@ describe("isSnapStud", () => {
       expect(isSnapStud(n)).toBe(true);
     for (const n of ["stud3.dat", "stud4.dat", "stud4a.dat", "stud20.dat", "stud14.dat", "studline.dat", "4-4cyli.dat"])
       expect(isSnapStud(n)).toBe(false);
+  });
+});
+
+describe("snapUnder", () => {
+  const quarter = [0, 0, 1, 0, 1, 0, -1, 0, 0]; // a quarter turn about Y
+
+  it("puts a part's studs up into the sockets under another, by the socket nearest the pointer", () => {
+    const above = brick(2, 4);
+    const below = brick(1, 1);
+    const target = at(100, -48, 40);
+    // The pointer on the 2 x 4's underside, near the socket at (10, 24, -10) of its own space.
+    const point = transformPoint(target, [12, 24, -8]);
+    const snap = snapUnder({ ...below, handle: [0, 0, 0], m: at(0, 0, 0) }, below.studs, { sockets: above.sockets, m: target }, point);
+    // The 1 x 1's stud (its top) is at that socket: the brick hangs under it, upright.
+    close(snap!.m, at(110, -24, 30));
+  });
+
+  it("keeps the quarter turn nearest the part's own, and lines all its studs up with the sockets", () => {
+    const above = brick(4, 4);
+    const below = brick(2, 3);
+    const point: Vec3 = [5, 24, 5];
+    const snap = snapUnder(
+      { ...below, handle: [0, 0, 0], m: at(0, 0, 0, quarter) },
+      below.studs,
+      { sockets: above.sockets, m: IDENTITY },
+      point,
+    );
+    expect(snap).not.toBeNull();
+    close(snap!.m.slice(0, 9), quarter);
+    const sockets = new Set(above.sockets.xs.flatMap((x) => above.sockets.zs.map((z) => `${x} ${z}`)));
+    for (const s of below.studs) {
+      const p = transformPoint(snap!.m, s.slice(9, 12));
+      expect(p[1]).toBeCloseTo(24, 6);
+      expect(sockets.has(`${Math.round(p[0])} ${Math.round(p[2])}`)).toBe(true);
+    }
+  });
+
+  it("passes over places it is told are taken", () => {
+    const above = brick(2, 1);
+    const below = brick(1, 1);
+    const point: Vec3 = [-10, 24, 0];
+    const free = snapUnder(
+      { ...below, handle: [0, 0, 0], m: at(0, 0, 0) },
+      below.studs,
+      { sockets: above.sockets, m: IDENTITY },
+      point,
+      (m) => m[9] > 0,
+    );
+    close(free!.m, at(10, 24, 0));
   });
 });

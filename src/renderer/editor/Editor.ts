@@ -70,7 +70,7 @@ import { parseDocument, writeDocument } from "@core/document/io";
 import { partNumber, partsList, type PartsListEntry } from "@core/document/partsList";
 import type { ExportSource } from "@render/modelExport";
 import { compose, IDENTITY, inverse, toColumnMajor, transformPoint, translated } from "@core/ldraw/matrix";
-import { DUPLO_STUD, snapToStuds, socketsOf, type Placing } from "@core/ldraw/studSnap";
+import { DUPLO_STUD, snapToStuds, snapUnder, socketsOf, type Placing } from "@core/ldraw/studSnap";
 import { Obstacles, type Solid } from "@core/ldraw/collision";
 import { clipboardText, filesUsedBy, planPaste, readClipboard, wouldContainItself } from "@core/document/clipboard";
 import { flatten } from "@core/document/flatten";
@@ -4785,7 +4785,8 @@ export class Editor {
     return {
       sockets: undersideSpec(part) ?? socketsOf(min, max, this.viewer.partStuds(part), this.viewer.partTubes(part)),
       // A Duplo part (its studs Duplo's): its underside a Duplo stud apart too, for Duplo studs.
-      ...(duplo.length > 0 ? { duplo: socketsOf(min, max, duplo, [], DUPLO_STUD) } : {}),
+      ...(duplo.length > 0 ? { duplo: socketsOf(min, max, duplo, [], DUPLO_STUD), duploStuds: duplo } : {}),
+      studs: this.viewer.partStuds(part),
       handle: transformPoint(inverse(m), handle),
       m,
     };
@@ -4793,21 +4794,49 @@ export class Editor {
 
   /**
    * Where `placing` goes onto the studs of the part `hit` (in the context's
-   * space), or null: stud snapping off, nothing hit, or no stud of it within
-   * reach of the point hit (the side of a tall part, say).
+   * space), or with its own studs up into the sockets under it: whichever of
+   * the hit part's studs and sockets is nearer the point hit, the sockets only
+   * when seen from below (not a tile's, from above its top). Null: stud
+   * snapping off, nothing hit, or neither within reach of the point hit (the
+   * side of a tall part, say).
    */
   private studSnap(hit: PickHit | null, placing: Placing, accept?: (m: Mat) => boolean): Mat | null {
     if (!hit || !this.grid.studs) return null;
     const on = this.sync.placements.find((p) => p.key === hit.key);
     if (!on) return null;
     const toContext = inverse(this.resolved().m);
-    // A Duplo part onto Duplo studs, by its Duplo underside; else onto ordinary studs (a Duplo part too, over four of them).
+    const point = transformPoint(toContext, hit.point.toArray());
+    const away = (at: readonly number[]) => Math.hypot(at[0] - point[0], at[1] - point[1], at[2] - point[2]);
+    // Onto its studs. A Duplo part onto Duplo studs, by its Duplo underside; else onto ordinary studs (a Duplo part
+    // too, over four of them).
     const duplo = placing.duplo ? this.viewer.partDuploStuds(on.part) : [];
     const [own, sockets] = placing.duplo && duplo.length > 0 ? [duplo, placing.duplo] : [this.viewer.partStuds(on.part), placing.sockets];
     const studs = own.map((s) => compose(toContext, compose(on.m, s)));
-    const point = transformPoint(toContext, hit.point.toArray());
     const reach = duplo.length > 0 ? DUPLO_REACH : STUD_REACH;
-    if (!studs.some((s) => Math.hypot(s[9] - point[0], s[10] - point[1], s[11] - point[2]) <= reach)) return null;
+    const toStud = Math.min(...studs.map((s) => away(s.slice(9, 12))));
+    // Under it: its sockets on the part's own studs (Duplo's on Duplo's).
+    const onM = compose(toContext, on.m);
+    const below = this.placing(on.part, onM, point);
+    const under =
+      below && placing.duploStuds?.length && below.duplo
+        ? { studs: placing.duploStuds, sockets: below.duplo, reach: DUPLO_REACH }
+        : below && placing.studs?.length
+          ? { studs: placing.studs, sockets: below.sockets, reach: STUD_REACH }
+          : null;
+    let toSocket = Infinity;
+    // Looking up, in the part's own space (LDraw's -Y is up): at its underside.
+    const up = transformPoint([...onM.slice(0, 9), 0, 0, 0], [0, -1, 0]);
+    const d = hit.direction;
+    const dir = d ? directionInContext(this.resolved().m, [d.x, d.y, d.z]) : null;
+    const fromBelow = dir !== null && dir[0] * up[0] + dir[1] * up[1] + dir[2] * up[2] > 0;
+    if (under && fromBelow)
+      for (const x of under.sockets.xs)
+        for (const z of under.sockets.zs) toSocket = Math.min(toSocket, away(transformPoint(onM, [x, under.sockets.y, z])));
+    if (under && toSocket <= under.reach && toSocket < toStud) {
+      const snap = snapUnder(placing, under.studs, { sockets: under.sockets, m: onM }, point, accept);
+      return snap ? snap.m.map(clean) : null;
+    }
+    if (toStud > reach) return null;
     const snap = snapToStuds({ ...placing, sockets }, studs, point, accept);
     return snap ? snap.m.map(clean) : null;
   }

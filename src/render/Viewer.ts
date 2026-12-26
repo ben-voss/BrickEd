@@ -164,6 +164,8 @@ export type RenderStyle = "editor" | "realistic";
 export interface PickHit {
   key: string;
   point: Vector3;
+  /** Which way the ray went to it (LDraw space, unit length): which side of the part it was seen from. */
+  direction?: Vector3;
 }
 
 export interface ModelStats {
@@ -2891,7 +2893,9 @@ export class Viewer {
       this.lastHit.copy(hit.point);
       this.modelRoot.updateMatrixWorld();
       const point = hit.point.clone().applyMatrix4(this.modelRoot.matrixWorld.clone().invert());
-      return { key, point };
+      // modelRoot is a 180° turn about X.
+      const d = ray.ray.direction;
+      return { key, point, direction: new Vector3(d.x, -d.y, -d.z).normalize() };
     }
     return null;
   }

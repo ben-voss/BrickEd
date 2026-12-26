@@ -21,6 +21,9 @@
  * their kin, see isTube), the sockets are at the tubes' open ends instead: a
  * plate with a towball, a dish turned over or a train base with buffers
  * reaches below the place its tubes stand on the studs.
+ *
+ * It works the other way round too (snapUnder): a part's studs go up into
+ * the sockets under another part.
  */
 import { compose, inverse, transformPoint } from "./matrix";
 
@@ -130,6 +133,9 @@ export interface Placing {
   m: readonly number[];
   /** A Duplo part's: its sockets for Duplo studs, a Duplo stud apart (`sockets`: for ordinary ones). */
   duplo?: Sockets;
+  /** Its own studs (part space), to go up into another part's sockets (see snapUnder); its Duplo ones apart. */
+  studs?: readonly (readonly number[])[];
+  duploStuds?: readonly (readonly number[])[];
 }
 
 export interface Snap {
@@ -226,6 +232,32 @@ export function snapToStuds(
     if (accept(c.snap.m)) return c.snap;
   }
   return null;
+}
+
+/**
+ * Where `part` goes so that its `studs` (part space) go up into the sockets
+ * under `target` (placed by `target.m`, the same space as `part.m`), with its
+ * handle nearest `point`: snapToStuds with the two the other way round, the
+ * target onto the part's studs, and that turned back into where the part goes.
+ * Of the four quarter turns, the one closest to how the part is turned now.
+ */
+export function snapUnder(
+  part: Placing,
+  studs: readonly (readonly number[])[],
+  target: { sockets: Sockets; m: readonly number[] },
+  point: Vec3,
+  accept?: (m: number[]) => boolean,
+): Snap | null {
+  // Where the target sits on the part's studs, in the part's space: r, so that the part goes at target.m r^-1.
+  const back = (r: readonly number[]) => compose(target.m, inverse(r));
+  const snap = snapToStuds(
+    // The target's handle: the point, in its space; it should end up at the part's handle.
+    { sockets: target.sockets, handle: transformPoint(inverse(target.m), point), m: compose(inverse(part.m), target.m) },
+    studs,
+    part.handle,
+    accept && ((r) => accept(back(r))),
+  );
+  return snap && { m: back(snap.m), stud: snap.stud };
 }
 
 /** A stud's rotation with unit, square axes (Gram-Schmidt from Y, then X); null if degenerate. */
