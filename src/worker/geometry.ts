@@ -26,7 +26,7 @@ import {
   type Port,
 } from "@core/ldraw/ports";
 import { partPortSpecs } from "@core/parts/config";
-import { projectionOf, texCoordOf, type Projection } from "@core/ldraw/texmap";
+import { projectionOf, triangleTexCoords, type Projection } from "@core/ldraw/texmap";
 
 /** What flatten finds for ports (see core/ldraw/ports.ts): the holes and axles, and the round primitives nozzles and bars are made of. */
 interface PortsFound {
@@ -316,9 +316,7 @@ function flatten(
           break;
         }
         case "studiotex":
-          studioNow =
-            projections.push({ method: "uv", o: [0, 0, 0], u: [0, 0, 0], v: [0, 0, 0], w: [0, 0, 0], h: 0, a: 0, b: 0, image: cmd.image }) -
-            1;
+          studioNow = projections.push(studioProjection(cmd.image)) - 1;
           break;
         case "texend":
           // (An END without its START, in this file, does nothing.)
@@ -597,6 +595,20 @@ function portsOf(name: string, description: string, f: Flat, portsFound: PortsFo
 
 type Flat = ReturnType<typeof flatten>;
 
+/** Studio's texture as a projection: its triangles give their own coordinates (see Textured.uv). */
+const studioProjection = (image: string): Projection => ({
+  method: "uv",
+  o: [0, 0, 0],
+  u: [0, 0, 0],
+  v: [0, 0, 0],
+  w: [0, 0, 0],
+  h: 0,
+  a: 0,
+  b: 0,
+  wraps: false,
+  image,
+});
+
 /** A flattened part's texmaps, for smoothMesh, or null if it has none. */
 function texturedOf(f: Flat, image: (name: string) => number): Textured | null {
   return f.projections.length ? { tri: f.triTex.a, uv: f.triUV, projections: f.projections, image } : null;
@@ -821,25 +833,25 @@ function smoothMesh(
     if (isGlass) bevelOf(t, bevelGlass, (gi / 3) * BEVEL_FLOATS);
     else bevelOf(t, bevelSolid, (ii / 3) * BEVEL_FLOATS);
     const proj = texcoords ? tex!.tri[t] - 1 : -1;
+    // Its corners on the image: Studio's own, or projected (a triangle at a time: see triangleTexCoords).
+    const uv = proj < 0 ? null : (tex!.uv.get(t) ?? triangleTexCoords(tex!.projections[proj], tri, t * 9));
+    // (A wrapping image's layer is negative: the shader repeats it across.)
+    const layer = proj < 0 ? 0 : (imageOf[proj] + 1) * (tex!.projections[proj].wraps ? -1 : 1);
     for (let k = 0; k < 3; k++) {
       const r = find(t * 3 + k);
       const vkey = r * 4096 + ci;
-      const own = proj >= 0 ? tex!.uv.get(t) : undefined;
-      const tkey = proj >= 0 ? (own ? `${vkey}:${proj}:${own[k * 2]},${own[k * 2 + 1]}` : `${vkey}:${proj}`) : "";
-      let v = proj >= 0 ? texMap.get(tkey) : outMap.get(vkey);
+      const tkey = uv ? `${vkey}:${proj}:${uv[k * 2]},${uv[k * 2 + 1]}` : "";
+      let v = uv ? texMap.get(tkey) : outMap.get(vkey);
       if (v === undefined) {
         v = positions.n / 3;
-        if (proj >= 0) texMap.set(tkey, v);
+        if (uv) texMap.set(tkey, v);
         else outMap.set(vkey, v);
         const p = corner[t * 3 + k];
         if (texcoords) {
-          if (proj >= 0) {
-            const [u, w] = own
-              ? [own[k * 2], own[k * 2 + 1]]
-              : texCoordOf(tex!.projections[proj], wpos[p * 3], wpos[p * 3 + 1], wpos[p * 3 + 2]);
-            texcoords.push(u);
-            texcoords.push(w);
-            texcoords.push(imageOf[proj] + 1);
+          if (uv) {
+            texcoords.push(uv[k * 2]);
+            texcoords.push(uv[k * 2 + 1]);
+            texcoords.push(layer);
           } else for (let q = 0; q < 3; q++) texcoords.push(0);
         }
         positions.push(wpos[p * 3]);

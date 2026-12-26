@@ -196,3 +196,30 @@ test("Studio's textures (PE_TEX_INFO) on a Studio file's custom parts are drawn"
   // (About 2,750 with them, at the test's screen size; about 850 without, the darkest shade of the black parts.)
   expect(black).toBeGreaterThan(1800);
 });
+
+// The examples of printed parts (build/examples/makeTextureExamples.ts writes them): each opens with nothing missing.
+for (const file of ["texmaps-library.ldr", "texmaps-own.mpd", "texmaps-studio.io"])
+  test(`the printed parts example ${file} opens with every part and image`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await openModel(page, "pyramid4");
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: "File" }).click();
+    await page.getByRole("menuitem", { name: "Open…" }).click();
+    await (await chooser).setFiles(`examples/${file}`);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          (n) => {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const e = (window as any).brickedStore.editor;
+            return e.name === n && !e.loading && !!e.lastSync;
+          },
+          file.replace(/\.io$/, ".ldr"),
+        ),
+      )
+      .toBe(true);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await page.evaluate(() => (window as any).brickedStore.editor.lastSync.missing)).toEqual([]);
+    expect(errors).toEqual([]);
+  });

@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { imageHash, parseLDraw, type LDrawFile, type TexmapCmd } from "../../src/core/ldraw/parse";
-import { projectionOf, texCoordOf } from "../../src/core/ldraw/texmap";
+import { projectionOf, texCoordOf, triangleTexCoords } from "../../src/core/ldraw/texmap";
 import { buildPartGeometry } from "../../src/worker/geometry";
 import { LibraryService } from "../../src/main/library/LibraryService";
 import { testLibraryDir } from "../../build/devPaths.ts";
@@ -113,6 +113,29 @@ describe("texmap projections", () => {
     // Seen from -X, with up -Y, the right is -Z (P3's side): 90° there is the image's right edge (it covers 180°).
     close(texCoordOf(p, 0, -20, -26), [1, 0.5]);
     close(texCoordOf(p, 0, -20, 26), [0, 0.5]);
+  });
+
+  it("all the way round: a triangle across the seam behind covers the seam's strip, not the image backwards", () => {
+    const p = projectionOf(texmap("cylindrical", [0, 0, 0, 0, -10, 0, 0, 0, -5], [360]), IDENTITY)!;
+    expect(p.wraps).toBe(true);
+    // Behind (+Z), a little either side of the seam: -X just past it (u just over 0), +X just before (u just under 1).
+    const [x, z] = [Math.sin(0.1) * 5, Math.cos(0.1) * 5];
+    const uv = triangleTexCoords(p, [-x, 0, z, x, 0, z, x, -10, z]);
+    expect(uv[0]).toBeCloseTo(1 + 0.1 / (2 * Math.PI), 5); // (taken on past 1: the shader repeats it)
+    expect(uv[2]).toBeCloseTo(1 - 0.1 / (2 * Math.PI), 5);
+    expect(uv[4]).toBeCloseTo(uv[2], 5);
+    // Less than all the way round, the same triangle is outside the image at both ends.
+    const half = projectionOf(texmap("cylindrical", [0, 0, 0, 0, -10, 0, 0, 0, -5], [180]), IDENTITY)!;
+    expect(half.wraps).toBe(false);
+    const h = triangleTexCoords(half, [-x, 0, z, x, 0, z, x, -10, z]);
+    for (const u of [h[0], h[2], h[4]]) expect(u > 1).toBe(true);
+  });
+
+  it("a corner on the axis (or a pole) takes the others' u", () => {
+    const p = projectionOf(texmap("cylindrical", [0, 0, 0, 0, -10, 0, 0, 0, -5], [90]), IDENTITY)!;
+    const r = Math.SQRT1_2 * 5;
+    const uv = triangleTexCoords(p, [0, -10, 0, r, -10, -r, 0, -10, -5]);
+    expect(uv[0]).toBeCloseTo((uv[2] + uv[4]) / 2, 5);
   });
 
   it("none for degenerate points", () => {

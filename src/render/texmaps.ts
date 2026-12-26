@@ -55,9 +55,12 @@ uniform highp sampler2DArray uTexmaps;
 varying vec3 vTex;
 vec3 texmapped(vec3 base) {
   vec2 dx = dFdx(vTex.xy), dy = dFdy(vTex.xy);
-  if (vTex.z < 0.5) return base;
-  vec2 inside = step(vec2(0.0), vTex.xy) * step(vTex.xy, vec2(1.0));
-  vec4 t = textureGrad(uTexmaps, vec3(clamp(vTex.xy, 0.0, 1.0), floor(vTex.z - 0.5)), dx, dy) * (inside.x * inside.y);
+  float layer = abs(vTex.z);
+  if (layer < 0.5) return base;
+  // Negative: the image goes all the way round, and repeats across (u).
+  vec2 uv = vec2(vTex.z < 0.0 ? fract(vTex.x) : vTex.x, vTex.y);
+  vec2 inside = step(vec2(0.0), uv) * step(uv, vec2(1.0));
+  vec4 t = textureGrad(uTexmaps, vec3(clamp(uv, 0.0, 1.0), floor(layer - 0.5)), dx, dy) * (inside.x * inside.y);
   return base * (1.0 - t.a) + t.rgb;
 }`;
 
@@ -126,7 +129,8 @@ export function takeImages(result: PartsResult) {
   const remap = (l: LodData | null) => {
     const t = l?.texcoords;
     if (!t) return;
-    for (let i = 2; i < t.length; i += 3) if (t[i] > 0) t[i] = (toLayer[t[i] - 1] ?? -1) + 1;
+    // (Negative for an image that repeats across: see MeshData.texcoords.)
+    for (let i = 2; i < t.length; i += 3) if (t[i] !== 0) t[i] = Math.sign(t[i]) * ((toLayer[Math.abs(t[i]) - 1] ?? -1) + 1);
   };
   const all: PartGeometryData[] = [...result.parts, ...result.studKinds.map((k) => k.data)];
   for (const p of all) for (const l of [p, p.lod1, p.lod2, p.logo]) remap(l);

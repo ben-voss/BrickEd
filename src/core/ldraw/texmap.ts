@@ -36,6 +36,8 @@ export interface Projection {
   /** The angles, in radians: across (and SPHERICAL: up and down). */
   a: number;
   b: number;
+  /** CYLINDRICAL and SPHERICAL all the way round (360° or more across): the image repeats across (u), seamlessly. */
+  wraps: boolean;
   image: string;
 }
 
@@ -64,7 +66,7 @@ export function projectionOf(cmd: TexmapCmd, m: readonly number[]): Projection |
     p3 = at(m, cmd.p, 6);
   const d2 = sub(p2, p1),
     d3 = sub(p3, p1);
-  const base = { method: cmd.method, o: p1, image: cmd.image, h: 0, a: 0, b: 0 };
+  const base = { method: cmd.method, o: p1, image: cmd.image, h: 0, a: 0, b: 0, wraps: Math.abs(cmd.a[0] ?? 0) >= 360 };
   if (cmd.method === "planar") {
     const l2 = dot(d2, d2),
       l3 = dot(d3, d3);
@@ -87,6 +89,43 @@ export function projectionOf(cmd: TexmapCmd, m: readonly number[]): Projection |
     b = (cmd.a[1] ?? 180) * RAD;
   if (dot(d2, d2) < 1e-12 || Math.hypot(...cross(d2, d3)) < 1e-9 || a <= 0 || b <= 0) return null;
   return { ...base, u: cross(up, fwd), v: up, w: fwd, a, b };
+}
+
+/**
+ * A triangle's corners on the projection's image (u, v each, as texCoordOf),
+ * from its corners (9 numbers) at `o`. Round a cylinder or a sphere, a
+ * triangle across the seam behind (u jumping from near 1 to near 0) has its
+ * low corners taken on past 1, so it covers the seam's strip of image, not
+ * the whole image backwards (the image repeats there when it wraps, see
+ * Projection.wraps); a corner on the axis (or a pole), whose u could be
+ * anything, takes the others' average (as LDView does).
+ */
+export function triangleTexCoords(p: Projection, pts: ArrayLike<number>, o = 0): number[] {
+  const out = [0, 0, 0, 0, 0, 0];
+  const axis: number[] = [];
+  for (let k = 0; k < 3; k++) {
+    const x = pts[o + k * 3],
+      y = pts[o + k * 3 + 1],
+      z = pts[o + k * 3 + 2];
+    [out[k * 2], out[k * 2 + 1]] = texCoordOf(p, x, y, z);
+    if (p.method === "cylindrical" || p.method === "spherical") {
+      const d: V3 = [x - p.o[0], y - p.o[1], z - p.o[2]];
+      if (Math.hypot(dot(d, p.u), dot(d, p.w)) < 1e-6) axis.push(k);
+    }
+  }
+  if (p.method !== "cylindrical" && p.method !== "spherical") return out;
+  const off = [0, 1, 2].filter((k) => !axis.includes(k));
+  const us = off.map((k) => out[k * 2]);
+  if (us.length > 1) {
+    // Across the seam: as far round as the triangle's span allows (a half of the way round, in u).
+    const turn = (2 * Math.PI) / p.a;
+    if (Math.max(...us) - Math.min(...us) > turn / 2) for (const k of off) if (out[k * 2] < 0.5) out[k * 2] += turn;
+  }
+  if (axis.length && off.length) {
+    const mean = off.reduce((s, k) => s + out[k * 2], 0) / off.length;
+    for (const k of axis) out[k * 2] = mean;
+  }
+  return out;
 }
 
 /** Where (x, y, z) lies on the projection's image: [u, v], each 0 to 1 across it. */

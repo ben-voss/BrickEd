@@ -52,8 +52,9 @@ export interface MeshData {
   /**
    * Texmaps (LDraw's !TEXMAP), only for a mesh with any: per vertex (u, v,
    * image), u and v across the image from its top-left (0 to 1 over it; outside
-   * it, the image doesn't cover the vertex), image its index + 1, or 0 for an
-   * untextured vertex. The worker's index is PartsResult.images'; GeometryClient
+   * it, the image doesn't cover the vertex), image its index + 1 (negative
+   * for an image that goes all the way round and repeats across u), or 0 for
+   * an untextured vertex. The worker's index is PartsResult.images'; GeometryClient
    * turns it into the texture's layer (see render/texmaps.ts).
    */
   texcoords?: Float32Array;
