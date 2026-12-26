@@ -32,18 +32,18 @@ async function yellow(page: Page, png: Buffer) {
   return n;
 }
 
-async function show(page: Page, part: string) {
+async function show(page: Page, part: string, name = `${part}.ldr`, text = MODEL(part)) {
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("menuitem", { name: "File" }).click();
   await page.getByRole("menuitem", { name: "Open…" }).click();
-  await (await chooser).setFiles({ name: `${part}.ldr`, mimeType: "text/plain", buffer: Buffer.from(MODEL(part)) });
+  await (await chooser).setFiles({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
   await expect
     .poll(() =>
       page.evaluate((n) => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const e = (window as any).brickedStore.editor;
         return e.name === n && !e.loading && !!e.lastSync;
-      }, `${part}.ldr`),
+      }, name),
     )
     .toBe(true);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -70,6 +70,38 @@ for (const style of ["editor", "realistic"] as const)
     expect(plain).toBeLessThan(50);
     expect(printed).toBeGreaterThan(2000);
   });
+
+test("a texmap in a submodel lays its image on the parts there, its image given the older way", async ({ page }) => {
+  await openModel(page, "pyramid4", "editor");
+  // A yellow image, given as `0 FILE` then `0 !DATA START`, its base64 straight after "!:".
+  const png = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 16;
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#f0d000";
+    g.fillRect(0, 0, 16, 16);
+    return c.toDataURL("image/png").split(",")[1];
+  });
+  const model = (texmap: boolean) =>
+    [
+      "0 FILE main.ldr",
+      "1 15 0 0 0 1 0 0 0 1 0 0 0 1 printed.ldr",
+      "0 FILE printed.ldr",
+      ...(texmap ? ["0 !TEXMAP START PLANAR -20 0 -20 20 0 -20 -20 0 20 yellow.png"] : []),
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3068b.dat",
+      ...(texmap ? ["0 !TEXMAP END"] : []),
+      "",
+      "0 FILE yellow.png",
+      "0 !DATA START",
+      ...png.match(/.{1,76}/g)!.map((l) => `0 !:${l}`),
+      "0 !DATA END",
+      "",
+    ].join("\n");
+  const printed = await show(page, "", "printed.mpd", model(true));
+  const plain = await show(page, "", "plain.mpd", model(false));
+  expect(plain).toBeLessThan(50);
+  expect(printed).toBeGreaterThan(2000);
+});
 
 test("the part preview shows a texmap's image too", async ({ page }) => {
   // (Picked as the parts panel keeps it: printed parts are listed under their plain part.)

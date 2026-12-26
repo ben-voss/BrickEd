@@ -37,6 +37,56 @@ describe("flatten", () => {
     expect([...embedded.keys()]).toEqual(["custom.dat"]);
   });
 
+  describe("texmaps in a model or submodel", () => {
+    const text = [
+      "0 FILE main.ldr",
+      "1 4 100 0 0 1 0 0 0 1 0 0 0 1 sub.ldr",
+      "0 !TEXMAP NEXT PLANAR 0 0 0 10 0 0 0 0 10 next.png",
+      "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 FILE sub.ldr",
+      '0 !TEXMAP START PLANAR -10 0 -10 10 0 -10 -10 0 10 "my pic.png"',
+      "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 3003.dat",
+      "0 !TEXMAP FALLBACK",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
+      "0 !TEXMAP END",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat",
+    ].join("\n");
+    const { placements, generated } = flatten(parseDocument(text, "m.mpd"));
+
+    it("draws each copy under one from a part that lays it on, in the copy's own space", () => {
+      expect(placements.map((p) => [p.part, !!p.drawn])).toEqual([
+        ["3003.dat", true],
+        ["3004.dat", false],
+        ["3001.dat", true],
+        ["3001.dat", false],
+      ]);
+      const sub = generated.get(placements[0].drawn!)!;
+      // Its points less the copy's place (100, -24, 0) in the model.
+      expect(sub.split("\n")).toEqual([
+        '0 !TEXMAP START PLANAR -10 24 -10 10 24 -10 -10 24 10 "my pic.png"',
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+        "0 !TEXMAP END",
+        "",
+      ]);
+      expect(generated.get(placements[2].drawn!)).toContain('START PLANAR 0 0 0 10 0 0 0 0 10 "next.png"');
+      expect(generated.size).toBe(2);
+    });
+
+    it("leaves out the fallback", () => {
+      expect(placements.some((p) => p.part === "3005.dat")).toBe(false);
+    });
+
+    it("gives copies the same way under the same texmap the same part", () => {
+      const twice = text.replace(
+        "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 3003.dat",
+        "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 3003.dat\n1 16 0 -24 0 1 0 0 0 1 0 0 0 1 3003.dat",
+      );
+      const flat = flatten(parseDocument(twice, "m.mpd"));
+      expect(flat.placements[0].drawn).toBe(flat.placements[1].drawn);
+    });
+  });
+
   it("shows a part file opened on its own as one copy", () => {
     const { placements } = flatten(parseDocument("0 Brick\n0 !LDRAW_ORG Part\n3 16 0 0 0 1 0 0 0 0 1\n", "x.dat"));
     expect(placements.length).toBe(1);

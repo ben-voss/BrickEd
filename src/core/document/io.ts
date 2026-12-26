@@ -60,8 +60,9 @@ export function parseDocument(text: string, fileName: string): LdrDocument {
   for (const raw of rawLines) {
     const trimmed = raw.trim();
     if (isMpd) {
-      // (An embedded image, 0 !DATA, is a file of its own: see isDataFile.)
-      if (/^0\s+(FILE|!DATA)\s/i.test(trimmed)) {
+      // (An embedded image, 0 !DATA, is a file of its own: see isDataFile. In
+      // the older form, 0 FILE then 0 !DATA START ... END, those lines are its own.)
+      if (/^0\s+FILE\s/i.test(trimmed) || (/^0\s+!DATA\s/i.test(trimmed) && !/^0\s+!DATA\s+(START|END)$/i.test(trimmed))) {
         const name = restAfterTokens(trimmed, 2);
         cur = { name, key: normaliseName(name), header: raw, lines: [], noFile: null };
         doc.files.push(cur);

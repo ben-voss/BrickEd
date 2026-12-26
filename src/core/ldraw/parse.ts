@@ -145,8 +145,8 @@ function imageName(rest: string): string {
   return out;
 }
 
-/** A `0 !TEXMAP START|NEXT` line's command, or null if it is malformed. */
-function texmapOf(line: string, t: string[]): TexmapCmd | null {
+/** A `0 !TEXMAP START|NEXT` line's command (`t`: its tokens), or null if it is malformed. */
+export function texmapOf(line: string, t: string[]): TexmapCmd | null {
   const method = t[3]?.toLowerCase() as TexmapMethod;
   if (!(method in TEXMAP_POINTS)) return null;
   const n = 9 + TEXMAP_POINTS[method];
@@ -206,6 +206,12 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
     }
     if (/^0\s+!DATA\s/.test(line)) {
       inData = true;
+      // The older form, `0 FILE <name>` then `0 !DATA START`: that file is the data, not LDraw.
+      const file = cur as LDrawFile | null; // (set in start, a closure: not narrowed here)
+      if (file && file.commands.length === 0 && /^0\s+!DATA\s+START$/.test(line)) {
+        files.pop();
+        cur = null;
+      }
       continue;
     }
     let type = line.charCodeAt(0) - 48;

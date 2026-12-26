@@ -127,10 +127,14 @@ export function isEmbeddedPart(file: ModelFile): boolean {
  * Whether a file of the document is embedded data, not LDraw: an MPD's
  * `0 !DATA <name>` block, its content base64 on the `0 !:` lines that follow
  * (LDraw's embedded data extension; a texmap's image, say). It is kept as
- * written, and is neither a submodel nor a part.
+ * written, and is neither a submodel nor a part. Older files write the same
+ * block as `0 FILE <name>` with `0 !DATA START` first and `0 !DATA END` last.
  */
 export function isDataFile(file: ModelFile): boolean {
-  return file.header !== null && /^\s*0\s+!DATA\s/i.test(file.header);
+  if (file.header === null) return false;
+  if (/^\s*0\s+!DATA\s/i.test(file.header)) return true;
+  const first = file.lines.find((l) => l.kind !== "raw" || l.text.trim() !== "");
+  return first?.kind === "raw" && /^\s*0\s+!DATA\s+START\s*$/i.test(first.text);
 }
 
 /** The document's embedded images (see isDataFile): each by its normalised name, base64. */

@@ -113,6 +113,8 @@ describe("texmap projections", () => {
     // Seen from -X, with up -Y, the right is -Z (P3's side): 90° there is the image's right edge (it covers 180°).
     close(texCoordOf(p, 0, -20, -26), [1, 0.5]);
     close(texCoordOf(p, 0, -20, 26), [0, 0.5]);
+    // Off the middle, v is the latitude: 45° up, 45° round to the right, is still a quarter of the way up.
+    close(texCoordOf(p, -13, -20 - 26 * Math.SQRT1_2, -13), [0.75, 0]);
   });
 
   it("all the way round: a triangle across the seam behind covers the seam's strip, not the image backwards", () => {
@@ -271,6 +273,43 @@ describe("images embedded in a model (0 !DATA)", () => {
     const files = parseLDraw(text, "m.mpd");
     expect(files.map((f) => f.name)).toEqual(["main.ldr", "printed.dat"]);
     expect(files[1].commands.map((c) => c.t)).toEqual(["texmap", 4, "texend"]);
+  });
+});
+
+describe("images embedded in a model the older way (0 FILE, then 0 !DATA START)", () => {
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+  const text = [
+    "0 FILE main.ldr",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 printed.dat",
+    "0 FILE printed.dat",
+    "0 !LDRAW_ORG Unofficial_Part",
+    "0 !TEXMAP START PLANAR -10 0 -10 10 0 -10 -10 0 10 pic.png",
+    "4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10",
+    "0 !TEXMAP END",
+    "",
+    "0 FILE pic.png",
+    "0 !DATA START",
+    `0 !:${PNG.slice(0, 40)}`,
+    `0 !:${PNG.slice(40)}`,
+    "0 !DATA END",
+    "",
+  ].join("\n");
+
+  it("is a data file, written back as it was, and gives its image", () => {
+    const doc = parseDocument(text, "m.mpd");
+    expect(doc.files.map((f) => [f.key, isDataFile(f)])).toEqual([
+      ["main.ldr", false],
+      ["printed.dat", false],
+      ["pic.png", true],
+    ]);
+    expect(isEmbeddedPart(doc.files[2])).toBe(false);
+    expect(submodelFiles(doc)).toEqual([]);
+    expect(embeddedImages(doc)).toEqual([{ name: "pic.png", data: PNG }]);
+    expect(writeDocument(doc)).toBe(text);
+  });
+
+  it("isn't a file to the library parser", () => {
+    expect(parseLDraw(text, "m.mpd").map((f) => f.name)).toEqual(["main.ldr", "printed.dat"]);
   });
 });
 

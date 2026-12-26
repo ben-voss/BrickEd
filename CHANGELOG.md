@@ -16,7 +16,9 @@ and [links](https://example.com) in them.
 
 - Parts printed with LDraw texmaps show their prints: minifig faces and torsos, printed tiles, stickers and the rest,
   in the 3D view and the part preview.
-- Images embedded in a model (`0 !DATA`) are drawn on the model's own printed parts, and saved with it as they were.
+- Images embedded in a model (`0 !DATA`, or the older `0 FILE` then `0 !DATA START`) are drawn on the model's own
+  printed parts, and saved with it as they were.
+- Texmaps written in a model or submodel are drawn on the parts placed under them.
 - Studio files' custom parts show their textures.
 
 ### Building

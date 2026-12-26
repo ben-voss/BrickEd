@@ -137,6 +137,6 @@ export function texCoordOf(p: Projection, x: number, y: number, z: number): [num
     up = dot(d, p.v),
     fwd = dot(d, p.w);
   if (p.method === "cylindrical") return [0.5 + Math.atan2(right, fwd) / p.a, 1 - up / p.h];
-  // The angle across, in the plane through the middle, and the angle up, in the plane across it.
-  return [0.5 + Math.atan2(right, fwd) / p.a, 0.5 - Math.atan2(up, fwd) / p.b];
+  // Longitude and latitude: the angle across, round the up axis, and the angle up from the middle (as LDView).
+  return [0.5 + Math.atan2(right, fwd) / p.a, 0.5 - Math.atan2(up, Math.hypot(right, fwd)) / p.b];
 }
