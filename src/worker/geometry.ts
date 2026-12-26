@@ -255,6 +255,11 @@ function flatten(
   connectors: number[][] | null = null,
   /** With these: the ports found (see PortsFound). */
   ports: PortsFound | null = null,
+  /**
+   * Whether a texmap's image is there to draw: without it, the texmap's
+   * fallback is drawn in its place (see TexmapOnly). Null: as if every one is.
+   */
+  hasImage: ((name: string) => boolean) | null = null,
 ) {
   /** With connectors: the triangles drawn by those studs and by joints (see isJoint), as [first, end) ranges (left out of the part's body). */
   const studTris: [number, number][] = [];
@@ -287,6 +292,8 @@ function flatten(
     tex: number,
     /** Studio's texture for triangles with their own coordinates, from the file drawing this one (see StudioTexCmd), or -1. */
     studio: number,
+    /** Studio's textures for some lines of this file only: each its projection, and its path from here. */
+    aimed: { k: number; path: number[] }[],
   ) => {
     // A mirrored matrix or BFC INVERTNEXT each flip winding; output is always CCW.
     const mirrored = det3(m) < 0 !== invert;
@@ -294,33 +301,51 @@ function flatten(
     const cert = certParent && file.certified ? 1 : 0;
     let ccw = true;
     // Texmaps: the one in force, those it covers (END goes back to them), and one for the next line only (NEXT).
+    // `plain`: whether this file's innermost texmap can't be drawn (its image missing), so its fallback is.
     let current = tex;
+    let plain = false;
     let studioNow = studio;
-    const covered: number[] = [];
+    aimed = aimed.slice();
+    /** The line's index among this file's type 1, 3 and 4 lines (as PE_TEX_PATH counts them), and Studio's texture for it. */
+    let line = -1;
+    let studioLine = studio;
+    const covered: [number, boolean][] = [];
     let next: number | null = null;
     for (const cmd of file.commands) {
       const texNow = next ?? current;
-      if (typeof cmd.t === "number") next = null;
+      if (typeof cmd.t === "number") {
+        next = null;
+        if (cmd.t === 1 || cmd.t === 3 || cmd.t === 4) {
+          line++;
+          studioLine = studioNow;
+          for (const a of aimed) if (a.path.length === 1 && a.path[0] === line) studioLine = a.k;
+        }
+        if (cmd.only && (cmd.only === "plain") !== plain) continue;
+      }
       switch (cmd.t) {
         case "winding":
           ccw = cmd.ccw;
           break;
         case "texmap": {
-          const p = cmd.image ? projectionOf(cmd, m) : null;
+          const p = cmd.image && (!hasImage || hasImage(cmd.image)) ? projectionOf(cmd, m) : null;
           const k = p ? projections.push(p) - 1 : -1;
           if (cmd.next) next = k;
           else {
-            covered.push(current);
+            covered.push([current, plain]);
             current = k;
+            plain = !p;
           }
           break;
         }
-        case "studiotex":
-          studioNow = projections.push(studioProjection(cmd.image)) - 1;
+        case "studiotex": {
+          const k = projections.push(studioProjection(cmd.image)) - 1;
+          if (cmd.path.length) aimed.push({ k, path: cmd.path });
+          else studioNow = k;
           break;
+        }
         case "texend":
           // (An END without its START, in this file, does nothing.)
-          if (covered.length) current = covered.pop()!;
+          if (covered.length) [current, plain] = covered.pop()!;
           break;
         case 1: {
           let name = cmd.file;
@@ -374,7 +399,8 @@ function flatten(
             childFast,
             cert === 1,
             texNow,
-            studioNow,
+            studioLine,
+            aimed.filter((a) => a.path.length > 1 && a.path[0] === line).map((a) => ({ k: a.k, path: a.path.slice(1) })),
           );
           if (connectors && (isSnapStud(cmd.file) || isDuploStud(cmd.file) || isJoint(cmd.file))) studTris.push([first, triKey.n]);
           break;
@@ -394,12 +420,12 @@ function flatten(
           pushPoint(tri, m, p, flip ? 3 : 6);
           triKey.push(key);
           triCert.push(cert);
-          if (cmd.t === 3 && cmd.uv && studioNow >= 0) {
+          if (cmd.t === 3 && cmd.uv && studioLine >= 0) {
             // (As the corners were written: 0, then 1 and 2 swapped if flipped. v turned to run from the top.)
             const uv = cmd.uv;
             const at = (c: number) => [uv[c * 2], 1 - uv[c * 2 + 1]];
             triUV.set(triKey.n - 1, [...at(0), ...at(flip ? 2 : 1), ...at(flip ? 1 : 2)]);
-            triTex.push(studioNow + 1);
+            triTex.push(studioLine + 1);
           } else triTex.push(texNow + 1);
           if (cmd.t === 4) {
             pushPoint(tri, m, p, 0);
@@ -418,7 +444,7 @@ function flatten(
       }
     }
   };
-  walk(part, IDENTITY, INHERIT, false, 0, mode === 1, true, -1, -1);
+  walk(part, IDENTITY, INHERIT, false, 0, mode === 1, true, -1, -1, []);
   return { tri, triKey, triCert, triTex, triUV, projections, lin, linKey, cond, condKey, substituted, studTris };
 }
 
@@ -515,13 +541,17 @@ export function buildPartGeometry(
   missing: Set<string>,
   /** index for a stud primitive's name (PartsResult.studKinds[].kind) */
   studKind: (name: string) => number,
-  /** index for a texmap's image (by name; MeshData.texcoords), or none: texmaps left out */
+  /**
+   * index for a texmap's image (by name; MeshData.texcoords), or -1 if it is
+   * missing (the texmap's fallback drawn instead); or none: texmaps left out
+   */
   image: ((name: string) => number) | null = null,
 ): PartGeometryData {
   const studRefs: StudRef[] = [];
   const found: number[][] = [];
   const portsFound: PortsFound = { ports: [], rounds: [], bars: [], axles: [], tubes: [], duplo: [] };
-  const f0 = flatten(part, resolve, missing, 0, studRefs, found, portsFound);
+  const hasImage = image && ((name: string) => image(name) >= 0);
+  const f0 = flatten(part, resolve, missing, 0, studRefs, found, portsFound, hasImage);
   // Nozzles are drawn plainly: looked for only in pneumatic parts, where they are (not in tubes: their bulged ends look alike).
   const pneumatic = /pneumatic/i.test(part.description) && !/pneumatic tube/i.test(part.description);
   const nozzles = pneumatic ? nozzlesOf(portsFound.rounds) : [];
@@ -532,7 +562,7 @@ export function buildPartGeometry(
 
   // Lower detail levels for distant copies, only where they differ.
   // (Studs have their own levels; see buildStudGeometry.)
-  const f1 = flatten(part, resolve, missing, 1, []);
+  const f1 = flatten(part, resolve, missing, 1, [], null, null, hasImage);
   const lod1 = f1.substituted ? levelOf(f1) : null;
 
   const n = studRefs.length;

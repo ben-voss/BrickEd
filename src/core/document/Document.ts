@@ -30,6 +30,11 @@ export interface PartRef {
   file: string;
   /** Original line, or null once edited (then it is formatted on save). */
   raw: string | null;
+  /**
+   * Written after `0 !:` (inside a texmap: geometry only programs that draw
+   * texmaps draw, as we do). It stays so when edited.
+   */
+  texmapOnly?: true;
 }
 
 export interface RawLine {

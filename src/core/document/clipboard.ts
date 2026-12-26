@@ -2,8 +2,18 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
-import { normaliseName } from "../ldraw/parse";
-import { findFile, isFlexibleFile, isOwnSubfile, mainFile, refsOf, type LdrDocument, type ModelFile, type PartRef } from "./Document";
+import { normaliseName, texmapOf } from "../ldraw/parse";
+import {
+  findFile,
+  isDataFile,
+  isFlexibleFile,
+  isOwnSubfile,
+  mainFile,
+  refsOf,
+  type LdrDocument,
+  type ModelFile,
+  type PartRef,
+} from "./Document";
 import { copyPathFile, freeFlexName } from "../flex/pathFile";
 import { freePoseName } from "../move/poseFile";
 import type { NewRef } from "./history";
@@ -22,7 +32,8 @@ import { freeName } from "./submodels";
  * The reference lines come first and are in the space of the file they were
  * copied from, so other LDraw tools can paste them, and BrickEd pastes
  * reference lines copied from anywhere. The submodel files go with them, so
- * a submodel pasted into another document arrives whole.
+ * a submodel pasted into another document arrives whole, and so do the
+ * images embedded in the document (0 !DATA) that their texmaps use.
  */
 
 /** Submodels and embedded parts of `doc` used by `refs`, at any depth (not the main model). */
@@ -41,12 +52,30 @@ export function filesUsedBy(doc: LdrDocument, refs: readonly { file: string }[])
   return out;
 }
 
+/** The document's embedded images (see isDataFile) that texmaps in these files use. */
+export function imagesUsedBy(doc: LdrDocument, files: readonly ModelFile[]): ModelFile[] {
+  const data = new Map(doc.files.filter(isDataFile).map((f) => [f.key, f]));
+  if (!data.size) return [];
+  const out = new Set<ModelFile>();
+  for (const f of files)
+    for (const l of f.lines) {
+      if (l.kind !== "raw" || !/^\s*0\s+!TEXMAP\s+(START|NEXT)\s/.test(l.text)) continue;
+      const line = l.text.trim();
+      const image = texmapOf(line, line.split(/\s+/))?.image;
+      // (As the worker looks: under textures/ first.)
+      const im = image && (data.get(`textures/${image}`) ?? data.get(image));
+      if (im) out.add(im);
+    }
+  return [...out];
+}
+
 const lineText = (r: PartRef) => (r.raw ?? formatRef(r)).trim();
 
-/** LDraw text for references, with the submodel files they use. `source` names the document. */
+/** LDraw text for references, with the submodel files and embedded images they use. `source` names the document. */
 export function clipboardText(doc: LdrDocument, refs: readonly PartRef[], source: string): string {
   const lines = refs.map(lineText);
-  const files = filesUsedBy(doc, refs);
+  const used = filesUsedBy(doc, refs);
+  const files = [...used, ...imagesUsedBy(doc, used)];
   if (files.length === 0) return lines.join("\n") + "\n";
   const mpd = writeDocument({
     files: files.map((f) => ({ ...f, header: f.header ?? `0 FILE ${f.name}` })),
@@ -129,6 +158,8 @@ export function planPaste(doc: LdrDocument, content: ClipboardContent, docId: st
     if (isOwnSubfile(f) && !nested.has(f.key)) continue;
     const own = findFile(doc, f.key);
     if (own && (content.source === docId || contentOf(own).join("\n") === contentOf(f).join("\n"))) continue;
+    // (An image the document has by that name already is the one its texmaps get: texmaps name their images.)
+    if (own && isDataFile(f)) continue;
     if (own) {
       const name = freeName(f.name, taken);
       renamed.set(f.key, name);

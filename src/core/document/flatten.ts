@@ -60,7 +60,12 @@ const MAX_DEPTH = 32;
  * from the document (not in the geometry worker), so an edit only needs the
  * changed copies re-synced (see render/SceneSync.ts).
  */
-export function flatten(doc: LdrDocument, root: ModelFile = mainFile(doc)): Flattened {
+export function flatten(
+  doc: LdrDocument,
+  root: ModelFile = mainFile(doc),
+  /** Whether a texmap's image (by normalised name) is missing: such a texmap's fallback is drawn in its place. */
+  missingImage: (name: string) => boolean = () => false,
+): Flattened {
   const files = new Map<string, ModelFile>();
   for (const f of doc.files) if (!files.has(f.key)) files.set(f.key, f);
   const parts = new Map<string, boolean>(); // file key -> is an embedded part
@@ -100,16 +105,25 @@ export function flatten(doc: LdrDocument, root: ModelFile = mainFile(doc)): Flat
   ) => {
     // LSynth's constraints aren't parts of the model (see lsynth.ts).
     const constraints = lsynthConstraints(file);
-    // Texmaps in this file (their points in the root's space): those started, innermost last.
-    const texmaps: (TexmapCmd | null)[] = [tex];
+    // Texmaps in this file (their points in the root's space): those started, innermost last. `plain`: it
+    // can't be drawn (its image is missing, or it can't be read), so its fallback is, and not its `0 !:` lines.
+    const texmaps: { tex: TexmapCmd | null; plain: boolean }[] = [{ tex, plain: false }];
     let next: TexmapCmd | null = null;
-    /** Between a FALLBACK and its END: not drawn (the texmap's geometry is). */
+    /** Between a FALLBACK and its END (and how many texmaps deep inside it, which it ignores). */
     let fallback = 0;
     for (const line of file.lines) {
+      const inner = texmaps[texmaps.length - 1];
       if (line.kind !== "ref") {
         const cmd = line.kind === "raw" ? texmapLine(line.text) : null;
+        if (line.kind === "raw" && /^\s*0\s+STEP\b/.test(line.text)) {
+          // (As the texmap spec has it: a STEP ends the texmaps in force, and a fallback.)
+          texmaps.length = 1;
+          fallback = 0;
+          next = null;
+          continue;
+        }
         if (!cmd) {
-          if (next && line.kind === "raw" && /^\s*[2-5]\s/.test(line.text)) next = null;
+          if (next && line.kind === "raw" && /^\s*(0\s+!:\s+)?[2-5]\s/.test(line.text)) next = null;
           continue;
         }
         if (fallback > 0) {
@@ -118,13 +132,17 @@ export function flatten(doc: LdrDocument, root: ModelFile = mainFile(doc)): Flat
         } else if (cmd === "fallback") fallback = 1;
         else if (cmd === "end") {
           if (texmaps.length > 1) texmaps.pop();
-        } else if (cmd !== "start" && cmd.next) next = inSpace(cmd, m);
-        else if (cmd !== "start") texmaps.push(inSpace(cmd, m));
-        else texmaps.push(null); // (unreadable: its END still ends it)
+        } else {
+          const tex = cmd === "start" || missingImage(cmd.image) ? null : inSpace(cmd, m);
+          if (cmd !== "start" && cmd.next) next = tex;
+          else texmaps.push({ tex, plain: !tex });
+        }
         continue;
       }
-      if (fallback > 0 || constraints.has(line)) continue;
-      const on = next ?? texmaps[texmaps.length - 1];
+      if (constraints.has(line)) continue;
+      // (A fallback is drawn as the texmaps around its own are; a `0 !:` line only with its texmap.)
+      if (fallback > 0 ? !inner.plain || line.texmapOnly : line.texmapOnly && inner.plain) continue;
+      const on = next ?? (fallback > 0 ? texmaps[texmaps.length - 2].tex : inner.tex);
       next = null;
       const name = normaliseName(line.file);
       const cm = compose(m, line.m);

@@ -19,7 +19,11 @@ and [links](https://example.com) in them.
 - Images embedded in a model (`0 !DATA`, or the older `0 FILE` then `0 !DATA START`) are drawn on the model's own
   printed parts, and saved with it as they were.
 - Texmaps written in a model or submodel are drawn on the parts placed under them.
-- Studio files' custom parts show their textures.
+- Studio files' custom parts show their textures, each on the lines its `PE_TEX_PATH` picks.
+- A printed part whose image is missing shows the plain version its file gives for that (`FALLBACK`).
+- Prints on transparent parts are opaque ink, not tinted glass.
+- glTF export carries the prints.
+- Copying printed parts copies the images the model carries for them.
 
 ### Building
 

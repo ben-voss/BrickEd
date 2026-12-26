@@ -4,7 +4,7 @@
 
 import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { openModel } from "./helpers.ts";
+import { command, openModel } from "./helpers.ts";
 import { exampleModel } from "../build/devPaths.ts";
 
 // A white 2 x 4 tile printed with LDraw's texmap extension (87079pxf: a yellow and red "DEFENDER"
@@ -230,28 +230,52 @@ test("Studio's textures (PE_TEX_INFO) on a Studio file's custom parts are drawn"
 });
 
 // The examples of printed parts (build/examples/makeTextureExamples.ts writes them): each opens with nothing missing.
+/** Opens one of the examples/ models (after pyramid4, to have the app up), once it is drawn. */
+async function openExample(page: Page, file: string) {
+  await openModel(page, "pyramid4");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Open…" }).click();
+  await (await chooser).setFiles(`examples/${file}`);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (n) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const e = (window as any).brickedStore.editor;
+          return e.name === n && !e.loading && !!e.lastSync;
+        },
+        file.replace(/\.io$/, ".ldr"),
+      ),
+    )
+    .toBe(true);
+}
+
 for (const file of ["texmaps-library.ldr", "texmaps-own.mpd", "texmaps-studio.io"])
   test(`the printed parts example ${file} opens with every part and image`, async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    await openModel(page, "pyramid4");
-    const chooser = page.waitForEvent("filechooser");
-    await page.getByRole("menuitem", { name: "File" }).click();
-    await page.getByRole("menuitem", { name: "Open…" }).click();
-    await (await chooser).setFiles(`examples/${file}`);
-    await expect
-      .poll(() =>
-        page.evaluate(
-          (n) => {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const e = (window as any).brickedStore.editor;
-            return e.name === n && !e.loading && !!e.lastSync;
-          },
-          file.replace(/\.io$/, ".ldr"),
-        ),
-      )
-      .toBe(true);
+    await openExample(page, file);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(await page.evaluate(() => (window as any).brickedStore.editor.lastSync.missing)).toEqual([]);
     expect(errors).toEqual([]);
   });
+
+test("export as glTF carries the prints: images baked onto their colours, with texture coordinates", async ({ page }) => {
+  await openExample(page, "texmaps-own.mpd");
+  const download = page.waitForEvent("download");
+  await command(page, "export-gltf");
+  const bytes = fs.readFileSync((await (await download).path())!);
+  const json = JSON.parse(bytes.toString("utf8", 20, 20 + bytes.readUInt32LE(12)));
+  // Its four images, on a colour or two each.
+  expect(json.images.length).toBeGreaterThanOrEqual(4);
+  expect(json.images.every((im: { mimeType: string }) => im.mimeType === "image/png")).toBe(true);
+  const printed = json.materials.filter(
+    (m: { pbrMetallicRoughness?: { baseColorTexture?: object } }) => m.pbrMetallicRoughness?.baseColorTexture,
+  );
+  expect(printed.length).toBe(json.textures.length);
+  const prims = json.meshes.flatMap((m: { primitives: { attributes: Record<string, number>; material: number }[] }) => m.primitives);
+  const withPrint = prims.filter((p: { material: number }) => printed.includes(json.materials[p.material]));
+  expect(withPrint.length).toBeGreaterThan(0);
+  for (const p of withPrint) expect(p.attributes.TEXCOORD_0).toBeDefined();
+});

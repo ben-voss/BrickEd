@@ -11,9 +11,18 @@
 
 export type FileKind = "model" | "part" | "unknown";
 
+/**
+ * Which drawing of a texmap a line belongs to (lines of every other kind are
+ * in both): "tex" the `0 !:` lines, drawn only with the texmap's image;
+ * "plain" the fallback's, drawn only without it (it is missing or unreadable).
+ */
+export type TexmapOnly = "tex" | "plain";
+
 export interface RefCmd {
   t: 1;
   color: number;
+  /** In one of a texmap's drawings only (see TexmapOnly). */
+  only?: TexmapOnly;
   /** [a b c d e f g h i x y z]: 3x3 row-major rotation, then translation */
   m: number[];
   file: string;
@@ -22,11 +31,15 @@ export interface RefCmd {
 export interface LineCmd {
   t: 2;
   color: number;
+  /** In one of a texmap's drawings only (see TexmapOnly). */
+  only?: TexmapOnly;
   p: number[];
 }
 export interface TriCmd {
   t: 3;
   color: number;
+  /** In one of a texmap's drawings only (see TexmapOnly). */
+  only?: TexmapOnly;
   p: number[];
   /** Studio's texture coordinates, u and v per corner (v from the image's bottom), when the line has them (see StudioTexCmd). */
   uv?: number[];
@@ -34,11 +47,15 @@ export interface TriCmd {
 export interface QuadCmd {
   t: 4;
   color: number;
+  /** In one of a texmap's drawings only (see TexmapOnly). */
+  only?: TexmapOnly;
   p: number[];
 }
 export interface CondCmd {
   t: 5;
   color: number;
+  /** In one of a texmap's drawings only (see TexmapOnly). */
+  only?: TexmapOnly;
   p: number[];
 }
 export interface WindingCmd {
@@ -70,14 +87,19 @@ export interface TexmapEndCmd {
 }
 /**
  * BrickLink Studio's texture: `0 PE_TEX_INFO <base64 PNG>`, laid on the
- * triangles that give their own texture coordinates (TriCmd.uv), in this
- * file and the files it draws. (Its `0 PE_TEX_PATH` line, always -1 in
- * practice, isn't read.)
+ * triangles that give their own texture coordinates (TriCmd.uv), in the
+ * lines its `0 PE_TEX_PATH` picks (-1: this file and the files it draws).
  */
 export interface StudioTexCmd {
   t: "studiotex";
   /** The image's key: "data:" and a hash of its content (see imageHash). */
   image: string;
+  /**
+   * PE_TEX_PATH's numbers, empty for -1: each picks a line of the file it is
+   * in, counting its type 1, 3 and 4 lines from 0, then the next a line of
+   * the file that one draws, and so on. A path ending on a file is all of it.
+   */
+  path: number[];
 }
 
 export type Cmd = RefCmd | LineCmd | TriCmd | QuadCmd | CondCmd | WindingCmd | TexmapCmd | TexmapEndCmd | StudioTexCmd;
@@ -172,13 +194,17 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
   let cur: LDrawFile | null = null;
   let refSet = new Set<string>();
   let invertNext = false;
-  /** Between a texmap's FALLBACK and its END: geometry for programs without texmaps, left out. */
+  /** Between a texmap's FALLBACK and its END: geometry for programs without texmaps (or without its image). */
   let fallback = false;
-  /** Texmaps started inside a fallback (left out with it): their ENDs aren't the fallback's. */
+  /** Texmaps started inside a fallback (programs without texmaps ignore them): their ENDs aren't the fallback's. */
   let fallbackDepth = 0;
   /** In a `0 !DATA` block (an embedded image: its `0 !:` lines are base64, not geometry). */
   let inData = false;
   let images = new Set<string>();
+  /** The last `0 PE_TEX_PATH`, for the PE_TEX_INFO after it. */
+  let texPath: number[] = [];
+  /** Texmaps started (and not ended) in this file: a STEP ends them all. */
+  let open = 0;
 
   const finish = (f: LDrawFile) => {
     f.refs = [...refSet];
@@ -193,6 +219,8 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
     invertNext = false;
     fallback = false;
     fallbackDepth = 0;
+    texPath = [];
+    open = 0;
     files.push(cur);
     return cur;
   };
@@ -216,8 +244,11 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
     }
     let type = line.charCodeAt(0) - 48;
 
-    // "0 !: <line>": geometry only programs that draw texmaps draw (as we do).
+    // "0 !: <line>": geometry only programs that draw texmaps draw (as we do, given its image).
+    let only: TexmapOnly | undefined = fallback ? "plain" : undefined;
     if (type === 0 && /^0\s+!:\s/.test(line)) {
+      if (fallback) continue; // (not for programs without texmaps)
+      only = "tex";
       line = restAfterTokens(line, 2);
       type = line.charCodeAt(0) - 48;
       if (type === 0) continue; // (not allowed: "!:" doesn't nest)
@@ -225,11 +256,20 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
 
     if (type === 0) {
       const t = line.split(/\s+/);
+      if (t[1] === "PE_TEX_PATH") {
+        const path = t.slice(2).map(Number);
+        texPath = path.every((n) => Number.isInteger(n) && n >= 0) ? path : [];
+        continue;
+      }
       if (t[1] === "PE_TEX_INFO" && t[2]) {
         const f = cur ?? start(defaultName);
-        const image = imageHash(t[2]);
-        (f.ownImages ??= new Map()).set(image, t[2]);
-        f.commands.push({ t: "studiotex", image });
+        // (With numbers before the image, a box to project it through: not drawn. See docs/texmaps-tasks.md.)
+        if (t.length === 3) {
+          const image = imageHash(t[2]);
+          (f.ownImages ??= new Map()).set(image, t[2]);
+          f.commands.push({ t: "studiotex", image, path: texPath });
+        }
+        texPath = [];
         continue;
       }
       if (t[1] === "!TEXMAP") {
@@ -239,10 +279,12 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
           else if (t[2] === "END" && fallbackDepth > 0) fallbackDepth--;
           else if (t[2] === "END") {
             fallback = false;
+            open--;
             f.commands.push({ t: "texend" });
           }
         } else if (t[2] === "START" || t[2] === "NEXT") {
           const cmd = texmapOf(line, t);
+          if (t[2] === "START") open++;
           if (cmd) {
             f.commands.push(cmd);
             images.add(cmd.image);
@@ -252,9 +294,18 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
           }
         } else if (t[2] === "FALLBACK") {
           fallback = true;
-        } else if (t[2] === "END") {
+        } else if (t[2] === "END" && open > 0) {
+          open--;
           f.commands.push({ t: "texend" });
         }
+        continue;
+      }
+      if (t[1] === "STEP" && open > 0) {
+        // (As the texmap spec has it: a STEP ends the texmaps in force, and a fallback.)
+        const f = cur!;
+        for (; open > 0; open--) f.commands.push({ t: "texend" });
+        fallback = false;
+        fallbackDepth = 0;
         continue;
       }
       if (t[1] === "FILE") {
@@ -284,7 +335,7 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
       continue;
     }
 
-    if (type < 1 || type > 5 || fallback) continue;
+    if (type < 1 || type > 5) continue;
     const f = cur ?? start(defaultName);
     const t = line.split(/\s+/);
     const color = Number(t[1]);
@@ -296,7 +347,7 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
         z = +t[4];
       const m = [+t[5], +t[6], +t[7], +t[8], +t[9], +t[10], +t[11], +t[12], +t[13], x, y, z];
       const file = normaliseName(restAfterTokens(line, 14));
-      f.commands.push({ t: 1, color, m, file, invert: invertNext });
+      f.commands.push(only ? { t: 1, color, m, file, invert: invertNext, only } : { t: 1, color, m, file, invert: invertNext });
       refSet.add(file);
       invertNext = false;
       continue;
@@ -309,12 +360,12 @@ export function parseLDraw(text: string, defaultName: string): LDrawFile[] {
     if (type === 3 && t.length === 17) {
       const uv = t.slice(11, 17).map(Number);
       if (uv.every(Number.isFinite)) {
-        f.commands.push({ t: 3, color, p, uv });
+        f.commands.push(only ? { t: 3, color, p, uv, only } : { t: 3, color, p, uv });
         invertNext = false;
         continue;
       }
     }
-    f.commands.push({ t: type, color, p } as LineCmd | TriCmd | QuadCmd | CondCmd);
+    f.commands.push((only ? { t: type, color, p, only } : { t: type, color, p }) as LineCmd | TriCmd | QuadCmd | CondCmd);
     invertNext = false;
   }
   if (cur) finish(cur);

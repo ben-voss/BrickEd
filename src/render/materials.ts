@@ -365,7 +365,8 @@ gAlbedo = vec4(diffuseColor.rgb, 1.0);
       )
       .replace(
         "vec4 diffuseColor = vec4( diffuse, opacity );",
-        "vec4 diffuseColor = vRgba;\ndiffuseColor.rgb = texmapped(diffuseColor.rgb);",
+        // (Where a print covers transparent plastic, the ink is opaque: see texmapInk.)
+        "vec4 diffuseColor = vRgba;\ndiffuseColor.rgb = texmapped(diffuseColor.rgb);\ndiffuseColor.a += texmapInk * (1.0 - diffuseColor.a);",
       )
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = vFinish.y;")
       .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = vFinish.x;");
@@ -972,7 +973,7 @@ void RE_Direct_Brick(const in IncidentLight directLight, const in vec3 geometryP
   // The sun's filter (see transparentPair): what the surface lets through of the sunlight
   // crossing it (the sun's camera is orthographic, looking down its -z), and its depth from
   // the sun. Nothing else is needed: the rest of the shader is left out.
-  gl_FragColor = vec4(plasticThrough(diffuseColor.rgb, vRgba.a, abs(normalize(normal).z)), gl_FragCoord.z);
+  gl_FragColor = vec4(plasticThrough(diffuseColor.rgb, vRgba.a, abs(normalize(normal).z)) * (1.0 - texmapInk), gl_FragCoord.z);
   return;
 #endif
 #ifdef USE_CLEARCOAT
@@ -1004,15 +1005,16 @@ void RE_Direct_Brick(const in IncidentLight directLight, const in vec3 geometryP
 #if TRANSPARENT_PASS == 1
   // What it lets through: multiplies what is behind it (the reflected environment light
   // in the G-buffer too, which the composite takes back out where the sky is hidden).
-  vec3 through = plasticThrough(diffuseColor.rgb, vRgba.a, cosV);
+  // (Nothing through a print's ink: see texmapInk.)
+  vec3 through = plasticThrough(diffuseColor.rgb, vRgba.a, cosV) * (1.0 - texmapInk);
   gl_FragColor = vec4(through, 1.0 - dot(through, vec3(1.0 / 3.0)));
   // Packed, gInfo.b is the reflected environment light behind: let through too.
   gInfo = vec4(1.0, 1.0, uGPacked > 0.5 ? dot(through, vec3(0.2126, 0.7152, 0.0722)) : 1.0, 0.0);
   gAlbedo = vec4(1.0, 1.0, 1.0, 0.0);
   gEnvSpec = vec4(through, 0.0);
 #else
-  // What it adds: its reflections, and the light its haze scatters (lit as the plastic is).
-  gl_FragColor = vec4(totalSpecular + totalDiffuse * plasticHaze(cosV), 0.0);
+  // What it adds: its reflections, and the light its haze scatters (lit as the plastic is), or a print's ink.
+  gl_FragColor = vec4(totalSpecular + totalDiffuse * mix(plasticHaze(cosV), 1.0, texmapInk), 0.0);
   // A surface seen from inside the part (its winding trusted to face outwards, see bevelDecode)
   // has at least the wall it bounds between it and the eye: its light comes out through that
   // wall's other surface, which takes its share, as it does of anything behind.

@@ -204,6 +204,10 @@ Images can also come with the model. An MPD's `0 !DATA` blocks (LDraw's embedded
 
 A texmap can also be written in a model or submodel, over the parts placed under it. Copies of parts are instanced, so `flatten` gives each copy under one a part of its own to be drawn with (`FlatPlacement.drawn`): the texmap, taken into the copy's own space, laid on the part. SceneSync sends those to the worker with the embedded parts, and draws the copy from it. Everything else about the copy (its studs, size and place in the parts list) is the part's. Copies placed the same way under the same texmap share one.
 
+A texmap's `0 !:` lines and its fallback are kept, each marked by which drawing it is in (`Cmd.only`, `PartRef.texmapOnly` in a model). The worker fetches a part's images before building it, and a texmap whose image is missing or unreadable draws its fallback, as a program without texmaps would; `flatten` does the same for a model's texmaps with the images SceneSync has found missing. A `STEP` ends the texmaps in force, as the spec says. Studio's `PE_TEX_PATH n m …` aims an image at one line, by its index among a file's type 1, 3 and 4 lines, then one line inside the file that draws, and so on.
+
+Where a print covers transparent plastic its ink is opaque (`texmapInk`): nothing shows through it, and it is lit as an opaque surface. glTF export bakes each image onto each colour it is on (`bakeTexmap`), as a glTF material can't lay an image over its colour by the image's alpha; the baked image has a one-pixel border of the colour, so beyond the image the part's colour shows, as drawn. Copying parts brings the embedded images their texmaps use.
+
 Three examples show each way a part gets its picture: `examples/texmaps-library.ldr` (the library's printed parts), `examples/texmaps-own.mpd` (the model's own, with its images embedded: each texmap method, `NEXT`, one texmap inside another), and `examples/texmaps-studio.io` (Studio's textures on custom parts). `build/examples/makeTextureExamples.ts` writes them, drawing their images itself; run `node build/examples/makeTextureExamples.ts`. The realistic style's instanced parts used all 16 of WebGL's vertex attributes with it, so two of the rounded edges' values ride in the spare half of `vfin`.
 
 The realistic style's light comes from the **brick-grid volume** (`src/render/volume/`): how full of plastic each cell of the model's space is, in cells of half a stud by half a plate, kept up to date as copies move. The light worked out from it is the same from every view and every frame, so nothing has to settle:
@@ -245,7 +249,7 @@ The icon is a 2×2 brick in isometric view, held in the teal selection corners t
 - Directions in a submodel assume it is placed with a rotation (no mirroring or scaling), as submodels are in practice.
 - Part pictures aren't saved between sessions.
 - Transparent parts are sorted rather than drawn with order-independent transparency.
-- Texmaps' glossmaps aren't drawn, and model export leaves texmap images out. Studio's `PE_TEX_PATH` lines aren't read: a Studio image goes on the triangles with their own coordinates in its file and the files that file draws. Every Studio file seen has `-1` there (the file itself).
+- Texmaps' glossmaps aren't drawn (no library part uses one), and OBJ export leaves texmap images out. Studio's textures projected through a box (a `PE_TEX_INFO` with numbers before its image) aren't drawn, and saving as Studio doesn't carry texmaps across. In the editor style, a print on a transparent part is tinted by the part's own walls drawn after it.
 - Motor speeds aren't saved with the model.
 - Document tabs can't be dragged to reorder them, or to show two documents side by side.
 - The unsaved-changes prompts in Electron (closing a tab or the window), and the native Open and Save dialogs, haven't been tested automatically. The Electron spec saves to a path it already knows.

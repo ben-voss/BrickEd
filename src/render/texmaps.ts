@@ -53,6 +53,8 @@ export const texmapUniforms = { uTexmaps: { value: makeTexture(pixels, 1, 1) } }
 export const TEXMAP_GLSL = /* glsl */ `
 uniform highp sampler2DArray uTexmaps;
 varying vec3 vTex;
+// How much of the point the image covers (its alpha): on transparent plastic, ink is opaque.
+float texmapInk = 0.0;
 vec3 texmapped(vec3 base) {
   vec2 dx = dFdx(vTex.xy), dy = dFdy(vTex.xy);
   float layer = abs(vTex.z);
@@ -61,6 +63,7 @@ vec3 texmapped(vec3 base) {
   vec2 uv = vec2(vTex.z < 0.0 ? fract(vTex.x) : vTex.x, vTex.y);
   vec2 inside = step(vec2(0.0), uv) * step(uv, vec2(1.0));
   vec4 t = textureGrad(uTexmaps, vec3(clamp(uv, 0.0, 1.0), floor(layer - 0.5)), dx, dy) * (inside.x * inside.y);
+  texmapInk = t.a;
   return base * (1.0 - t.a) + t.rgb;
 }`;
 
@@ -104,6 +107,12 @@ export function layerOf(name: string): number {
     old.dispose();
   }
   return layer;
+}
+
+/** A layer's pixels (TEXMAP_SIZE square RGBA, as PartsResult.images has them), or null for none. */
+export function layerPixels(layer: number): Uint8Array | null {
+  if (layer < 0 || layer >= layers.size || pixels.length < (layer + 1) * LAYER_BYTES) return null;
+  return pixels.subarray(layer * LAYER_BYTES, (layer + 1) * LAYER_BYTES);
 }
 
 /** Puts an image (TEXMAP_SIZE square RGBA, see PartsResult.images) in its layer. */

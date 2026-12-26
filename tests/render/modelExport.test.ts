@@ -4,9 +4,9 @@
 
 import { describe, expect, it } from "vitest";
 import { Box3, type Mesh, type MeshStandardMaterial } from "three";
-import { exportObj, exportScene, METRES_PER_LDU, type ExportSource } from "@render/modelExport";
+import { bakeTexmap, exportObj, exportScene, METRES_PER_LDU, type ExportSource } from "@render/modelExport";
 import type { PartModel } from "@render/parts/PartModels";
-import type { ColorDef } from "@core/types";
+import { TEXMAP_SIZE, type ColorDef } from "@core/types";
 import { baseName, fillName, NAME_TOKEN } from "@shared/exportName";
 
 /** Two triangles: one in the copy's colour, one fixed white. */
@@ -66,6 +66,46 @@ describe("3D export", () => {
     expect(top.x).toBeCloseTo(20 * METRES_PER_LDU);
     expect(top.y).toBeCloseTo(24 * METRES_PER_LDU);
     expect(top.z).toBeCloseTo(0);
+  });
+
+  it("bakes a texmap's image onto each colour it is on, its coordinates inside a border of the colour", () => {
+    // The second triangle printed with layer 0's image (the first stays plain), in the copy's colour too.
+    const m = model();
+    m.colours.fill(-1);
+    m.texcoords = new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1]);
+    // A clear image with one opaque white pixel, top left.
+    const pixels = new Uint8Array(TEXMAP_SIZE * TEXMAP_SIZE * 4);
+    pixels.fill(255, 0, 4);
+    const src: ExportSource = { ...source([]), model: () => m, image: (l) => (l === 0 ? pixels : null) };
+    const root = exportScene(
+      {
+        ...src,
+        placements: [
+          { part: "3001.dat", color: 4, m: [...I, 0, 0, 0] },
+          { part: "3001.dat", color: 47, m: [...I, 0, 0, 0], drawn: "other.dat" },
+        ],
+      },
+      "printed",
+    );
+    const [red, clear] = root.children as Mesh[];
+    const mats = red.material as MeshStandardMaterial[];
+    expect(mats.map((x) => !!x.map)).toEqual([false, true]);
+    expect(mats[1].color.toArray()).toEqual([1, 1, 1]);
+    expect((clear.material as MeshStandardMaterial[])[1].map).not.toBe(mats[1].map); // (another colour, another bake)
+    expect((clear.material as MeshStandardMaterial[])[1].opacity).toBe(0.5);
+    const uv = red.geometry.getAttribute("uv");
+    const S = TEXMAP_SIZE / 2;
+    expect(uv.getX(3)).toBeCloseTo(1 / (S + 2));
+    expect(uv.getX(4)).toBeCloseTo((S + 1) / (S + 2));
+    // The baked image: the colour in the border, the image over it inside (a quarter of the white pixel).
+    const { data, width, height } = bakeTexmap(pixels, [1, 0, 0], false);
+    expect([width, height]).toEqual([S + 2, S + 2]);
+    expect([...data.subarray(0, 4)]).toEqual([255, 0, 0, 255]);
+    const inside = data.subarray((width + 1) * 4, (width + 1) * 4 + 4);
+    expect(inside[0]).toBe(255);
+    expect(inside[1]).toBeGreaterThan(100);
+    expect([...data.subarray((width * 2 + 2) * 4, (width * 2 + 2) * 4 + 4)]).toEqual([255, 0, 0, 255]);
+    expect(bakeTexmap(pixels, [1, 0, 0], true).width).toBe(S);
   });
 
   it("writes OBJ with every copy, upright in metres, and its MTL", () => {

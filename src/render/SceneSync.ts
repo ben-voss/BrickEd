@@ -158,14 +158,21 @@ export class SceneSync {
 
   private async syncOnce(): Promise<SyncReport> {
     await this.loadColors();
-    // Files that have arrived (a pasted submodel) are no longer missing.
-    for (const f of this.document().files) this.missing.delete(f.key);
-    let flat = flatten(this.document());
+    // Files that have arrived (a pasted submodel, an image) are no longer missing.
+    for (const f of this.document().files) {
+      this.missing.delete(f.key);
+      this.missing.delete(`textures/${f.key}`);
+    }
+    // (A texmap whose image is missing has its fallback drawn instead.)
+    const flattened = () => flatten(this.document(), undefined, (image) => this.missing.has(`textures/${image}`));
+    let flat = flattened();
     // (A texmapped copy needs its part too: what the editor asks of it, its studs and size, is the part's.)
     const needed = (p: FlatPlacement) => [p.part, ...(p.drawn ? [p.drawn] : [])];
-    if (flat.placements.some((p) => needed(p).some((n) => !this.viewer.hasGeometry(n) && !this.missing.has(n)))) {
+    const lacking = () => flat.placements.some((p) => needed(p).some((n) => !this.viewer.hasGeometry(n) && !this.missing.has(n)));
+    // (Again if that found an image missing: its fallback's parts.)
+    for (let tries = 0; tries < 3 && lacking(); tries++) {
       await this.ensureGeometry(flat.placements.flatMap(needed), flat.embedded, flat.generated);
-      flat = flatten(this.document()); // it may have changed while waiting
+      flat = flattened(); // it may have changed while waiting
     }
 
     const byPart = new Map<string, FlatPlacement[]>();

@@ -2,11 +2,27 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
-import { BufferAttribute, BufferGeometry, Group, Matrix3, Matrix4, Mesh, MeshStandardMaterial, Vector3, type Material } from "three";
+import {
+  BufferAttribute,
+  BufferGeometry,
+  ClampToEdgeWrapping,
+  DataTexture,
+  Group,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  Matrix3,
+  Matrix4,
+  Mesh,
+  MeshStandardMaterial,
+  RepeatWrapping,
+  SRGBColorSpace,
+  Vector3,
+  type Material,
+} from "three";
 import { finishOf } from "@core/ldraw/colors";
 import { toColumnMajor } from "@core/ldraw/matrix";
 import type { Mat } from "@core/document/Document";
-import type { ColorDef } from "@core/types";
+import { TEXMAP_SIZE, type ColorDef } from "@core/types";
 import type { PartModel } from "./parts/PartModels";
 
 /**
@@ -17,6 +33,10 @@ import type { PartModel } from "./parts/PartModels";
  * LDraw is -Y up in LDU (0.4 mm); glTF is +Y up in metres. Both formats get
  * the model turned upright (half a turn about X) and in metres, so it
  * arrives the right way up and at its real size.
+ *
+ * glTF also gets the texmaps' images. A glTF material can't lay an image
+ * over its colour by the image's alpha, as the brick shader does, so each
+ * image is baked onto each colour it is on (see bakeTexmap).
  */
 
 /** Metres per LDU. */
@@ -27,6 +47,8 @@ export interface ExportPlacement {
   part: string;
   color: number;
   m: Mat;
+  /** The part it is drawn from, if not `part` (one with a model's texmap laid on it: see FlatPlacement.drawn). */
+  drawn?: string;
 }
 
 /** What the export needs to know about parts and colours. */
@@ -37,6 +59,12 @@ export interface ExportSource {
   /** "3001 Brick  2 x  4": the name to give its meshes. */
   label(part: string): string;
   colour(code: number): ColorDef | undefined;
+  /**
+   * A texmap image's pixels, by its layer (see PartModel.texcoords):
+   * TEXMAP_SIZE square RGBA, premultiplied by alpha in linear light and
+   * stored as sRGB (see PartsResult.images). None: images left out.
+   */
+  image?(layer: number): Uint8Array | null;
 }
 
 /** LDraw space to the exported space: upright, in metres. */
@@ -45,25 +73,29 @@ export const ldrawToExport = () =>
 
 /**
  * A part's triangles grouped by colour: `null` is the copy's own colour
- * (LDraw 16), anything else a colour fixed in the part (rgba, linear).
+ * (LDraw 16), anything else a colour fixed in the part (rgba, linear). With
+ * `images`, by texmap image too: `layer` its layer + 1 (negative for one that
+ * repeats across), 0 for none.
  */
 interface ColourGroups {
   /** Triangle indices, regrouped so each colour's triangles are contiguous. */
   indices: Uint32Array;
-  groups: { start: number; count: number; colour: [number, number, number, number] | null }[];
+  groups: { start: number; count: number; colour: [number, number, number, number] | null; layer: number }[];
 }
 
-function colourGroups(model: PartModel): ColourGroups {
-  const byKey = new Map<string, { colour: [number, number, number, number] | null; tris: number[] }>();
+function colourGroups(model: PartModel, images = false): ColourGroups {
+  const byKey = new Map<string, { colour: [number, number, number, number] | null; layer: number; tris: number[] }>();
   const c = model.colours;
   const ix = model.indices;
+  const tex = images ? model.texcoords : undefined;
   for (let t = 0; t < ix.length; t += 3) {
-    // A triangle's colour is its first vertex's (vertices aren't shared across colours).
+    // A triangle's colour is its first vertex's (vertices aren't shared across colours), and so is its image.
     const v = ix[t] * 4;
     const own = c[v + 3] < 0;
-    const key = own ? "own" : `${c[v]},${c[v + 1]},${c[v + 2]},${c[v + 3]}`;
+    const layer = tex ? tex[ix[t] * 3 + 2] : 0;
+    const key = `${own ? "own" : `${c[v]},${c[v + 1]},${c[v + 2]},${c[v + 3]}`} ${layer}`;
     let g = byKey.get(key);
-    if (!g) byKey.set(key, (g = { colour: own ? null : [c[v], c[v + 1], c[v + 2], c[v + 3]], tris: [] }));
+    if (!g) byKey.set(key, (g = { colour: own ? null : [c[v], c[v + 1], c[v + 2], c[v + 3]], layer, tris: [] }));
     g.tris.push(t);
   }
   const indices = new Uint32Array(ix.length);
@@ -76,7 +108,7 @@ function colourGroups(model: PartModel): ColourGroups {
       indices[o++] = ix[t + 1];
       indices[o++] = ix[t + 2];
     }
-    groups.push({ start, count: o - start, colour: g.colour });
+    groups.push({ start, count: o - start, colour: g.colour, layer: g.layer });
   }
   return { indices, groups };
 }
@@ -91,6 +123,55 @@ function colourMaterial(name: string, rgb: readonly number[], alpha: number, fin
     m.depthWrite = false;
   }
   return m;
+}
+
+/** The size a texmap's image is baked at for export (a quarter of its pixels: plenty for a print). */
+const BAKE_SIZE = TEXMAP_SIZE / 2;
+
+const srgbToLinear = Float32Array.from({ length: 256 }, (_, i) => {
+  const c = i / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+});
+
+/** Image coordinates into a baked image's (see bakeTexmap): its inside, within the border. */
+const toBaked = (t: number) => (t * BAKE_SIZE + 1) / (BAKE_SIZE + 2);
+
+/**
+ * A texmap's image over a colour (linear rgb), as one opaque sRGB image:
+ * BAKE_SIZE square, inside a border of the colour one pixel wide, so beyond
+ * the image (clamped to its edge) the colour shows, as it does drawn. One
+ * that repeats across (`wraps`) has the border above and below only.
+ */
+export function bakeTexmap(
+  pixels: Uint8Array,
+  rgb: readonly number[],
+  wraps: boolean,
+): { data: Uint8Array; width: number; height: number } {
+  const width = wraps ? BAKE_SIZE : BAKE_SIZE + 2;
+  const height = BAKE_SIZE + 2;
+  const data = new Uint8Array(width * height * 4);
+  const ox = wraps ? 0 : 1;
+  const k = TEXMAP_SIZE / BAKE_SIZE;
+  const toSrgb8 = (l: number) => Math.round(255 * Math.min(1, toSrgb(l)));
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const o = (y * width + x) * 4;
+      const ix = x - ox,
+        iy = y - 1;
+      // (Each baked pixel the average of the k x k it covers, premultiplied and linear.)
+      const sum = [0, 0, 0, 0];
+      if (ix >= 0 && ix < BAKE_SIZE && iy >= 0 && iy < BAKE_SIZE)
+        for (let dy = 0; dy < k; dy++)
+          for (let dx = 0; dx < k; dx++) {
+            const p = ((iy * k + dy) * TEXMAP_SIZE + ix * k + dx) * 4;
+            for (let c = 0; c < 3; c++) sum[c] += srgbToLinear[pixels[p + c]];
+            sum[3] += pixels[p + 3] / 255;
+          }
+      const a = sum[3] / (k * k);
+      for (let c = 0; c < 3; c++) data[o + c] = toSrgb8(sum[c] / (k * k) + rgb[c] * (1 - a));
+      data[o + 3] = 255;
+    }
+  return { data, width, height };
 }
 
 const colourName = (c: ColorDef) => c.name.replace(/_/g, " ");
@@ -126,25 +207,66 @@ export function exportScene(source: ExportSource, name: string): Group {
     return m;
   };
 
+  // An image baked onto a colour: by the colour's material's key and the image's layer.
+  const textured = (key: string, base: MeshStandardMaterial, rgb: readonly number[], layer: number) => {
+    const name = `${key} image ${layer}`;
+    let m = materials.get(name);
+    if (m) return m;
+    const pixels = source.image?.(Math.abs(layer) - 1);
+    if (!pixels) return base;
+    const wraps = layer < 0;
+    const { data, width, height } = bakeTexmap(pixels, rgb, wraps);
+    const map = new DataTexture(data, width, height);
+    map.colorSpace = SRGBColorSpace;
+    map.wrapS = wraps ? RepeatWrapping : ClampToEdgeWrapping;
+    map.wrapT = ClampToEdgeWrapping;
+    map.magFilter = LinearFilter;
+    map.minFilter = LinearMipmapLinearFilter;
+    map.needsUpdate = true;
+    const t = base.clone();
+    t.name = `${base.name} printed`;
+    t.color.setRGB(1, 1, 1);
+    t.map = map;
+    materials.set(name, (m = t));
+    return m;
+  };
+
   const matrix = new Float32Array(16);
   for (const p of source.placements) {
-    let g = geometries.get(p.part);
+    const drawn = p.drawn ?? p.part;
+    let g = geometries.get(drawn);
     if (g === undefined) {
-      const model = source.model(p.part);
+      const model = source.model(drawn);
       if (model && model.indices.length) {
-        const { indices, groups } = colourGroups(model);
+        const { indices, groups } = colourGroups(model, !!source.image);
         const geometry = new BufferGeometry();
         geometry.name = source.label(p.part);
         geometry.setAttribute("position", new BufferAttribute(model.positions, 3));
         geometry.setAttribute("normal", new BufferAttribute(model.normals, 3));
+        if (source.image && model.texcoords && groups.some((gr) => gr.layer !== 0)) {
+          const t = model.texcoords;
+          const uv = new Float32Array((t.length / 3) * 2);
+          for (let v = 0; v < uv.length / 2; v++) {
+            // (Into the baked image's inside; one that repeats across has no border there.)
+            uv[v * 2] = t[v * 3 + 2] < 0 ? t[v * 3] : toBaked(t[v * 3]);
+            uv[v * 2 + 1] = toBaked(t[v * 3 + 1]);
+          }
+          geometry.setAttribute("uv", new BufferAttribute(uv, 2));
+        }
         geometry.setIndex(new BufferAttribute(indices, 1));
         for (const [i, gr] of groups.entries()) geometry.addGroup(gr.start, gr.count, i);
         g = { geometry, groups };
       } else g = null;
-      geometries.set(p.part, g);
+      geometries.set(drawn, g);
     }
     if (!g) continue;
-    const mats = g.groups.map((gr) => (gr.colour ? fixedMaterial(gr.colour) : ownMaterial(p.color)));
+    const c0 = source.colour(p.color);
+    const mats = g.groups.map((gr) => {
+      const base = (gr.colour ? fixedMaterial(gr.colour) : ownMaterial(p.color)) as MeshStandardMaterial;
+      if (!gr.layer) return base;
+      const rgb = gr.colour ?? c0?.rgb ?? [0.5, 0.5, 0.5];
+      return textured(gr.colour ? `fixed ${fixedKey(gr.colour)}` : `ldraw ${p.color}`, base, rgb, gr.layer);
+    });
     const mesh = new Mesh(g.geometry, mats.length === 1 ? mats[0] : mats);
     const c = source.colour(p.color);
     mesh.name = `${source.label(p.part)} (${c ? colourName(c) : p.color})`;
@@ -161,7 +283,11 @@ export async function exportGlb(source: ExportSource, name: string): Promise<Uin
   const { GLTFExporter } = await import("three/addons/exporters/GLTFExporter.js");
   const scene = exportScene(source, name);
   const result = await new GLTFExporter().parseAsync(scene, { binary: true, onlyVisible: false });
-  for (const o of scene.children) (o as Mesh).geometry.dispose();
+  for (const o of scene.children) {
+    const mesh = o as Mesh;
+    mesh.geometry.dispose();
+    for (const m of [mesh.material].flat()) (m as MeshStandardMaterial).map?.dispose();
+  }
   return new Uint8Array(result as ArrayBuffer);
 }
 
@@ -180,8 +306,9 @@ export function objVertexCount(source: ExportSource): number {
   const counts = new Map<string, number>();
   let n = 0;
   for (const p of source.placements) {
-    let c = counts.get(p.part);
-    if (c === undefined) counts.set(p.part, (c = (source.model(p.part)?.positions.length ?? 0) / 3));
+    const drawn = p.drawn ?? p.part;
+    let c = counts.get(drawn);
+    if (c === undefined) counts.set(drawn, (c = (source.model(drawn)?.positions.length ?? 0) / 3));
     n += c;
   }
   return n;
@@ -233,10 +360,11 @@ export function exportObj(source: ExportSource, mtlFile: string): { obj: string[
   let base = 1; // OBJ indices count from 1, across the whole file
   let n = 0;
   for (const p of source.placements) {
-    const model = source.model(p.part);
+    const drawn = p.drawn ?? p.part;
+    const model = source.model(drawn);
     if (!model || !model.indices.length) continue;
-    let g = groups.get(p.part);
-    if (g === undefined) groups.set(p.part, (g = colourGroups(model)));
+    let g = groups.get(drawn);
+    if (g === undefined) groups.set(drawn, (g = colourGroups(model)));
     if (!g) continue;
     m.fromArray(toColumnMajor(p.m, placement)).premultiply(toExport);
     nm.getNormalMatrix(m);

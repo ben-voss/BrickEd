@@ -27,7 +27,7 @@ const close = (got: number[], want: number[]) => got.forEach((g, i) => expect(g)
 describe("texmap parsing", () => {
   const part = (lines: string[]) => parseLDraw(["0 A part", "0 !LDRAW_ORG Part", ...lines].join("\n"), "p.dat")[0];
 
-  it("reads START with its points and image, draws the !: lines, and leaves out the fallback", () => {
+  it("reads START with its points and image, and marks the !: lines and the fallback's", () => {
     const f = part([
       "0 !TEXMAP START PLANAR -10 0 -10 10 0 -10 -10 0 10 Pic.PNG",
       "0 !: 4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10",
@@ -38,12 +38,40 @@ describe("texmap parsing", () => {
       "0 !TEXMAP END",
       "3 16 0 0 0 1 0 0 0 0 1",
     ]);
-    expect(f.commands.map((c) => c.t)).toEqual(["texmap", 4, 1, "texend", 3]);
+    expect(f.commands.map((c) => [c.t, "only" in c ? c.only : undefined])).toEqual([
+      ["texmap", undefined],
+      [4, "tex"],
+      [1, "tex"],
+      [4, "plain"],
+      [1, "plain"],
+      ["texend", undefined],
+      [3, undefined],
+    ]);
     const t = f.commands[0] as TexmapCmd;
     expect(t).toMatchObject({ next: false, method: "planar", image: "pic.png", a: [] });
     expect(t.p).toEqual([-10, 0, -10, 10, 0, -10, -10, 0, 10]);
-    expect(f.refs).toEqual(["s/in.dat"]);
+    expect(f.refs).toEqual(["s/in.dat", "s/fallback.dat"]);
     expect(f.images).toEqual(["pic.png"]);
+  });
+
+  it("ends every texmap in force at a STEP, fallback and all", () => {
+    const f = part([
+      "0 !TEXMAP START PLANAR 0 0 0 1 0 0 0 1 0 a.png",
+      "0 !TEXMAP START PLANAR 0 0 0 1 0 0 0 1 0 b.png",
+      "0 !TEXMAP FALLBACK",
+      "3 16 0 0 0 1 0 0 0 0 1",
+      "0 STEP",
+      "3 16 0 0 0 1 0 0 0 0 1",
+      "0 !TEXMAP END",
+    ]);
+    expect(f.commands.map((c) => [c.t, "only" in c ? c.only : undefined])).toEqual([
+      ["texmap", undefined],
+      ["texmap", undefined],
+      [3, "plain"],
+      ["texend", undefined],
+      ["texend", undefined],
+      [3, undefined],
+    ]);
   });
 
   it("reads NEXT, the angles of the curved methods, quoted names and a glossmap after the image", () => {
@@ -58,18 +86,19 @@ describe("texmap parsing", () => {
     expect(s).toMatchObject({ next: false, method: "spherical", a: [180, 90], image: "s/ball.png" });
   });
 
-  it("keeps a START it can't read paired with its END, and an END inside a fallback is the fallback's own", () => {
+  it("keeps a START it can't read paired with its END, and ignores texmaps (and !: lines) inside a fallback", () => {
     const f = part([
       "0 !TEXMAP START PLANAR 1 2 nope.png",
       "0 !TEXMAP END",
       "0 !TEXMAP START PLANAR 0 0 0 1 0 0 0 1 0 a.png",
       "0 !TEXMAP FALLBACK",
       "0 !TEXMAP START PLANAR 0 0 0 1 0 0 0 1 0 b.png",
+      "0 !: 3 16 0 0 0 1 0 0 0 0 1",
       "0 !TEXMAP END",
       "3 16 0 0 0 1 0 0 0 0 1",
       "0 !TEXMAP END",
     ]);
-    expect(f.commands.map((c) => c.t)).toEqual(["texmap", "texend", "texmap", "texend"]);
+    expect(f.commands.map((c) => c.t)).toEqual(["texmap", "texend", "texmap", 3, "texend"]);
     expect((f.commands[0] as TexmapCmd).image).toBe("");
     expect(f.images).toEqual(["a.png"]);
   });
@@ -196,6 +225,34 @@ describe("texmapped geometry", () => {
     close(at(10, -8, 10)!, [2, 1, 1]);
     close(at(5, -20, 0)!, [5, 0, 2]); // NEXT: the next line only
     close(at(5, -30, 0)!, [0, 0, 0]);
+  });
+
+  it("without its image, a texmap's fallback in place of its !: lines, the rest plain", () => {
+    const printed = add("printed.dat", [
+      "0 Printed",
+      "0 !LDRAW_ORG Part",
+      "0 !TEXMAP START PLANAR 0 0 0 1 0 0 0 0 1 gone.png",
+      "3 16 0 -1 0 1 -1 0 0 -1 1",
+      "0 !: 3 16 0 -2 0 1 -2 0 0 -2 1",
+      "0 !TEXMAP FALLBACK",
+      "3 16 0 -3 0 1 -3 0 0 -3 1",
+      "0 !TEXMAP END",
+    ]);
+    const heights = (has: boolean) => {
+      const g = buildPartGeometry(
+        printed,
+        (n) => files.get(n),
+        colors,
+        new Set(),
+        () => 0,
+        () => (has ? 0 : -1),
+      );
+      const ys = new Set<number>();
+      for (let v = 1; v < g.positions.length; v += 3) ys.add(g.positions[v]);
+      return { ys: [...ys].sort((a, b) => a - b), textured: !!g.texcoords };
+    };
+    expect(heights(true)).toEqual({ ys: [-2, -1], textured: true });
+    expect(heights(false)).toEqual({ ys: [-3, -1], textured: false });
   });
 
   it("none without an image index, or in a part without texmaps", () => {
@@ -337,7 +394,7 @@ describe("Studio's textures (PE_TEX_INFO)", () => {
     expect(key).toMatch(/^data:/);
     expect(custom.ownImages).toEqual(new Map([[key, "aGVsbG8="]]));
     expect(custom.commands.map((c) => c.t)).toEqual(["studiotex", 1, 3, 3, 3]);
-    expect(custom.commands[0]).toEqual({ t: "studiotex", image: key });
+    expect(custom.commands[0]).toEqual({ t: "studiotex", image: key, path: [] });
     expect((custom.commands[2] as { uv?: number[] }).uv).toEqual([0, 1, 0, 0, 1, 0]);
     expect((custom.commands[4] as { uv?: number[] }).uv).toBeUndefined();
     expect(imageHash("aGVsbG8x")).not.toBe(key);
@@ -375,5 +432,62 @@ describe("Studio's textures (PE_TEX_INFO)", () => {
     expect(at(10, 0, -10)).toEqual([[1, 0, 1]]);
     expect(at(10, 30, 10)).toEqual([[0.75, 0.25, 1]]);
     expect(at(1, -5, 0)).toEqual([[0, 0, 0]]); // (no coordinates: not textured)
+  });
+
+  it("with PE_TEX_PATH, only on the lines it picks: by index among the file's type 1, 3 and 4 lines, down through files", () => {
+    // Two images: A on the second line of what the first line draws, B on the whole of what the third draws.
+    const text = [
+      "0 FILE c.dat",
+      "0 PE_TEX_PATH 0 1",
+      "0 PE_TEX_INFO QUFBQQ==",
+      "0 PE_TEX_PATH 2",
+      "0 PE_TEX_INFO QkJCQg==",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 s/two.dat",
+      "2 16 0 0 0 1 1 1",
+      "3 16 0 9 0 1 9 0 0 9 1 0 0 1 0 0 1",
+      "1 16 0 100 0 1 0 0 0 1 0 0 0 1 s/two.dat",
+      "0 NOFILE",
+      "0 FILE s/two.dat",
+      "3 16 0 1 0 1 1 0 0 1 1 0 0 1 0 0 1",
+      "3 16 0 2 0 1 2 0 0 2 1 0 0 1 0 0 1",
+      "0 NOFILE",
+    ].join("\n");
+    const parsed = parseLDraw(text, "c.dat");
+    expect(parsed[0].commands.filter((c) => c.t === "studiotex").map((c) => (c as { path: number[] }).path)).toEqual([[0, 1], [2]]);
+    const files = new Map(parsed.map((f) => [f.name, f]));
+    const images: string[] = [];
+    const g = buildPartGeometry(
+      parsed[0],
+      (n) => files.get(n),
+      new Map(),
+      new Set(),
+      () => 0,
+      (n) => {
+        if (!images.includes(n)) images.push(n);
+        return images.indexOf(n);
+      },
+    );
+    const layerAt = (y: number) => {
+      const out = new Set<number>();
+      for (let v = 0; v < g.positions.length / 3; v++) if (Math.abs(g.positions[v * 3 + 1] - y) < 1e-4) out.add(g.texcoords![v * 3 + 2]);
+      return [...out];
+    };
+    const [a, b] = [imageHash("QUFBQQ=="), imageHash("QkJCQg==")].map((k) => images.indexOf(k) + 1);
+    expect(layerAt(1)).toEqual([0]); // (the first line's file, its first line)
+    expect(layerAt(2)).toEqual([a]);
+    expect(layerAt(9)).toEqual([0]); // (this file's own triangle: neither path picks it)
+    expect(layerAt(101)).toEqual([b]);
+    expect(layerAt(102)).toEqual([b]);
+  });
+
+  it("leaves out a PE_TEX_INFO that gives a box to project through (not drawn yet), and reads no image from its numbers", () => {
+    const [f] = parseLDraw(
+      ["0 FILE c.dat", "0 PE_TEX_PATH 5 0", "0 PE_TEX_INFO 1 0 0 0 1 0 0 0 1 0 0 0 -1 -1 1 1 QUFBQQ==", "3 16 0 0 0 1 0 0 0 0 1"].join(
+        "\n",
+      ),
+      "c.dat",
+    );
+    expect(f.commands.map((c) => c.t)).toEqual([3]);
+    expect(f.ownImages).toBeUndefined();
   });
 });

@@ -178,6 +178,23 @@ async function decodeImage(base64: string): Promise<Uint8Array | null> {
   }
 }
 
+/** The texmap images (by name, as written) the files of these parts use, all the way down. */
+function imagesOf(names: string[]): Set<string> {
+  const out = new Set<string>();
+  const seen = new Set<string>();
+  const visit = (name: string) => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    const f = resolve(name);
+    if (!f) return;
+    for (const im of f.images ?? []) out.add(im);
+    for (const key of f.ownImages?.keys() ?? []) out.add(key);
+    f.refs.forEach(visit);
+  };
+  names.forEach(visit);
+  return out;
+}
+
 async function buildParts(id: number, request: PartsRequest): Promise<PartsResult> {
   const progress = (message: string) => post({ type: "progress", id, message });
   const t0 = performance.now();
@@ -239,11 +256,21 @@ async function buildParts(id: number, request: PartsRequest): Promise<PartsResul
     return k;
   };
   const parts: PartGeometryData[] = [];
-  /** The images these parts use: name to key. */
-  const usedImages = new Map<string, string>();
+  // The images first, so a texmap whose image is missing can draw its fallback instead.
+  const first = imagesSent;
+  for (const name of imagesOf(request.names)) imageIndex(imageKey(name));
+  const fresh = imageKeys.slice(first);
+  imagesSent = imageKeys.length;
+  const decoded = await fetchImages(fresh);
+  fresh.forEach((key, i) => {
+    if (!decoded[i]) badImages.add(key);
+  });
   const image = (name: string) => {
     const key = imageKey(name);
-    usedImages.set(name, key);
+    if (badImages.has(key)) {
+      missing.add(`textures/${name}`);
+      return -1;
+    }
     return imageIndex(key);
   };
   request.names.forEach((name, i) => {
@@ -260,16 +287,8 @@ async function buildParts(id: number, request: PartsRequest): Promise<PartsResul
     studKinds.push({ kind: studKindsBuilt, data: buildStudGeometry(studNames[studKindsBuilt], resolve, colors, missing) });
   }
   // Every image so far by name (a part may use one another request is still fetching), each one's data once.
-  const first = imagesSent;
-  const fresh = imageKeys.slice(first);
-  imagesSent = imageKeys.length;
-  const decoded = await fetchImages(fresh);
   const images: PartsResult["images"] = imageKeys.map((name) => ({ name }));
-  fresh.forEach((name, i) => {
-    images[first + i].data = decoded[i];
-    if (!decoded[i]) badImages.add(name);
-  });
-  for (const [name, key] of usedImages) if (badImages.has(key)) missing.add(`textures/${name}`);
+  fresh.forEach((_, i) => (images[first + i].data = decoded[i]));
   const t2 = performance.now();
   return { parts, studKinds, images, missing: [...missing].sort(), filesLoaded, timings: { fetchParse: t1 - t0, geometry: t2 - t1 } };
 }
