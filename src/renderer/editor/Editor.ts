@@ -181,6 +181,7 @@ import { normaliseName } from "@core/ldraw/parse";
 import type { PortKind } from "@core/ldraw/ports";
 import { GeometryClient } from "@render/GeometryClient";
 import { SceneSync, type SyncReport } from "@render/SceneSync";
+import { layerPixels } from "@render/texmaps";
 import { INDICATOR_PART, Viewer, type LdrawRay, type PickHit } from "@render/Viewer";
 import type { GizmoHandle } from "@render/TransformGizmo";
 
@@ -5105,6 +5106,7 @@ export class Editor {
         return d ? `${partNumber(part)} ${d}` : partNumber(part);
       },
       colour: (code) => viewer.colorOf(code),
+      image: layerPixels,
     };
   }
 

@@ -22,6 +22,24 @@ export async function portsOf(names: string[]): Promise<Map<string, Port[]>> {
 
 /** Library parts' geometry, as the geometry worker builds it (with a primitive's Fast-Draw and 48-segment versions, as it fetches them). */
 export async function geometriesOf(names: string[]): Promise<Map<string, PartGeometryData>> {
+  const { files, colors } = await libraryFiles(names);
+  const out = new Map<string, PartGeometryData>();
+  for (const n of names)
+    out.set(
+      n,
+      buildPartGeometry(
+        files.get(n)!,
+        (x) => files.get(x),
+        colors,
+        new Set(),
+        () => 0,
+      ),
+    );
+  return out;
+}
+
+/** Library parts and every file they draw, parsed, as the geometry worker fetches them; and LDConfig's colours. */
+export async function libraryFiles(names: string[]) {
   const s = new LibraryService(testLibraryDir);
   const files = new Map<string, LDrawFile | null>();
   let pending = new Set(names);
@@ -43,19 +61,7 @@ export async function geometriesOf(names: string[]): Promise<Map<string, PartGeo
     }
   }
   const colors = parseLDConfig((await s.ldconfig()) ?? "");
-  const out = new Map<string, PartGeometryData>();
-  for (const n of names)
-    out.set(
-      n,
-      buildPartGeometry(
-        files.get(n)!,
-        (x) => files.get(x),
-        colors,
-        new Set(),
-        () => 0,
-      ),
-    );
-  return out;
+  return { files, colors };
 }
 
 /** The texts of library files and all they use (by normalised name; null: not in the library). */

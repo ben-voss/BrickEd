@@ -17,13 +17,24 @@ function restAfterTokens(line: string, n: number): string {
 }
 
 function parseRef(raw: string): PartRef | null {
-  const line = raw.trim();
+  let line = raw.trim();
+  const texmapOnly = /^0\s+!:\s/.test(line);
+  if (texmapOnly) line = restAfterTokens(line, 2);
   const t = line.split(/\s+/);
   if (t.length < 15) return null;
   const nums = t.slice(1, 14).map(Number);
   if (nums.some((n) => !Number.isFinite(n))) return null;
   const [color, x, y, z, a, b, c, d, e, f, g, h, i] = nums;
-  return { kind: "ref", id: newRefId(), color, m: [a, b, c, d, e, f, g, h, i, x, y, z], file: restAfterTokens(line, 14), raw };
+  const ref: PartRef = {
+    kind: "ref",
+    id: newRefId(),
+    color,
+    m: [a, b, c, d, e, f, g, h, i, x, y, z],
+    file: restAfterTokens(line, 14),
+    raw,
+  };
+  if (texmapOnly) ref.texmapOnly = true;
+  return ref;
 }
 
 /**
@@ -60,7 +71,9 @@ export function parseDocument(text: string, fileName: string): LdrDocument {
   for (const raw of rawLines) {
     const trimmed = raw.trim();
     if (isMpd) {
-      if (/^0\s+FILE\s/i.test(trimmed)) {
+      // (An embedded image, 0 !DATA, is a file of its own: see isDataFile. In
+      // the older form, 0 FILE then 0 !DATA START ... END, those lines are its own.)
+      if (/^0\s+FILE\s/i.test(trimmed) || (/^0\s+!DATA\s/i.test(trimmed) && !/^0\s+!DATA\s+(START|END)$/i.test(trimmed))) {
         const name = restAfterTokens(trimmed, 2);
         cur = { name, key: normaliseName(name), header: raw, lines: [], noFile: null };
         doc.files.push(cur);
@@ -81,7 +94,7 @@ export function parseDocument(text: string, fileName: string): LdrDocument {
       }
     }
     let line: DocLine | null = null;
-    if (trimmed.startsWith("1") && /^1\s/.test(trimmed)) line = parseRef(raw);
+    if ((trimmed.startsWith("1") && /^1\s/.test(trimmed)) || /^0\s+!:\s+1\s/.test(trimmed)) line = parseRef(raw);
     cur!.lines.push(line ?? { kind: "raw", text: raw });
   }
   if (doc.files.length === 0) doc.files.push({ name: fileName, key: normaliseName(fileName), header: null, lines: [], noFile: null });
@@ -99,7 +112,7 @@ export function formatRef(ref: PartRef): string {
   const m = ref.m;
   const nums = [m[9], m[10], m[11], m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]].map(formatNumber);
   const color = ref.color >= 0x2000000 ? `0x${ref.color.toString(16).toUpperCase()}` : String(ref.color);
-  return `1 ${color} ${nums.join(" ")} ${ref.file}`;
+  return `${ref.texmapOnly ? "0 !: " : ""}1 ${color} ${nums.join(" ")} ${ref.file}`;
 }
 
 export function writeDocument(doc: LdrDocument): string {

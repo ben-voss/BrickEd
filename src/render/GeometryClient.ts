@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { ColorDef, PartsRequest, PartsResult, WorkerRequest, WorkerResponse } from "@core/types";
+import { fillImages, takeImages } from "./texmaps";
 
 /** Promise-based access to the geometry worker (worker/loader.worker.ts). */
 export class GeometryClient {
@@ -22,6 +23,7 @@ export class GeometryClient {
       this.pending.delete(msg.id);
       if (msg.type === "error") p.reject(new Error(msg.message));
       else if (msg.type === "colors") p.resolve(msg.colors as never);
+      else if (msg.type === "images") p.resolve(msg.images as never);
       else p.resolve(msg.result as never);
     };
   }
@@ -38,8 +40,17 @@ export class GeometryClient {
     return this.send((id) => ({ type: "colors", id }));
   }
 
+  /** (Its texmap images go into the shared texture, and its texture coordinates refer to their layers: see texmaps.ts.) */
   parts(request: PartsRequest): Promise<PartsResult> {
-    return this.send((id) => ({ type: "parts", id, request }));
+    return this.send<PartsResult>((id) => ({ type: "parts", id, request })).then((r) => {
+      takeImages(r, (names) => void this.images(names).then(fillImages, () => {}));
+      return r;
+    });
+  }
+
+  /** Images by name, again (see takeImages): as PartsResult.images has them. */
+  images(names: string[]): Promise<PartsResult["images"]> {
+    return this.send((id) => ({ type: "images", id, names }));
   }
 
   /** Stops the worker. Requests still waiting are rejected, so nothing waits forever. */

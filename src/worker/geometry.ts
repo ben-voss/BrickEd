@@ -2,7 +2,7 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
-import type { LDrawFile } from "@core/ldraw/parse";
+import type { LDrawFile, TexmapCmd } from "@core/ldraw/parse";
 import { finishOf, resolveColor } from "@core/ldraw/colors";
 import type { ColorDef, LineData, LodData, PartGeometryData, PartStuds } from "@core/types";
 import { isDuploStud, isSnapStud, isTube } from "@core/ldraw/studSnap";
@@ -26,6 +26,7 @@ import {
   type Port,
 } from "@core/ldraw/ports";
 import { partPortSpecs } from "@core/parts/config";
+import { projectionOf, triangleTexCoords, type Projection } from "@core/ldraw/texmap";
 
 /** What flatten finds for ports (see core/ldraw/ports.ts): the holes and axles, and the round primitives nozzles and bars are made of. */
 interface PortsFound {
@@ -254,6 +255,11 @@ function flatten(
   connectors: number[][] | null = null,
   /** With these: the ports found (see PortsFound). */
   ports: PortsFound | null = null,
+  /**
+   * Whether a texmap's image is there to draw: without it, the texmap's
+   * fallback is drawn in its place (see TexmapOnly). Null: as if every one is.
+   */
+  hasImage: ((name: string) => boolean) | null = null,
 ) {
   /** With connectors: the triangles drawn by those studs and by joints (see isJoint), as [first, end) ranges (left out of the part's body). */
   const studTris: [number, number][] = [];
@@ -265,19 +271,81 @@ function flatten(
   const linKey = new I32(256);
   const cond = new F32(12 * 64);
   const condKey = new I32(64);
+  /** per triangle: its texmap (index into projections) + 1, or 0 */
+  const triTex = new I32(256);
+  /** The texmaps met, taken into part space. */
+  const projections: Projection[] = [];
+  /** Per triangle with Studio's own coordinates: u, v per corner, in the order its corners were written out (v from the top). */
+  const triUV = new Map<number, number[]>();
   let substituted = false;
 
   // `fast`: use Fast-Draw primitives in this subtree (whole part in mode 1, inside the logo in mode 3).
-  const walk = (file: LDrawFile, m: number[], ctx: number, invert: boolean, depth: number, fast: boolean, certParent: boolean) => {
+  // `tex`: the texmap laid on this file by the one drawing it (index into projections), or -1.
+  const walk = (
+    file: LDrawFile,
+    m: number[],
+    ctx: number,
+    invert: boolean,
+    depth: number,
+    fast: boolean,
+    certParent: boolean,
+    tex: number,
+    /** Studio's texture for triangles with their own coordinates, from the file drawing this one (see StudioTexCmd), or -1. */
+    studio: number,
+    /** Studio's textures for some lines of this file only: each its projection, and its path from here. */
+    aimed: { k: number; path: number[] }[],
+  ) => {
     // A mirrored matrix or BFC INVERTNEXT each flip winding; output is always CCW.
     const mirrored = det3(m) < 0 !== invert;
     // BFC only holds if this file and every file above it are certified.
     const cert = certParent && file.certified ? 1 : 0;
     let ccw = true;
+    // Texmaps: the one in force, those it covers (END goes back to them), and one for the next line only (NEXT).
+    // `plain`: whether this file's innermost texmap can't be drawn (its image missing), so its fallback is.
+    let current = tex;
+    let plain = false;
+    let studioNow = studio;
+    aimed = aimed.slice();
+    /** The line's index among this file's type 1, 3 and 4 lines (as PE_TEX_PATH counts them), and Studio's texture for it. */
+    let line = -1;
+    let studioLine = studio;
+    const covered: [number, boolean][] = [];
+    let next: number | null = null;
     for (const cmd of file.commands) {
+      const texNow = next ?? current;
+      if (typeof cmd.t === "number") {
+        next = null;
+        if (cmd.t === 1 || cmd.t === 3 || cmd.t === 4) {
+          line++;
+          studioLine = studioNow;
+          for (const a of aimed) if (a.path.length === 1 && a.path[0] === line) studioLine = a.k;
+        }
+        if (cmd.only && (cmd.only === "plain") !== plain) continue;
+      }
       switch (cmd.t) {
         case "winding":
           ccw = cmd.ccw;
+          break;
+        case "texmap": {
+          const p = cmd.image && (!hasImage || hasImage(cmd.image)) ? projectionOf(cmd, m) : null;
+          const k = p ? projections.push(p) - 1 : -1;
+          if (cmd.next) next = k;
+          else {
+            covered.push([current, plain]);
+            current = k;
+            plain = !p;
+          }
+          break;
+        }
+        case "studiotex": {
+          const k = projections.push(studioProjection(cmd.image)) - 1;
+          if (cmd.path.length) aimed.push({ k, path: cmd.path });
+          else studioNow = k;
+          break;
+        }
+        case "texend":
+          // (An END without its START, in this file, does nothing.)
+          if (covered.length) [current, plain] = covered.pop()!;
           break;
         case 1: {
           let name = cmd.file;
@@ -322,7 +390,18 @@ function flatten(
           }
           if (depth > 64) break;
           const first = triKey.n;
-          walk(child, compose(m, cmd.m), inheritColor(cmd.color, ctx), invert !== cmd.invert, depth + 1, childFast, cert === 1);
+          walk(
+            child,
+            compose(m, cmd.m),
+            inheritColor(cmd.color, ctx),
+            invert !== cmd.invert,
+            depth + 1,
+            childFast,
+            cert === 1,
+            texNow,
+            studioLine,
+            aimed.filter((a) => a.path.length > 1 && a.path[0] === line).map((a) => ({ k: a.k, path: a.path.slice(1) })),
+          );
           if (connectors && (isSnapStud(cmd.file) || isDuploStud(cmd.file) || isJoint(cmd.file))) studTris.push([first, triKey.n]);
           break;
         }
@@ -341,12 +420,20 @@ function flatten(
           pushPoint(tri, m, p, flip ? 3 : 6);
           triKey.push(key);
           triCert.push(cert);
+          if (cmd.t === 3 && cmd.uv && studioLine >= 0) {
+            // (As the corners were written: 0, then 1 and 2 swapped if flipped. v turned to run from the top.)
+            const uv = cmd.uv;
+            const at = (c: number) => [uv[c * 2], 1 - uv[c * 2 + 1]];
+            triUV.set(triKey.n - 1, [...at(0), ...at(flip ? 2 : 1), ...at(flip ? 1 : 2)]);
+            triTex.push(studioLine + 1);
+          } else triTex.push(texNow + 1);
           if (cmd.t === 4) {
             pushPoint(tri, m, p, 0);
             pushPoint(tri, m, p, flip ? 9 : 6);
             pushPoint(tri, m, p, flip ? 6 : 9);
             triKey.push(key);
             triCert.push(cert);
+            triTex.push(texNow + 1);
           }
           break;
         }
@@ -357,8 +444,8 @@ function flatten(
       }
     }
   };
-  walk(part, IDENTITY, INHERIT, false, 0, mode === 1, true);
-  return { tri, triKey, triCert, lin, linKey, cond, condKey, substituted, studTris };
+  walk(part, IDENTITY, INHERIT, false, 0, mode === 1, true, -1, -1, []);
+  return { tri, triKey, triCert, triTex, triUV, projections, lin, linKey, cond, condKey, substituted, studTris };
 }
 
 /**
@@ -401,10 +488,12 @@ export function buildStudGeometry(
   resolve: (name: string) => LDrawFile | null | undefined,
   colors: Map<number, ColorDef>,
   missing: Set<string>,
+  /** index for a texmap's image (by name; MeshData.texcoords), or none: texmaps left out */
+  image: ((name: string) => number) | null = null,
 ): PartGeometryData {
   const file = resolve(name)!;
   const levelOf = (f: Flat): LodData => ({
-    ...smoothMesh(f.tri.a, f.triKey.a, f.triKey.n, f.lin.a, f.linKey.n, colors, false, f.triCert.a),
+    ...smoothMesh(f.tri.a, f.triKey.a, f.triKey.n, f.lin.a, f.linKey.n, colors, false, f.triCert.a, image && texturedOf(f, image)),
     ...linesOf(f, colors),
   });
   const f0 = flatten(file, resolve, missing, 2);
@@ -452,22 +541,28 @@ export function buildPartGeometry(
   missing: Set<string>,
   /** index for a stud primitive's name (PartsResult.studKinds[].kind) */
   studKind: (name: string) => number,
+  /**
+   * index for a texmap's image (by name; MeshData.texcoords), or -1 if it is
+   * missing (the texmap's fallback drawn instead); or none: texmaps left out
+   */
+  image: ((name: string) => number) | null = null,
 ): PartGeometryData {
   const studRefs: StudRef[] = [];
   const found: number[][] = [];
   const portsFound: PortsFound = { ports: [], rounds: [], bars: [], axles: [], tubes: [], duplo: [] };
-  const f0 = flatten(part, resolve, missing, 0, studRefs, found, portsFound);
+  const hasImage = image && ((name: string) => image(name) >= 0);
+  const f0 = flatten(part, resolve, missing, 0, studRefs, found, portsFound, hasImage);
   // Nozzles are drawn plainly: looked for only in pneumatic parts, where they are (not in tubes: their bulged ends look alike).
   const pneumatic = /pneumatic/i.test(part.description) && !/pneumatic tube/i.test(part.description);
   const nozzles = pneumatic ? nozzlesOf(portsFound.rounds) : [];
   const levelOf = (f: Flat): LodData => ({
-    ...smoothMesh(f.tri.a, f.triKey.a, f.triKey.n, f.lin.a, f.linKey.n, colors, true, f.triCert.a),
+    ...smoothMesh(f.tri.a, f.triKey.a, f.triKey.n, f.lin.a, f.linKey.n, colors, true, f.triCert.a, image && texturedOf(f, image)),
     ...linesOf(f, colors),
   });
 
   // Lower detail levels for distant copies, only where they differ.
   // (Studs have their own levels; see buildStudGeometry.)
-  const f1 = flatten(part, resolve, missing, 1, []);
+  const f1 = flatten(part, resolve, missing, 1, [], null, null, hasImage);
   const lod1 = f1.substituted ? levelOf(f1) : null;
 
   const n = studRefs.length;
@@ -495,6 +590,106 @@ export function buildPartGeometry(
     ports: packPorts(portsOf(part.name, part.description, f0, portsFound, nozzles)),
     collision: collisionOf(f0),
   };
+}
+
+/**
+ * A part with a model's texmap laid on it, as flatten generates one for a
+ * copy under a model's or submodel's texmap (see FlatPlacement.drawn): the
+ * texmap, the part drawn once as it is, and END. Null for any other file.
+ */
+export function texmappedPartOf(file: LDrawFile): { part: string; texmap: TexmapCmd } | null {
+  const c = file.commands;
+  if (c.length !== 3) return null;
+  const [tex, ref, end] = c;
+  if (tex.t !== "texmap" || tex.next || ref.t !== 1 || end.t !== "texend") return null;
+  if (ref.color !== 16 || ref.invert || ref.only || ref.m.some((v, i) => v !== IDENTITY[i])) return null;
+  return { part: ref.file, texmap: tex };
+}
+
+/**
+ * A part's geometry with a texmap laid on it: as building flatten's
+ * generated part (see texmappedPartOf) gives, but from the part's own
+ * geometry, so a copy moved under a model's texmap needs only its image
+ * coordinates worked out again. Triangles the part prints itself keep their
+ * own image (the innermost texmap wins); the rest get `image`'s (its index,
+ * as MeshData.texcoords has it), a vertex split where triangles meeting at
+ * it need it at different places on the image (across a seam). Everything
+ * but the meshes is copied as it is.
+ */
+export function withTexmap(part: PartGeometryData, projection: Projection, image: number): PartGeometryData {
+  const layer = (image + 1) * (projection.wraps ? -1 : 1);
+  // (On a copy of the part: its arrays are its own, to be sent away.)
+  const level = (l: LodData) => {
+    const nv = l.positions.length / 3;
+    const own = l.texcoords;
+    const positions: number[] = [],
+      normals: number[] = [],
+      colors: number[] = [],
+      finishes: number[] = [];
+    const texcoords = new Float32Array(nv * 3);
+    if (own) texcoords.set(own);
+    const extra: number[] = []; // texcoords of split vertices
+    /** Whether a vertex has its image coordinates (its own texmap's, or set here). */
+    const claimed = new Uint8Array(nv);
+    if (own) for (let v = 0; v < nv; v++) claimed[v] = own[v * 3 + 2] !== 0 ? 1 : 0;
+    const splits = new Map<string, number>();
+    const indices = Uint32Array.from(l.indices);
+    const pts = new Float32Array(9);
+    const pos = l.positions;
+    for (let t = 0; t < indices.length; t += 3) {
+      // (A triangle's corners share their image: one printed by the part itself keeps it.)
+      if (own && own[indices[t] * 3 + 2] !== 0) continue;
+      for (let k = 0; k < 3; k++) {
+        const o = indices[t + k] * 3;
+        pts[k * 3] = pos[o];
+        pts[k * 3 + 1] = pos[o + 1];
+        pts[k * 3 + 2] = pos[o + 2];
+      }
+      const uv = triangleTexCoords(projection, pts);
+      for (let k = 0; k < 3; k++) {
+        const v = indices[t + k];
+        // (Image coordinates are float32 on the GPU: compared as stored.)
+        const u = Math.fround(uv[k * 2]),
+          w = Math.fround(uv[k * 2 + 1]);
+        if (!claimed[v]) {
+          claimed[v] = 1;
+          texcoords[v * 3] = u;
+          texcoords[v * 3 + 1] = w;
+          texcoords[v * 3 + 2] = layer;
+          continue;
+        }
+        if (texcoords[v * 3] === u && texcoords[v * 3 + 1] === w && texcoords[v * 3 + 2] === layer) continue;
+        const key = `${v}:${u},${w}`;
+        let s = splits.get(key);
+        if (s === undefined) {
+          s = nv + positions.length / 3;
+          splits.set(key, s);
+          for (let q = 0; q < 3; q++) positions.push(l.positions[v * 3 + q]);
+          for (let q = 0; q < 3; q++) normals.push(l.normals[v * 3 + q]);
+          for (let q = 0; q < 4; q++) colors.push(l.colors[v * 4 + q]);
+          for (let q = 0; q < 2; q++) finishes.push(l.finishes[v * 2 + q]);
+          extra.push(u, w, layer);
+        }
+        indices[t + k] = s;
+      }
+    }
+    const grow = (a: Float32Array, more: number[]) => {
+      const out = new Float32Array(a.length + more.length);
+      out.set(a);
+      out.set(more, a.length);
+      return out;
+    };
+    const total = nv + positions.length / 3;
+    l.positions = grow(l.positions, positions);
+    l.normals = grow(l.normals, normals);
+    l.colors = grow(l.colors, colors);
+    l.finishes = grow(l.finishes, finishes);
+    l.indices = total < 65536 ? Uint16Array.from(indices) : indices;
+    l.texcoords = grow(texcoords, extra);
+  };
+  const out = structuredClone(part);
+  for (const l of [out, out.lod1, out.lod2, out.logo]) if (l) level(l);
+  return out;
 }
 
 /** A description that says a part has pin holes. */
@@ -529,6 +724,25 @@ function portsOf(name: string, description: string, f: Flat, portsFound: PortsFo
 }
 
 type Flat = ReturnType<typeof flatten>;
+
+/** Studio's texture as a projection: its triangles give their own coordinates (see Textured.uv). */
+const studioProjection = (image: string): Projection => ({
+  method: "uv",
+  o: [0, 0, 0],
+  u: [0, 0, 0],
+  v: [0, 0, 0],
+  w: [0, 0, 0],
+  h: 0,
+  a: 0,
+  b: 0,
+  wraps: false,
+  image,
+});
+
+/** A flattened part's texmaps, for smoothMesh, or null if it has none. */
+function texturedOf(f: Flat, image: (name: string) => number): Textured | null {
+  return f.projections.length ? { tri: f.triTex.a, uv: f.triUV, projections: f.projections, image } : null;
+}
 
 // --- 4. Lines: non-indexed pairs, conditional lines with their controls. ---
 function linesOf(f: Flat, colors: Map<number, ColorDef>): LineData {
@@ -587,6 +801,8 @@ function smoothMesh(
   boundaryBevel = true,
   /** per triangle: 1 if its winding faces outwards (BFC-certified) */
   cert: Int32Array | null = null,
+  /** Texmaps: per triangle its projection + 1 (0: none), and each image's index (see MeshData.texcoords). */
+  tex: Textured | null = null,
 ) {
   // Weld positions.
   const posMap = new Map<string, number>();
@@ -720,6 +936,11 @@ function smoothMesh(
   // index range, so they can be blended even when the placement is opaque.
   const colorIdx = new Map<number, number>();
   const outMap = new Map<number, number>();
+  /** Textured vertices: also one per texmap (its own image coordinates). */
+  const texMap = new Map<string, number>();
+  const textured = tex !== null && tex.tri.subarray(0, nTri).some((k) => k > 0 && tex.projections[k - 1] !== undefined);
+  const texcoords = textured ? new F32(liveCount * 3) : null;
+  const imageOf = tex?.projections.map((p) => tex.image(p.image)) ?? [];
   const positions = new F32(liveCount * 3);
   const normals = new F32(liveCount * 3);
   const vcolors = new F32(liveCount * 4);
@@ -741,14 +962,28 @@ function smoothMesh(
     const isGlass = rgba[3] >= 0 && rgba[3] < 1;
     if (isGlass) bevelOf(t, bevelGlass, (gi / 3) * BEVEL_FLOATS);
     else bevelOf(t, bevelSolid, (ii / 3) * BEVEL_FLOATS);
+    const proj = texcoords ? tex!.tri[t] - 1 : -1;
+    // Its corners on the image: Studio's own, or projected (a triangle at a time: see triangleTexCoords).
+    const uv = proj < 0 ? null : (tex!.uv.get(t) ?? triangleTexCoords(tex!.projections[proj], tri, t * 9));
+    // (A wrapping image's layer is negative: the shader repeats it across.)
+    const layer = proj < 0 ? 0 : (imageOf[proj] + 1) * (tex!.projections[proj].wraps ? -1 : 1);
     for (let k = 0; k < 3; k++) {
       const r = find(t * 3 + k);
       const vkey = r * 4096 + ci;
-      let v = outMap.get(vkey);
+      const tkey = uv ? `${vkey}:${proj}:${uv[k * 2]},${uv[k * 2 + 1]}` : "";
+      let v = uv ? texMap.get(tkey) : outMap.get(vkey);
       if (v === undefined) {
         v = positions.n / 3;
-        outMap.set(vkey, v);
+        if (uv) texMap.set(tkey, v);
+        else outMap.set(vkey, v);
         const p = corner[t * 3 + k];
+        if (texcoords) {
+          if (uv) {
+            texcoords.push(uv[k * 2]);
+            texcoords.push(uv[k * 2 + 1]);
+            texcoords.push(layer);
+          } else for (let q = 0; q < 3; q++) texcoords.push(0);
+        }
         positions.push(wpos[p * 3]);
         positions.push(wpos[p * 3 + 1]);
         positions.push(wpos[p * 3 + 2]);
@@ -783,7 +1018,17 @@ function smoothMesh(
     indices: vertexCount < 65536 ? Uint16Array.from(all) : all,
     solidIndexCount: ii,
     bevel,
+    ...(texcoords ? { texcoords: texcoords.done() } : {}),
   };
+}
+
+/** What smoothMesh needs for texmaps: flatten's, and the index of each image (by name). */
+interface Textured {
+  tri: Int32Array;
+  /** Triangles with their own coordinates (Studio's): u, v per corner. */
+  uv: Map<number, number[]>;
+  projections: Projection[];
+  image: (name: string) => number;
 }
 
 /**

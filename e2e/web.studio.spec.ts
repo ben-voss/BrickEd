@@ -55,7 +55,8 @@ test("open a Studio .io file, with its custom parts, and export it as .io again"
   expect(opened.missing).toEqual([]);
   expect(opened.drawn).toBe(18);
   await expect(page.locator(".notice")).toContainText("13 custom parts are embedded");
-  await expect(page.locator(".notice")).toContainText("textures");
+  // (Its textures are drawn now: no note that they aren't.)
+  await expect(page.locator(".notice")).not.toContainText("textures");
 
   const download = page.waitForEvent("download");
   await command(page, "export-studio");

@@ -117,6 +117,8 @@ export interface ExportFilter {
 export interface ExportCompanion {
   /** Without the dot: "mtl". */
   extension: string;
+  /** After the base name, before the extension: "-print-1" (letters, digits, - and _ only). */
+  suffix?: string;
   data: string | Uint8Array;
 }
 

@@ -4,7 +4,7 @@
 
 import { Matrix4 } from "three";
 import { flatten, type FlatPlacement } from "@core/document/flatten";
-import { isEmbeddedPart, type LdrDocument, type ModelFile } from "@core/document/Document";
+import { embeddedImages, isEmbeddedPart, type LdrDocument, type ModelFile } from "@core/document/Document";
 import { parseDocument, writeDocument } from "@core/document/io";
 import { toColumnMajor } from "@core/ldraw/matrix";
 import type { GeometryClient } from "./GeometryClient";
@@ -130,8 +130,12 @@ export class SceneSync {
     await this.ensureGeometry(names, flatten(this.document()).embedded);
   }
 
-  /** Ensures geometry for these parts (and the embedded parts of the document) is in the Viewer. */
-  private async ensureGeometry(names: Iterable<string>, embedded: Map<string, ModelFile>) {
+  /**
+   * Ensures geometry for these parts (and the embedded parts of the
+   * document) is in the Viewer. `generated`: parts made for texmapped copies
+   * (see Flattened.generated), sent with the embedded parts.
+   */
+  private async ensureGeometry(names: Iterable<string>, embedded: Map<string, ModelFile>, generated = new Map<string, string>()) {
     const need = [...new Set(names)].filter((n) => !this.viewer.hasGeometry(n) && !this.missing.has(n));
     if (need.length === 0) return;
     const doc = this.document();
@@ -139,10 +143,13 @@ export class SceneSync {
     const parts = doc.files.filter((f) => embedded.has(f.key) || isEmbeddedPart(f));
     const result = await this.geometry.parts({
       names: need,
-      embedded: parts.map((f) => ({
-        name: f.key,
-        text: writeDocument({ ...doc, files: [{ ...f, header: null, noFile: null }], preamble: [], lineEnds: null }),
-      })),
+      embedded: parts
+        .map((f) => ({
+          name: f.key,
+          text: writeDocument({ ...doc, files: [{ ...f, header: null, noFile: null }], preamble: [], lineEnds: null }),
+        }))
+        .concat([...generated].filter(([name]) => need.includes(name)).map(([name, text]) => ({ name, text }))),
+      images: embeddedImages(doc),
     });
     this.viewer.addGeometry(result.parts, result.studKinds);
     for (const m of result.missing) this.missing.add(m);
@@ -151,22 +158,32 @@ export class SceneSync {
 
   private async syncOnce(): Promise<SyncReport> {
     await this.loadColors();
-    // Files that have arrived (a pasted submodel) are no longer missing.
-    for (const f of this.document().files) this.missing.delete(f.key);
-    let flat = flatten(this.document());
-    if (flat.placements.some((p) => !this.viewer.hasGeometry(p.part) && !this.missing.has(p.part))) {
-      await this.ensureGeometry(
-        flat.placements.map((p) => p.part),
-        flat.embedded,
-      );
-      flat = flatten(this.document()); // it may have changed while waiting
+    // Files that have arrived (a pasted submodel, an image) are no longer missing.
+    for (const f of this.document().files) {
+      this.missing.delete(f.key);
+      this.missing.delete(`textures/${f.key}`);
     }
+    // (A texmap whose image is missing has its fallback drawn instead.)
+    const flattened = () => flatten(this.document(), undefined, (image) => this.missing.has(`textures/${image}`));
+    let flat = flattened();
+    // (A texmapped copy needs its part too: what the editor asks of it, its studs and size, is the part's.)
+    const needed = (p: FlatPlacement) => [p.part, ...(p.drawn ? [p.drawn] : [])];
+    const lacking = () => flat.placements.some((p) => needed(p).some((n) => !this.viewer.hasGeometry(n) && !this.missing.has(n)));
+    // (Again if that found an image missing: its fallback's parts.)
+    for (let tries = 0; tries < 3 && lacking(); tries++) {
+      await this.ensureGeometry(flat.placements.flatMap(needed), flat.embedded, flat.generated);
+      flat = flattened(); // it may have changed while waiting
+    }
+
+    // (What the document has, hidden copies too, keeps its geometry: see Viewer.setWanted.)
+    this.viewer.setWanted(flat.placements.flatMap(needed));
 
     const byPart = new Map<string, FlatPlacement[]>();
     for (const p of flat.placements) {
-      if (!this.viewer.hasGeometry(p.part) || this.hidden(p.key)) continue;
-      let list = byPart.get(p.part);
-      if (!list) byPart.set(p.part, (list = []));
+      const drawn = p.drawn && this.viewer.hasGeometry(p.drawn) ? p.drawn : p.part;
+      if (!this.viewer.hasGeometry(drawn) || this.hidden(p.key)) continue;
+      let list = byPart.get(drawn);
+      if (!list) byPart.set(drawn, (list = []));
       list.push(p);
     }
 

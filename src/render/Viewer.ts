@@ -45,6 +45,7 @@ import { BounceLight, type BounceLighting, type BounceUpdates } from "./volume/B
 import { studioIrradiance } from "./studioLight";
 import { GROUND_BLENDING, SUN_FILTER_LAYER, SUN_RADIUS, groundWithSoftSun, sunShadowUniforms } from "./volume/sunShadow";
 import { PartOcclusionBaker, partOcclusionUniforms, type PartOcclusion } from "./volume/partOcclusion";
+import { holdLayers, layersOfPart, releaseLayers } from "./texmaps";
 import type { ColorDef, PartGeometryData } from "@core/types";
 import {
   createConditionalLineMaterial,
@@ -54,6 +55,8 @@ import {
   setBending,
   createRealisticTransparentInstancedMaterial,
   createRealisticTransparentMaterial,
+  createTransparentInkInstancedMaterial,
+  createTransparentInkMaterial,
   createTransparentInstancedMaterial,
   createTransparentMaterial,
   gbufferUniforms,
@@ -197,6 +200,9 @@ export interface ReferenceSnapshot {
 
 /** The part shown by each view's axis indicator: a 2x4 brick. */
 export const INDICATOR_PART = "3001.dat";
+
+/** Parts with geometry nothing uses that are kept (the most recently unused): undo, or a part put back, needs no fetch. */
+export const KEEP_UNUSED = 64;
 /** The largest exported picture: on a side, and in all (the screen-space targets take ~100 bytes a pixel). */
 const MAX_IMAGE_SIDE = 8192;
 const MAX_IMAGE_PIXELS = 36e6;
@@ -331,6 +337,15 @@ export class Viewer {
   private batches: PartBatch[] = [];
   /** Geometry from the worker, kept so batches can be recreated (more copies, new transparent colours). */
   private readonly partData = new Map<string, PartGeometryData>();
+  /** The texmap layers each part's geometry holds (see texmaps.ts), released when it goes. */
+  private readonly partLayers = new Map<string, number[]>();
+  /**
+   * Parts with geometry that nothing draws or wants, least recently used
+   * first: the oldest go once there are more than KEEP_UNUSED (see dropUnused).
+   */
+  private readonly unused = new Set<string>();
+  /** Parts the document has copies of, drawn or not (hidden ones too): kept (see setWanted). */
+  private wanted = new Set<string>();
   private studKinds: PartGeometryData[] = [];
   private kindBoxes: Box3[] = [];
   /** Placement key -> where it is drawn; rebuilt lazily after changes. */
@@ -402,9 +417,12 @@ export class Viewer {
   private readonly lineMaterial = createLineMaterial();
   private readonly condMaterial = createConditionalLineMaterial();
   private readonly transparentInstancedMaterial = createTransparentInstancedMaterial();
+  /** For printed transparent parts in the editor style: the ink's depth first (see inkDepth), then the plastic. */
+  private readonly printedTransparentInstanced = [createTransparentInkInstancedMaterial(), this.transparentInstancedMaterial];
   private readonly toView = new Matrix4();
   /** Transparent materials by colour code and alpha (which carries a depth level, see PartBatch's levelDef). */
   private readonly transparentMaterials = new Map<string, Material>();
+  private readonly printedTransparent = new Map<string, Material[]>();
   private readonly realisticOpaque = createRealisticOpaqueMaterial();
   private readonly realisticTransparentInstanced = createRealisticTransparentInstancedMaterial();
   private readonly realisticTransparent = new Map<string, Material[]>();
@@ -442,10 +460,13 @@ export class Viewer {
       get opaqueMaterial() {
         return v.style === "realistic" ? v.realisticOpaque : v.opaqueMaterial;
       },
-      transparentMaterial: (c: ColorDef) => v.transparentMaterial(c),
-      get transparentInstancedMaterial() {
-        return v.style === "realistic" ? v.realisticTransparentInstanced : v.transparentInstancedMaterial;
-      },
+      transparentMaterial: (c: ColorDef, printed?: boolean) => v.transparentMaterial(c, printed),
+      transparentInstancedMaterial: (printed?: boolean) =>
+        v.style === "realistic"
+          ? v.realisticTransparentInstanced
+          : printed
+            ? v.printedTransparentInstanced
+            : v.transparentInstancedMaterial,
       lineMaterial: v.lineMaterial,
       condMaterial: v.condMaterial,
     };
@@ -1367,13 +1388,14 @@ export class Viewer {
     if (this.style !== "realistic" || !this.partOcclusionOn) return;
     for (const b of [...this.batches, ...this.groundBatches]) {
       if (b.hasOwnMaterial) continue;
-      const name = b.data.name;
-      let entry = this.partOcclusion.get(name);
+      // (By shape: a texmapped copy's is its part's.)
+      const shape = shapeOf(b.data);
+      let entry = this.partOcclusion.get(shape);
       if (!entry) {
         this.occlusionBaker ??= new PartOcclusionBaker();
-        const field = this.occlusionBaker.bake(this.renderer, this.partGrid(name, b.data));
+        const field = this.occlusionBaker.bake(this.renderer, this.partGrid(b.data));
         entry = { field, material: field ? createRealisticOpaqueMaterial(partOcclusionUniforms(field)) : null };
-        this.partOcclusion.set(name, entry);
+        this.partOcclusion.set(shape, entry);
       }
       if (entry.material) b.setOwnMaterial(entry.material);
     }
@@ -1516,11 +1538,17 @@ export class Viewer {
     return resolveColor(this.colors, code);
   }
 
-  private transparentMaterial(c: ColorDef): Material | Material[] {
+  private transparentMaterial(c: ColorDef, printed = false): Material | Material[] {
     const key = `${c.code}@${c.alpha}`;
     if (this.style === "realistic") {
       let pair = this.realisticTransparent.get(key);
       if (!pair) this.realisticTransparent.set(key, (pair = createRealisticTransparentMaterial(c)));
+      return pair;
+    }
+    if (printed) {
+      // (The ink's depth first, then the plastic: see inkDepth. The geometry's groups give each a pass.)
+      let pair = this.printedTransparent.get(key);
+      if (!pair) this.printedTransparent.set(key, (pair = [createTransparentInkMaterial(c), this.transparentMaterial(c) as Material]));
       return pair;
     }
     let m = this.transparentMaterials.get(key);
@@ -1648,7 +1676,15 @@ export class Viewer {
 
   /** Geometry from the worker. Stud kinds keep the worker's indices. */
   addGeometry(parts: PartGeometryData[], studKinds: { kind: number; data: PartGeometryData }[]) {
-    for (const p of parts) this.partData.set(p.name, p);
+    for (const p of parts) {
+      const was = this.partLayers.get(p.name);
+      const layers = layersOfPart(p);
+      holdLayers(layers);
+      if (was) releaseLayers(was);
+      this.partLayers.set(p.name, layers);
+      this.partData.set(p.name, p);
+      this.markUsed(p.name);
+    }
     for (const k of studKinds) {
       this.studKinds[k.kind] = k.data;
       this.kindBoxes[k.kind] = new Box3().setFromArray(k.data.positions);
@@ -1662,7 +1698,9 @@ export class Viewer {
    */
   forgetGeometry() {
     this.clear();
+    this.releaseAllLayers();
     this.partData.clear();
+    this.unused.clear();
     this.studKinds.length = 0;
     this.partGrids.clear();
     this.forgetPartOcclusion();
@@ -1671,6 +1709,63 @@ export class Viewer {
 
   hasGeometry(part: string): boolean {
     return this.partData.has(part);
+  }
+
+  /**
+   * The parts the document has copies of (drawn or hidden), and those it
+   * draws them from: their geometry is kept. Any other part's goes once it
+   * is among the oldest of more than KEEP_UNUSED nothing uses (see dropUnused).
+   */
+  setWanted(parts: Iterable<string>) {
+    const was = this.wanted;
+    this.wanted = new Set(parts);
+    for (const p of was) if (!this.wanted.has(p)) this.markUsed(p);
+    for (const p of this.wanted) this.unused.delete(p);
+    this.dropUnused();
+  }
+
+  /** Whether anything draws or wants a part's geometry (the model, the ground, the indicator). */
+  private inUse(part: string): boolean {
+    return (
+      part === INDICATOR_PART ||
+      this.wanted.has(part) ||
+      this.batchByPart.has(part) ||
+      this.groundBatches.some((b) => b.group.name === part)
+    );
+  }
+
+  /** A part's use may have changed: if nothing uses it, it is the most recently unused. */
+  private markUsed(part: string) {
+    this.unused.delete(part);
+    if (this.partData.has(part) && !this.inUse(part)) this.unused.add(part);
+  }
+
+  /** Drops the geometry of the parts unused longest, past KEEP_UNUSED (kept a while: undo, a part put back). */
+  private dropUnused() {
+    for (const part of this.unused) {
+      if (this.unused.size <= KEEP_UNUSED) break;
+      this.unused.delete(part);
+      if (this.inUse(part)) continue;
+      const data = this.partData.get(part);
+      this.partData.delete(part);
+      releaseLayers(this.partLayers.get(part) ?? []);
+      this.partLayers.delete(part);
+      // What goes by shape goes with the last part of that shape.
+      const shape = data ? shapeOf(data) : part;
+      if ([...this.partData.values()].some((d) => shapeOf(d) === shape)) continue;
+      this.partGrids.delete(shape);
+      const occlusion = this.partOcclusion.get(shape);
+      if (occlusion) {
+        occlusion.field?.dispose();
+        occlusion.material?.dispose();
+        this.partOcclusion.delete(shape);
+      }
+    }
+  }
+
+  private releaseAllLayers() {
+    for (const layers of this.partLayers.values()) releaseLayers(layers);
+    this.partLayers.clear();
   }
 
   /** A part's full model (mesh with its studs, in part space), for export; undefined if its geometry isn't loaded. */
@@ -1796,6 +1891,8 @@ export class Viewer {
     this.updateVolume(changes);
     if (this.volumeShown) for (const b of this.modelBatches) b.group.visible = false;
     this.resetHistory();
+    for (const name of changes.keys()) this.markUsed(name);
+    this.dropUnused();
     return performance.now() - t0;
   }
 
@@ -1810,9 +1907,10 @@ export class Viewer {
   }
 
   /** A part's fine cells, studs included (see partGrid.ts), made the first time they are asked for. */
-  private partGrid(name: string, data: PartGeometryData): PartGrid {
-    let g = this.partGrids.get(name);
-    if (!g) this.partGrids.set(name, (g = voxelizePart(data, data.studs, this.studKinds)));
+  private partGrid(data: PartGeometryData): PartGrid {
+    const shape = shapeOf(data);
+    let g = this.partGrids.get(shape);
+    if (!g) this.partGrids.set(shape, (g = voxelizePart(data, data.studs, this.studKinds)));
     return g;
   }
 
@@ -1838,14 +1936,14 @@ export class Viewer {
           const m = p.matrix.elements;
           const rgb = this.stampColour(p.color);
           if (was && was.part === name && sameMatrix(was.m, m) && sameRgb(was.rgb, rgb)) continue;
-          if (was) v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1, was.rgb);
-          const grid = this.partGrid(name, data);
-          v.stamp(name, grid, m, 1, rgb);
-          stamped.set(p.key, { part: name, m: Float32Array.from(m), rgb: [...rgb] });
+          if (was) v.stamp(was.shape, this.partGrids.get(was.shape)!, was.m, -1, was.rgb);
+          const shape = shapeOf(data);
+          v.stamp(shape, this.partGrid(data), m, 1, rgb);
+          stamped.set(p.key, { part: name, shape, m: Float32Array.from(m), rgb: [...rgb] });
         }
         for (const [key, was] of stamped) {
           if (was.part !== name || seen.has(key)) continue;
-          v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1, was.rgb);
+          v.stamp(was.shape, this.partGrids.get(was.shape)!, was.m, -1, was.rgb);
           stamped.delete(key);
         }
       }
@@ -1902,12 +2000,13 @@ export class Viewer {
     const stamped = new Map<string, Stamped>();
     for (const b of this.batches) {
       const name = b.data.name;
-      const grid = this.partGrid(name, b.data);
+      const shape = shapeOf(b.data);
+      const grid = this.partGrid(b.data);
       for (const p of b.placements) {
         if (p.key === undefined) continue;
         const rgb = this.stampColour(p.color);
-        v.stamp(name, grid, p.matrix.elements, 1, rgb);
-        stamped.set(p.key, { part: name, m: Float32Array.from(p.matrix.elements), rgb: [...rgb] });
+        v.stamp(shape, grid, p.matrix.elements, 1, rgb);
+        stamped.set(p.key, { part: name, shape, m: Float32Array.from(p.matrix.elements), rgb: [...rgb] });
       }
     }
     this.volume = { view: new VolumeView(v), stamped };
@@ -1978,8 +2077,10 @@ export class Viewer {
       this.groundRoot.remove(b.group);
       b.dispose();
     }
+    const parts = this.groundBatches.map((b) => b.group.name);
     this.groundBatches = [];
     this.groundStuds = null;
+    for (const p of parts) this.markUsed(p);
   }
 
   /** Bounds of the copies in `batches`, in LDraw (model) space. */
@@ -3063,6 +3164,7 @@ export class Viewer {
   dispose() {
     renderHub.remove(this);
     this.clear();
+    this.releaseAllLayers();
     if (this.tieTimer !== null) clearTimeout(this.tieTimer);
     if (this.probesTimer !== null) clearTimeout(this.probesTimer);
     for (const id of [...this.views.keys()]) this.removeView(id);
@@ -3098,8 +3200,13 @@ export function glassOpacity(rgb: readonly number[], alpha: number): [number, nu
   return [1 - 0.81 * t(0), 1 - 0.81 * t(1), 1 - 0.81 * t(2)];
 }
 
+/** What a part's shape goes by (see PartGeometryData.shapeOf). */
+const shapeOf = (data: PartGeometryData) => data.shapeOf ?? data.name;
+
 interface Stamped {
   part: string;
+  /** Its part's shape (see shapeOf): the grid it was stamped with. */
+  shape: string;
   m: Float32Array;
   /** As stampColour: linear rgb, metalness, and opacity if transparent. */
   rgb: number[];

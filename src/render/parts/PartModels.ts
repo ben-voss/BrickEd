@@ -6,6 +6,7 @@ import { Box3, Matrix3, Matrix4, Vector3 } from "three";
 import { normaliseName } from "@core/ldraw/parse";
 import type { ColorDef, LodData, PartGeometryData } from "@core/types";
 import { GeometryClient } from "../GeometryClient";
+import { holdLayers, layersOfPart, releaseLayers } from "../texmaps";
 
 /**
  * Library parts as single self-contained models (mesh, studs, edge and
@@ -23,7 +24,15 @@ export interface PartModel {
   normals: Float32Array;
   /** rgba per vertex: alpha < 0 = the part's colour */
   colours: Float32Array;
+  /** Texmaps' (u, v, layer + 1) per vertex (see MeshData.texcoords), if any piece has them. */
+  texcoords?: Float32Array;
   indices: Uint16Array | Uint32Array;
+  /**
+   * Per triangle (in index order), 1 where its winding isn't known (not
+   * BFC-certified all the way down), so it may face either way: drawn from
+   * both sides. None if every triangle's is known.
+   */
+  twoSided?: Uint8Array;
   /** indices [0, solid) are drawn in the part's colour; [solid, end) are fixed-transparent ("glass"). */
   solid: number;
   /** Bounds in part (LDraw) space. */
@@ -44,6 +53,8 @@ export class PartModels {
   private colourMap = new Map<number, ColorDef>();
   /** Built parts, least recently used first; null = could not be built. */
   private readonly built = new Map<string, PartModel | null>();
+  /** The texmap layers each built part holds (see texmaps.ts), released when it is dropped. */
+  private readonly held = new Map<string, number[]>();
   /** Stud geometry by kind, kept for the life of the worker. */
   private readonly studKinds: PartGeometryData[] = [];
   /** Loads run one at a time, so stud kinds always arrive before parts that use them. */
@@ -85,13 +96,18 @@ export class PartModels {
         for (const n of names) {
           const p = byName.get(n);
           this.built.set(n, p ? assemblePart(p, this.studKinds, (c) => this.colourMap.get(c)) : null);
+          if (p) {
+            const layers = layersOfPart(p);
+            holdLayers(layers);
+            this.held.set(n, layers);
+          }
         }
       } catch {
         for (const n of names) this.built.set(n, null);
       }
       for (const n of this.built.keys()) {
         if (this.built.size <= CACHE) break;
-        this.built.delete(n);
+        this.drop(n);
       }
     };
     const next = this.chain.then(run);
@@ -99,9 +115,15 @@ export class PartModels {
     return next;
   }
 
+  private drop(name: string) {
+    this.built.delete(name);
+    releaseLayers(this.held.get(name) ?? []);
+    this.held.delete(name);
+  }
+
   dispose() {
     this.worker.dispose();
-    this.built.clear();
+    for (const n of [...this.built.keys()]) this.drop(n);
   }
 }
 
@@ -135,6 +157,7 @@ export function assemblePart(
   const positions = new Float32Array(nv * 3),
     normals = new Float32Array(nv * 3),
     colours = new Float32Array(nv * 4);
+  const texcoords = pieces.some(({ lod }) => lod.texcoords) ? new Float32Array(nv * 3) : null;
   const indices = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
   const linePositions = new Float32Array(nl * 3),
     lineColours = new Float32Array(nl * 4);
@@ -176,15 +199,26 @@ export function assemblePart(
       if (m) v.applyMatrix3(nm).normalize();
       v.toArray(normals, vo * 3);
       writeColour(colours, vo * 4, lod.colors, i * 4, colour);
+      if (texcoords && lod.texcoords) texcoords.set(lod.texcoords.subarray(i * 3, i * 3 + 3), vo * 3);
     }
   }
   // Solid triangles of every piece first, then the transparent ones.
   let io = 0;
+  const twoSided = new Uint8Array(ni / 3);
+  let anyTwoSided = false;
   const copyIndices = (glass: boolean) =>
     pieces.forEach(({ lod }, p) => {
       const from = glass ? lod.solidIndexCount : 0;
       const to = glass ? lod.indices.length : lod.solidIndexCount;
-      for (let i = from; i < to; i++) indices[io++] = lod.indices[i] + bases[p];
+      // A triangle's winding is known where its own edges' bevel codes have the + 4 (see LodData.bevel).
+      const stride = lod.bevel.length / (lod.indices.length / 3);
+      for (let i = from; i < to; i += 3) {
+        if (stride > 0 && Math.abs(lod.bevel[(i / 3) * stride]) < 4) {
+          twoSided[io / 3] = 1;
+          anyTwoSided = true;
+        }
+        for (let k = 0; k < 3; k++) indices[io++] = lod.indices[i + k] + bases[p];
+      }
     });
   copyIndices(false);
   const solid = io;
@@ -209,5 +243,18 @@ export function assemblePart(
   }
 
   const box = new Box3().setFromArray(positions);
-  return { name: part.name, positions, normals, colours, indices, solid, box, linePositions, lineColours, cond };
+  return {
+    name: part.name,
+    positions,
+    normals,
+    colours,
+    ...(texcoords ? { texcoords } : {}),
+    indices,
+    ...(anyTwoSided ? { twoSided } : {}),
+    solid,
+    box,
+    linePositions,
+    lineColours,
+    cond,
+  };
 }

@@ -2,7 +2,7 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
-import { isEmbeddedPart, type LdrDocument, type ModelFile } from "../document/Document";
+import { isDataFile, isEmbeddedPart, type LdrDocument, type ModelFile } from "../document/Document";
 import { parseDocument, writeDocument } from "../document/io";
 import { normaliseName } from "../ldraw/parse";
 import { readZip, writeZip, ZipError, type ZipEntry } from "./zip";
@@ -32,8 +32,6 @@ export interface StudioImport {
   text: string;
   /** Custom parts added to the document, by name. */
   customParts: string[];
-  /** Some of the parts carry Studio textures (PE_TEX_INFO), which aren't drawn. */
-  textured: boolean;
 }
 
 /** Names that the library has, out of `names` (normalised). */
@@ -148,15 +146,14 @@ export async function readStudio(bytes: Uint8Array, fileName: string, has: Libra
     added = wanted.filter((k) => !inLibrary.has(k) && include(k));
   }
 
-  const textured = [text, ...[...included.values()].map((f) => f.text)].some((t) => /^\s*0\s+PE_TEX_INFO\b/im.test(t));
-  if (!included.size) return { text, customParts: [], textured };
+  if (!included.size) return { text, customParts: [] };
 
   const eol = doc.eol;
   const isMpd = doc.files[0].header !== null;
   const main = isMpd ? text : `0 FILE ${fileName}${eol}${text}`;
   const parts = [...included.values()].map((f) => f.text.replace(/\n/g, eol));
   const joined = [main.replace(/(\r?\n)*$/, ""), ...parts].join(eol) + eol;
-  return { text: joined, customParts: [...included.values()].map((f) => f.name), textured };
+  return { text: joined, customParts: [...included.values()].map((f) => f.name) };
 }
 
 /** Where Studio keeps an embedded part in CustomParts/ (see libraryNameOf). */
@@ -184,7 +181,8 @@ export interface StudioExport {
 export async function writeStudio(doc: LdrDocument, options: StudioExport): Promise<Uint8Array> {
   const encoder = new TextEncoder();
   const main = doc.files[0];
-  const modelFiles = doc.files.filter((f) => f === main || !isEmbeddedPart(f));
+  // (Embedded data, 0 !DATA, left out: Studio doesn't read it.)
+  const modelFiles = doc.files.filter((f) => f === main || (!isEmbeddedPart(f) && !isDataFile(f)));
   const partFiles = doc.files.filter((f) => f !== main && isEmbeddedPart(f));
 
   // A single file left: write it without a `0 FILE` line, as Studio does.

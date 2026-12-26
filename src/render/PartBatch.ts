@@ -27,7 +27,7 @@ import type { ColorDef, LodData, MeshData, PartGeometryData } from "@core/types"
 import { bendTable, bendsOf, type Bent, type PieceRange } from "./bend";
 
 /** Attribute names of SharedAttributes.bevel (read in materials.ts). */
-const BEVEL_ATTRIBUTES = ["bevelD0", "bevelD1", "bevelS0", "bevelS1", "bevelA"];
+const BEVEL_ATTRIBUTES = ["bevelD0", "bevelD1", "bevelS0", "bevelS1"];
 
 function write2(a: Float32Array, o: number, v: [number, number]) {
   a[o] = v[0];
@@ -126,10 +126,10 @@ export interface BatchContext {
   /** Per-copy colour variation of opaque parts, 0 = exact colours (realistic renderer only). */
   readonly colorVariation: number;
   opaqueMaterial: Material;
-  /** for transparent copies drawn as individual meshes */
-  transparentMaterial(color: ColorDef): Material | Material[];
-  /** for transparent copies drawn as one sorted InstancedMesh */
-  transparentInstancedMaterial: Material | Material[];
+  /** for transparent copies drawn as individual meshes (`printed`: the part has texmaps) */
+  transparentMaterial(color: ColorDef, printed?: boolean): Material | Material[];
+  /** for transparent copies drawn as one sorted InstancedMesh (`printed`: the part has texmaps) */
+  transparentInstancedMaterial(printed?: boolean): Material | Material[];
   lineMaterial: Material;
   condMaterial: Material;
 }
@@ -146,6 +146,8 @@ interface SharedAttributes {
   normal: BufferAttribute;
   vcol: BufferAttribute;
   vfin: BufferAttribute;
+  /** Texmaps' (u, v, layer + 1) per vertex (see MeshData.texcoords), for a part with any. */
+  vtex?: BufferAttribute;
   /** null for the realistic renderer's non-indexed geometry */
   index: BufferAttribute | null;
   /** realistic only: per-corner rounded-edge data (see MeshData.bevel) */
@@ -166,20 +168,23 @@ function realisticShared(m: MeshData, box: Box3, sphere: Sphere): SharedAttribut
   const pos = new Float32Array(n * 3),
     nor = new Float32Array(n * 3);
   const col = new Float32Array(n * 4),
-    fin = new Float32Array(n * 2);
-  // 7 rounded edges per triangle (see MeshData.bevel), packed into 5 attributes:
+    fin = new Float32Array(n * 4);
+  const tex = m.texcoords ? new Float32Array(n * 3) : null;
+  // 7 rounded edges per triangle (see MeshData.bevel), packed into 4 attributes and vfin's spare half
+  // (WebGL has 16 attributes, and the realistic renderer's instanced parts with texmaps use them all):
   //   bevelD0 = this corner's distance to edges 0-3
   //   bevelD1 = distance to edges 4-6, and edge 3's "along" coordinate
   //   bevelS0 = codes of edges 0-3
   //   bevelS1 = codes of edges 4-6, and edge 4's along
-  //   bevelA  = edges 5-6's along (vec2)
-  const b = BEVEL_ATTRIBUTES.map((_, a) => new Float32Array(n * (a === 4 ? 2 : 4)));
+  //   vfin.zw = edges 5-6's along (vfin.xy is the finish)
+  const b = BEVEL_ATTRIBUTES.map(() => new Float32Array(n * 4));
   for (let i = 0; i < n; i++) {
     const v = idx[i];
     pos.set(m.positions.subarray(v * 3, v * 3 + 3), i * 3);
     nor.set(m.normals.subarray(v * 3, v * 3 + 3), i * 3);
     col.set(m.colors.subarray(v * 4, v * 4 + 4), i * 4);
-    fin.set(m.finishes.subarray(v * 2, v * 2 + 2), i * 2);
+    fin.set(m.finishes.subarray(v * 2, v * 2 + 2), i * 4);
+    if (tex) tex.set(m.texcoords!.subarray(v * 3, v * 3 + 3), i * 3);
     const t = ((i / 3) | 0) * 49;
     const c = i % 3;
     const code = (k: number) => m.bevel[t + k * 7];
@@ -190,15 +195,17 @@ function realisticShared(m: MeshData, box: Box3, sphere: Sphere): SharedAttribut
     b[1].set([dist(4), dist(5), dist(6), along(3)], j);
     b[2].set([code(0), code(1), code(2), code(3)], j);
     b[3].set([code(4), code(5), code(6), along(4)], j);
-    b[4].set([along(5), along(6)], i * 2);
+    fin[i * 4 + 2] = along(5);
+    fin[i * 4 + 3] = along(6);
   }
   return {
     position: new BufferAttribute(pos, 3),
     normal: new BufferAttribute(nor, 3),
     vcol: new BufferAttribute(col, 4),
-    vfin: new BufferAttribute(fin, 2),
+    vfin: new BufferAttribute(fin, 4),
+    ...(tex ? { vtex: new BufferAttribute(tex, 3) } : {}),
     index: null,
-    bevel: b.map((a, k) => new BufferAttribute(a, k === 4 ? 2 : 4)),
+    bevel: b.map((a) => new BufferAttribute(a, 4)),
     box,
     sphere,
   };
@@ -258,6 +265,7 @@ function sharedOf(m: MeshData, box: Box3, sphere: Sphere): SharedAttributes {
     normal: new BufferAttribute(m.normals, 3),
     vcol: new BufferAttribute(m.colors, 4),
     vfin: new BufferAttribute(m.finishes, 2),
+    ...(m.texcoords ? { vtex: new BufferAttribute(m.texcoords, 3) } : {}),
     index: new BufferAttribute(m.indices, 1),
     box,
     sphere,
@@ -265,7 +273,14 @@ function sharedOf(m: MeshData, box: Box3, sphere: Sphere): SharedAttributes {
 }
 
 function meshBytes(m: MeshData) {
-  return m.positions.byteLength + m.normals.byteLength + m.colors.byteLength + m.finishes.byteLength + m.indices.byteLength;
+  return (
+    m.positions.byteLength +
+    m.normals.byteLength +
+    m.colors.byteLength +
+    m.finishes.byteLength +
+    m.indices.byteLength +
+    (m.texcoords?.byteLength ?? 0)
+  );
 }
 
 /**
@@ -328,6 +343,7 @@ function rangeGeometry(a: SharedAttributes, start: number, count: number) {
   g.setAttribute("normal", a.normal);
   g.setAttribute("vcol", a.vcol);
   g.setAttribute("vfin", a.vfin);
+  if (a.vtex) g.setAttribute("vtex", a.vtex);
   if (a.bevel) a.bevel.forEach((b, k) => g.setAttribute(BEVEL_ATTRIBUTES[k], b));
   g.setIndex(a.index);
   g.setDrawRange(start, count);
@@ -384,7 +400,7 @@ class TransparentLayer {
         g.setAttribute("ifin", ifin);
         g.userData.order = new TriangleOrder(g);
       });
-      const m = new InstancedMesh(this.withColours.get(ctx.realistic), ctx.transparentInstancedMaterial, expectedCopies);
+      const m = new InstancedMesh(this.withColours.get(ctx.realistic), ctx.transparentInstancedMaterial(this.printed), expectedCopies);
       m.instanceMatrix.setUsage(DynamicDrawUsage);
       m.userData.batch = batch;
       // The copies' triangles in the order for the nearest copy (the last, back to front),
@@ -413,7 +429,7 @@ class TransparentLayer {
   applyStyle() {
     if (this.instanced) {
       this.instanced.geometry = this.withColours!.get(this.ctx.realistic);
-      this.instanced.material = this.ctx.transparentInstancedMaterial;
+      this.instanced.material = this.ctx.transparentInstancedMaterial(this.printed);
     }
     for (const m of this.meshes) {
       m.geometry = this.geometry;
@@ -425,7 +441,12 @@ class TransparentLayer {
   private materialFor(p: Placement): Material | Material[] {
     const c = this.ctx.colorOf(p.color);
     const def = this.ctx.isGhost(p.key ?? p.owner) ? ghostDef(c) : c;
-    return this.ctx.transparentMaterial(levelDef(def, this.ctx.depthLevel(p.key ?? p.owner)));
+    return this.ctx.transparentMaterial(levelDef(def, this.ctx.depthLevel(p.key ?? p.owner)), this.printed);
+  }
+
+  /** Whether the part has texmaps (see inkDepth in materials.ts). */
+  private get printed(): boolean {
+    return !!this.plain.source.get(false).vtex;
   }
 
   /** Rewrites colours (which copies are ghosted changed). */

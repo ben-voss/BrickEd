@@ -304,8 +304,9 @@ ipcMain.handle(
     await write(r.filePath, data);
     const stem = r.filePath.replace(/\.[^.\\/]*$/, "");
     for (const c of companions) {
-      if (!/^[a-z0-9]+$/i.test(c.extension)) continue; // only beside the file, never elsewhere
-      await write(`${stem}.${c.extension}`, c.data);
+      // Only beside the file, never elsewhere.
+      if (!/^[a-z0-9]+$/i.test(c.extension) || !/^[-\w]*$/.test(c.suffix ?? "")) continue;
+      await write(`${stem}${c.suffix ?? ""}.${c.extension}`, c.data);
     }
     return r.filePath;
   },

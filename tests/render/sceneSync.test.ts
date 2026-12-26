@@ -22,6 +22,7 @@ function fakes() {
     setColors() {},
     clear() {},
     hasGeometry: (n: string) => geometry.has(n),
+    setWanted() {},
     addGeometry: (parts: PartGeometryData[]) => parts.forEach((p) => geometry.add(p.name)),
     syncParts: (changes: Map<string, Placement[]>) => (calls.push(changes), 0),
   } as unknown as Viewer;

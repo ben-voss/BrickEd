@@ -27,6 +27,7 @@ import type { ColorDef } from "@core/types";
 import { sunShadowUniforms, withSoftSun } from "./volume/sunShadow";
 import { PART_OCCLUSION_GLSL, partOcclusionUniforms, type PartOcclusionUniforms } from "./volume/partOcclusion";
 import { PROBE_SKY_GLSL, probeUniforms } from "./volume/SkyProbes";
+import { TEXMAP_GLSL, texmapUniforms } from "./texmaps";
 
 /**
  * Copies outside the submodel being edited are drawn faded: their colour
@@ -266,13 +267,15 @@ function injectBrick(
     shader.uniforms.uIfin = { value: single.finish };
     if (instanced) shader.uniforms.uBendTable = bendTable.uniform;
     if (realistic) Object.assign(shader.uniforms, realisticUniforms);
-    Object.assign(shader.uniforms, gbufferUniforms);
+    Object.assign(shader.uniforms, gbufferUniforms, texmapUniforms);
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
         `#include <common>
 attribute vec4 vcol;
-attribute vec2 vfin;
+attribute vec4 vfin; // finish (metalness, roughness); realistic: and two rounded edges' along (see realisticShared)
+attribute vec3 vtex; // texmap: u, v, layer + 1 (0: none; see texmaps.ts)
+varying vec3 vTex;
 ${instanced ? "attribute vec4 icol;\nattribute vec3 ifin; // finish (metalness, roughness), bend table entry" : "uniform vec4 uIcol;\nuniform vec2 uIfin;\n#define icol uIcol\n#define ifin uIfin"}
 varying vec4 vRgba;
 varying vec2 vFinish;
@@ -294,7 +297,8 @@ vec4 iRgba = icol;
 float level = levelOf(iRgba.a);
 iRgba.a -= level * ${LEVEL_STEP.toFixed(1)};
 vRgba = vcol.a < 0.0 ? iRgba : vcol;
-vFinish = vfin.x < 0.0 ? ifin.xy : vfin;
+vFinish = vfin.x < 0.0 ? ifin.xy : vfin.xy;
+vTex = vtex;
 // Instance alpha 2 marks an opaque copy outside the submodel being edited
 // (PartBatch): faded, faces with their own colour included, and plain
 // plastic (GHOST_FINISH), so chrome and metal fade too.
@@ -308,7 +312,7 @@ if (iRgba.a > 1.5) {
         `#include <project_vertex>
 {
   // Nearer the camera, for faces that share a plane with others (see DEPTH_BIAS).
-  float bias = levelBias(level)${material.transparent ? ` + ${DEPTH_BIAS.transparent.toFixed(1)}` : ""};
+  float bias = levelBias(level)${material.transparent || material.userData.ink ? ` + ${DEPTH_BIAS.transparent.toFixed(1)}` : ""};
   if (bias > 0.0) {
     vec3 toEye = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(-mvPosition.xyz);
     float facing = max(abs(dot(normalize(transformedNormal), toEye)), ${MIN_FACING.toFixed(2)});
@@ -319,7 +323,7 @@ if (iRgba.a > 1.5) {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        `#include <common>\nvarying vec4 vRgba;\nvarying vec2 vFinish;\nvarying float vMirror;\n${GBUFFER_GLSL}`,
+        `#include <common>\nvarying vec4 vRgba;\nvarying vec2 vFinish;\nvarying float vMirror;\n${TEXMAP_GLSL}\n${GBUFFER_GLSL}`,
       )
       .replace("#include <normal_fragment_begin>", MIRRORED_NORMAL_BEGIN)
       .replace("void main() {", "void main() {\n\tgInfo = vec4(0.0);\n\tgAlbedo = vec4(0.0);\n\tgEnvSpec = vec4(0.0);")
@@ -359,7 +363,12 @@ gAlbedo = vec4(diffuseColor.rgb, 1.0);
   }
 }`,
       )
-      .replace("vec4 diffuseColor = vec4( diffuse, opacity );", "vec4 diffuseColor = vRgba;")
+      .replace(
+        "vec4 diffuseColor = vec4( diffuse, opacity );",
+        // (Where a print covers transparent plastic, the ink is opaque: see texmapInk.)
+        "vec4 diffuseColor = vRgba;\ndiffuseColor.rgb = texmapped(diffuseColor.rgb);\ndiffuseColor.a += texmapInk * (1.0 - diffuseColor.a);" +
+          (material.userData.ink ? "\nif (texmapInk < 0.5) discard;" : ""),
+      )
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = vFinish.y;")
       .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = vFinish.x;");
     if (realistic) {
@@ -393,6 +402,9 @@ gAlbedo = vec4(diffuseColor.rgb, 1.0);
         );
     }
   };
+  // (Parts without texmaps have no vtex: it reads 0, no image.)
+  // (three.js reads defaultAttributeValues on any material, though only ShaderMaterial declares it.)
+  (material as unknown as { defaultAttributeValues: Record<string, number[]> }).defaultAttributeValues = { vtex: [0, 0, 0] };
   const pass = material.defines?.TRANSPARENT_PASS ?? "";
   const key = `brick-${instanced ? "instanced" : "single"}-${material.transparent ? "blend" : "solid"}${realistic ? "-real" : ""}${pass}`;
   material.customProgramCacheKey = () => key;
@@ -461,6 +473,36 @@ export function createTransparentMaterial(c: ColorDef): MeshStandardMaterial {
     colour: new Vector4(c.rgb[0], c.rgb[1], c.rgb[2], c.alpha),
     finish: new Vector2(...finishOf(c)),
   });
+  return m;
+}
+
+/**
+ * The depth of a print's ink on a transparent part, drawn with the opaque
+ * parts (before any transparent face), and nothing else: where the ink
+ * covers the plastic, faces behind it fail the depth test, so the part's
+ * own walls (drawn in an order fixed per direction, not by depth: see
+ * triangleOrder.ts) can't tint the print, and anything in front still
+ * covers it. It is placed as the transparent pass places the face (the same
+ * depth bias and offset), so the print itself passes there. Only where the
+ * ink is at least half: its soft edge stays see-through.
+ */
+function inkDepth(m: MeshStandardMaterial): MeshStandardMaterial {
+  m.colorWrite = false;
+  m.userData.ink = true;
+  return m;
+}
+
+/** A print's ink depth (see inkDepth), for a transparent copy drawn as its own mesh (its colour: its depth level). */
+export function createTransparentInkMaterial(c: ColorDef): MeshStandardMaterial {
+  const m = inkDepth(new MeshStandardMaterial({ side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+  injectBrick(m, false, { colour: new Vector4(c.rgb[0], c.rgb[1], c.rgb[2], c.alpha), finish: new Vector2(...finishOf(c)) });
+  return m;
+}
+
+/** A print's ink depth (see inkDepth), for transparent copies drawn as one InstancedMesh. */
+export function createTransparentInkInstancedMaterial(): MeshStandardMaterial {
+  const m = inkDepth(new MeshStandardMaterial({ side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+  injectBrick(m, true);
   return m;
 }
 
@@ -711,7 +753,6 @@ attribute vec4 bevelD0;
 attribute vec4 bevelD1;
 attribute vec4 bevelS0;
 attribute vec4 bevelS1;
-attribute vec2 bevelA;
 varying vec4 vBevelD0;
 varying vec4 vBevelD1;
 varying vec4 vBevelS0;
@@ -730,7 +771,7 @@ vBevelD0 = bevelD0;
 vBevelD1 = bevelD1;
 vBevelS0 = bevelS0;
 vBevelS1 = bevelS1;
-vBevelA = bevelA;
+vBevelA = vfin.zw; // (packed there: see realisticShared)
 vPartPos = position;
 vPartNormal = objectNormal;
 #ifdef USE_INSTANCING
@@ -963,7 +1004,7 @@ void RE_Direct_Brick(const in IncidentLight directLight, const in vec3 geometryP
   // The sun's filter (see transparentPair): what the surface lets through of the sunlight
   // crossing it (the sun's camera is orthographic, looking down its -z), and its depth from
   // the sun. Nothing else is needed: the rest of the shader is left out.
-  gl_FragColor = vec4(plasticThrough(diffuseColor.rgb, vRgba.a, abs(normalize(normal).z)), gl_FragCoord.z);
+  gl_FragColor = vec4(plasticThrough(diffuseColor.rgb, vRgba.a, abs(normalize(normal).z)) * (1.0 - texmapInk), gl_FragCoord.z);
   return;
 #endif
 #ifdef USE_CLEARCOAT
@@ -995,15 +1036,16 @@ void RE_Direct_Brick(const in IncidentLight directLight, const in vec3 geometryP
 #if TRANSPARENT_PASS == 1
   // What it lets through: multiplies what is behind it (the reflected environment light
   // in the G-buffer too, which the composite takes back out where the sky is hidden).
-  vec3 through = plasticThrough(diffuseColor.rgb, vRgba.a, cosV);
+  // (Nothing through a print's ink: see texmapInk.)
+  vec3 through = plasticThrough(diffuseColor.rgb, vRgba.a, cosV) * (1.0 - texmapInk);
   gl_FragColor = vec4(through, 1.0 - dot(through, vec3(1.0 / 3.0)));
   // Packed, gInfo.b is the reflected environment light behind: let through too.
   gInfo = vec4(1.0, 1.0, uGPacked > 0.5 ? dot(through, vec3(0.2126, 0.7152, 0.0722)) : 1.0, 0.0);
   gAlbedo = vec4(1.0, 1.0, 1.0, 0.0);
   gEnvSpec = vec4(through, 0.0);
 #else
-  // What it adds: its reflections, and the light its haze scatters (lit as the plastic is).
-  gl_FragColor = vec4(totalSpecular + totalDiffuse * plasticHaze(cosV), 0.0);
+  // What it adds: its reflections, and the light its haze scatters (lit as the plastic is), or a print's ink.
+  gl_FragColor = vec4(totalSpecular + totalDiffuse * mix(plasticHaze(cosV), 1.0, texmapInk), 0.0);
   // A surface seen from inside the part (its winding trusted to face outwards, see bevelDecode)
   // has at least the wall it bounds between it and the eye: its light comes out through that
   // wall's other surface, which takes its share, as it does of anything behind.

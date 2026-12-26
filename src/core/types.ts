@@ -16,6 +16,19 @@ export interface ColorDef {
   material: "plastic" | "chrome" | "metal" | "pearl" | "rubber" | "other";
 }
 
+/**
+ * The sizes, in pixels, texmap images are stretched to (square), smallest
+ * first: each image the smallest its own width and height fit (the largest
+ * for any bigger), as the layer of the texture holding that size's images.
+ * (Most of the library's are 512 or less.)
+ */
+export const TEXMAP_SIZES = [512, 1024] as const;
+/** The largest of TEXMAP_SIZES. */
+export const TEXMAP_SIZE = 1024;
+
+/** The size (of TEXMAP_SIZES) an image of this width and height is stretched to. */
+export const texmapSizeFor = (width: number, height: number) => TEXMAP_SIZES.find((s) => Math.max(width, height) <= s) ?? TEXMAP_SIZE;
+
 /** Shaded triangles (indexed, welded, smoothed) for one detail level. */
 export interface MeshData {
   positions: Float32Array;
@@ -46,6 +59,15 @@ export interface MeshData {
   bevel: Float32Array;
   /** indices[0, solidIndexCount) are solid; the rest are fixed-transparent ("glass"). */
   solidIndexCount: number;
+  /**
+   * Texmaps (LDraw's !TEXMAP), only for a mesh with any: per vertex (u, v,
+   * image), u and v across the image from its top-left (0 to 1 over it; outside
+   * it, the image doesn't cover the vertex), image its index + 1 (negative
+   * for an image that goes all the way round and repeats across u), or 0 for
+   * an untextured vertex. The worker's index is PartsResult.images'; GeometryClient
+   * turns it into the texture's layer (see render/texmaps.ts).
+   */
+  texcoords?: Float32Array;
 }
 
 /**
@@ -65,6 +87,13 @@ export interface PartGeometryData extends LodData {
 
   /** triangles before welding/degenerate removal */
   sourceTriangles: number;
+  /**
+   * The part whose shape this is, if another's: a copy with a model's
+   * texmap laid on it (see withTexmap) is that part's shape, printed. What
+   * goes by shape alone (the brick-grid volume's cells, baked occlusion) is
+   * made once for both.
+   */
+  shapeOf?: string;
   /** Studs of this part, drawn as instances of the worker's stud kinds (PartsResult.studKinds) (not in the mesh above). */
   studs: PartStuds;
   /**
@@ -133,6 +162,8 @@ export interface PartsRequest {
   names: string[];
   /** Parts embedded in the document (MPD files with geometry), by normalised name. Override the library. */
   embedded: { name: string; text: string }[];
+  /** Images embedded in the document (0 !DATA, base64), by normalised name: texmaps find them before the library's. */
+  images?: { name: string; data: string }[];
 }
 
 export interface PartsResult {
@@ -143,16 +174,33 @@ export interface PartsResult {
    * PartStuds.kind refers to; it is stable for the life of the worker.
    */
   studKinds: { kind: number; data: PartGeometryData }[];
+  /**
+   * Every texmap image the worker has met, by the index MeshData.texcoords
+   * refers to (stable for the life of the worker). `name` is a key: "lib:"
+   * and the library's name, or "data:" and a hash of an embedded image's
+   * content (so two documents' images of the same name are kept apart).
+   * Each one's `data` comes
+   * once, in the first result after it is met: the image as RGBA bytes
+   * (premultiplied by alpha), `size` square (one of TEXMAP_SIZES, stretched to
+   * it: texmaps cover their image 0 to 1 whatever its shape), or null if it
+   * couldn't be found or read. `size` is given every time once it is known.
+   */
+  images: { name: string; size?: number; data?: Uint8Array | null }[];
   /** Files that couldn't be found (requested parts or their subfiles). */
   missing: string[];
   filesLoaded: number;
   timings: { fetchParse: number; geometry: number };
 }
 
-export type WorkerRequest = { type: "colors"; id: number } | { type: "parts"; id: number; request: PartsRequest };
+export type WorkerRequest =
+  | { type: "colors"; id: number }
+  | { type: "parts"; id: number; request: PartsRequest }
+  /** Images again, by name (as PartsResult.images names them): one whose layer was freed, needed again. */
+  | { type: "images"; id: number; names: string[] };
 
 export type WorkerResponse =
   | { type: "progress"; id: number; message: string }
   | { type: "colors"; id: number; colors: ColorDef[] }
   | { type: "parts"; id: number; result: PartsResult }
+  | { type: "images"; id: number; images: PartsResult["images"] }
   | { type: "error"; id: number; message: string };

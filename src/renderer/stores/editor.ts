@@ -74,6 +74,16 @@ export const START_TAB = "start";
 
 /** The recent files' pictures: from the main 3D view, at twice the size the Start page shows them. */
 const MAIN_VIEW = "viewport";
+
+/** RGBA pixels, rows from the top, as a PNG. */
+async function encodePng(data: Uint8Array, width: number, height: number): Promise<Uint8Array> {
+  const canvas = new OffscreenCanvas(width, height);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("The image couldn't be encoded.");
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(data), width, height), 0, 0);
+  const blob = await canvas.convertToBlob({ type: "image/png" });
+  return new Uint8Array(await blob.arrayBuffer());
+}
 const THUMBNAIL_WIDTH = 192;
 const THUMBNAIL_HEIGHT = 144;
 /** How long after a document opens its picture is taken (its views have been laid out by then). */
@@ -657,7 +667,6 @@ export const useEditorStore = defineStore("editor", () => {
       const n = studio.customParts.length;
       notes.push(`${n} custom part${n === 1 ? " is" : "s are"} embedded in the document`);
     }
-    if (studio.textured) notes.push("Studio textures (decorations) aren't drawn");
     if (notes.length) notice.value = `Opened ${file.name} from Studio. ${notes.join("; ")}.`;
   }
 
@@ -791,7 +800,8 @@ export const useEditorStore = defineStore("editor", () => {
       const glb = await exportGlb(source, base);
       return host.exportFile(`${base}.glb`, glb, { name: "glTF Binary", extensions: ["glb"] });
     }
-    const { obj, mtl } = exportObj(source, `${NAME_TOKEN}.mtl`);
+    const suffix = (n: number) => `-print-${n}`;
+    const { obj, mtl, images } = exportObj(source, `${NAME_TOKEN}.mtl`, (n) => `${NAME_TOKEN}${suffix(n)}.png`);
     // One byte array: a large model's OBJ can be longer than a string may be.
     const encoder = new TextEncoder();
     const parts = obj.map((s) => encoder.encode(s));
@@ -801,7 +811,11 @@ export const useEditorStore = defineStore("editor", () => {
       bytes.set(p, at);
       at += p.length;
     }
-    return host.exportFile(`${base}.obj`, bytes, { name: "Wavefront OBJ", extensions: ["obj"] }, [{ extension: "mtl", data: mtl }]);
+    const pngs = await Promise.all(images.map((im) => encodePng(im.data, im.width, im.height)));
+    return host.exportFile(`${base}.obj`, bytes, { name: "Wavefront OBJ", extensions: ["obj"] }, [
+      { extension: "mtl", data: mtl },
+      ...pngs.map((data, i) => ({ extension: "png", suffix: suffix(i + 1), data })),
+    ]);
   }
 
   /** Exports the document in front as a Studio .io file, with a thumbnail of its active view. */

@@ -88,6 +88,8 @@ export class FakeViewer {
   hasGeometry(part: string) {
     return this.geometry.has(part);
   }
+  /** (Geometry is never dropped here: see Viewer.setWanted.) */
+  setWanted() {}
   addGeometry(parts: PartGeometryData[]) {
     for (const p of parts) this.geometry.add(p.name);
   }
@@ -190,6 +192,7 @@ export class GeometryClient {
     return {
       parts: r.names.filter((n) => n !== "missing.dat").map((name) => ({ name }) as PartGeometryData),
       studKinds: [],
+      images: [],
       missing: r.names.filter((n) => n === "missing.dat"),
       filesLoaded: 0,
       timings: { fetchParse: 0, geometry: 0 },

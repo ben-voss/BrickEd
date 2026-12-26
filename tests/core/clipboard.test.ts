@@ -95,6 +95,36 @@ describe("pasting submodels", () => {
     expect(writeDocument(b)).toBe("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n");
   });
 
+  it("with the images its texmaps use: they arrive too, and an image of that name the document has is kept", () => {
+    const a = parseDocument(
+      [
+        "0 FILE main.ldr",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 printed.dat",
+        "0 FILE printed.dat",
+        "0 !LDRAW_ORG Unofficial_Part",
+        "0 !TEXMAP START PLANAR 0 0 0 10 0 0 0 0 10 pic.png",
+        "0 !: 4 16 0 0 0 10 0 0 10 0 10 0 0 10",
+        "0 !TEXMAP END",
+        "0 FILE unused.png",
+        "0 !DATA START",
+        "0 !:QUFBQQ==",
+        "0 !DATA END",
+        "0 !DATA pic.png",
+        "0 !: QkJCQg==",
+        "",
+      ].join("\n"),
+      "main.ldr",
+    );
+    const text = clipboardText(a, refsOf(mainFile(a)), "doc-a");
+    const content = readClipboard(text);
+    expect(content.files.map((f) => f.key)).toEqual(["printed.dat", "pic.png"]);
+    const b = parseDocument("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n", "other.ldr");
+    expect(planPaste(b, content, "doc-b").files.map((f) => f.key)).toEqual(["printed.dat", "pic.png"]);
+    // A document with its own pic.png keeps it (the texmap names it; nothing to rename).
+    const c = parseDocument(["0 FILE c.ldr", "0 !DATA pic.png", "0 !: Q0NDQw==", ""].join("\n"), "c.ldr");
+    expect(planPaste(c, content, "doc-c").files.map((f) => f.key)).toEqual(["printed.dat"]);
+  });
+
   it("back into the same document: its own files are used, edits since copying included", () => {
     const { doc, car } = setup();
     const text = clipboardText(doc, [car], "doc-a");

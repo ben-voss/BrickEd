@@ -1,0 +1,28 @@
+0 Printed Parts from the Library
+0 Name: texmaps-library.ldr
+0 Author: BrickEd
+0 !LICENSE Licensed under the MIT License
+0 // Copyright (c) 2021-2026 Ben Voß
+0 // Licensed under the MIT License. See LICENCE in the project root.
+0 // SPDX-License-Identifier: MIT
+0 // Parts printed with LDraw texmaps whose images are in the library's parts/textures/.
+1 71 0 0 0 1 0 0 0 1 0 0 0 1 91405.dat
+1 25 -120 -72 -70 1 0 0 0 1 0 0 0 1 973p5a.dat
+1 25 -135.552 -63 -70 0.985 -0.17 0 0.17 0.985 0 0 0 1 3818.dat
+1 25 -104.44800000000001 -63 -70 0.985 0.17 0 -0.17 0.985 0 0 0 1 3819.dat
+1 14 -143.6 -46.9 -80 1 0 0 0 0.735 0.678 0 -0.678 0.735 3820.dat
+1 14 -96.4 -46.9 -80 1 0 0 0 0.735 0.678 0 -0.678 0.735 3820.dat
+1 25 -120 -40 -70 1 0 0 0 1 0 0 0 1 3815c01.dat
+1 14 -120 -96 -70 1 0 0 0 1 0 0 0 1 3626cpx0.dat
+1 4 -40 -24 -80 1 0 0 0 1 0 0 0 1 3001.dat
+1 15 -40 -32 -80 1 0 0 0 1 0 0 0 1 87079pxf.dat
+1 15 100 -8 -100 1 0 0 0 1 0 0 0 1 10202.dat
+1 15 100 -8 -100 1 0 0 0 1 0 0 0 1 004589a.dat
+1 1 -80 -24 80 1 0 0 0 1 0 0 0 1 3941.dat
+1 15 -80 -24 80 1 0 0 0 1 0 0 0 1 61287p01.dat
+1 15 -80 -24 80 -1 0 0 0 1 0 0 0 -1 61287p02.dat
+1 15 20 -16 80 1 0 0 0 1 0 0 0 1 3960p0b.dat
+1 14 100 -24 60 1 0 0 0 1 0 0 0 1 3941.dat
+1 15 100 -32 60 1 0 0 0 1 0 0 0 1 4150psc.dat
+1 4 110 -24 110 1 0 0 0 1 0 0 0 1 3062b.dat
+1 14 110 -48 110 1 0 0 0 1 0 0 0 1 3626cpx3.dat

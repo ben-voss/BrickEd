@@ -30,6 +30,11 @@ export interface PartRef {
   file: string;
   /** Original line, or null once edited (then it is formatted on save). */
   raw: string | null;
+  /**
+   * Written after `0 !:` (inside a texmap: geometry only programs that draw
+   * texmaps draw, as we do). It stays so when edited.
+   */
+  texmapOnly?: true;
 }
 
 export interface RawLine {
@@ -121,6 +126,28 @@ export function isEmbeddedPart(file: ModelFile): boolean {
     if (/^[2-5]\s/.test(t)) geometry = true;
   }
   return geometry;
+}
+
+/**
+ * Whether a file of the document is embedded data, not LDraw: an MPD's
+ * `0 !DATA <name>` block, its content base64 on the `0 !:` lines that follow
+ * (LDraw's embedded data extension; a texmap's image, say). It is kept as
+ * written, and is neither a submodel nor a part. Older files write the same
+ * block as `0 FILE <name>` with `0 !DATA START` first and `0 !DATA END` last.
+ */
+export function isDataFile(file: ModelFile): boolean {
+  if (file.header === null) return false;
+  if (/^\s*0\s+!DATA\s/i.test(file.header)) return true;
+  const first = file.lines.find((l) => l.kind !== "raw" || l.text.trim() !== "");
+  return first?.kind === "raw" && /^\s*0\s+!DATA\s+START\s*$/i.test(first.text);
+}
+
+/** The document's embedded images (see isDataFile): each by its normalised name, base64. */
+export function embeddedImages(doc: LdrDocument): { name: string; data: string }[] {
+  return doc.files.filter(isDataFile).map((f) => ({
+    name: f.key,
+    data: f.lines.map((l) => (l.kind === "raw" ? (/^\s*0\s+!:\s*(\S*)/.exec(l.text)?.[1] ?? "") : "")).join(""),
+  }));
 }
 
 /** Whether each file is a flexible part's path, by its lines (a file's kind never changes while its lines stay). */

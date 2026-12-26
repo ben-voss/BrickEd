@@ -74,7 +74,8 @@ describe("Studio .io", () => {
       return new Set(names.filter((n) => n !== "s/3005s01.dat")); // pretend the library lacks this one
     };
     const io = await readStudio(new Uint8Array(fs.readFileSync(SAMPLE)), "studio_texmaps1.ldr", has);
-    expect(io.textured).toBe(true);
+    // (Its custom parts' textures come with them: Studio's PE_TEX_INFO lines, drawn as texmaps.)
+    expect(io.text).toMatch(/^0 PE_TEX_INFO /m);
     const doc = parseDocument(io.text, "studio_texmaps1.ldr");
     const main = doc.files[0];
     expect(main.name).toBe("studio_texmaps1.ldr");

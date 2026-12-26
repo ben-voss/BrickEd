@@ -12,6 +12,25 @@ and [links](https://example.com) in them.
 
 ## Unreleased
 
+### Printed parts
+
+- Parts printed with LDraw texmaps show their prints: minifig faces and torsos, printed tiles, stickers and the rest,
+  in the 3D view and the part preview.
+- Images embedded in a model (`0 !DATA`, or the older `0 FILE` then `0 !DATA START`) are drawn on the model's own
+  printed parts, and saved with it as they were.
+- Texmaps written in a model or submodel are drawn on the parts placed under them.
+- Studio files' custom parts show their textures, each on the lines its `PE_TEX_PATH` picks.
+- A printed part whose image is missing shows the plain version its file gives for that (`FALLBACK`).
+- Prints on transparent parts are opaque ink, not tinted glass.
+- glTF and OBJ export carry the prints (OBJ's as PNG images beside it).
+- Copying printed parts copies the images the model carries for them.
+- Prints' images are freed once nothing shows them, and small images take a quarter of the memory.
+- Moving parts under a model's texmap is several times faster: 64 at once take 10 to 25 ms.
+
+### Export
+
+- glTF and OBJ export keep the faces of older parts, whose sides aren't known, visible from both sides, as the app draws them.
+
 ### Building
 
 - A part goes under another as well as on top: pointed at a part's underside from below, a new, pasted or dragged
@@ -19,6 +38,8 @@ and [links](https://example.com) in them.
 
 ### Faster drawing
 
+- The library files kept for building parts are let go, least used first, past about 80 MB: browsing many parts no longer
+  grows memory without end.
 - A view being turned, or with parts being dragged in it, is drawn with fewer pixels, and sharp again as soon as it
   stops. This makes each frame about four times quicker while it moves.
 - With one view in the window, it is drawn without copying its picture.
