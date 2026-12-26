@@ -25,7 +25,8 @@ const colour = defineModel<number | null>({ required: true });
 const library = useLibraryStore();
 const store = useEditorStore();
 const root = ref<HTMLElement>();
-const open = usePopover(root);
+const popover = ref<HTMLElement>();
+const open = usePopover(root, popover);
 
 const available = computed(() => !!library.partData);
 const chosen = computed(() => (colour.value === null ? undefined : library.colorOf(colour.value)));
@@ -72,7 +73,7 @@ function choose(code: number | null) {
       <span v-if="colour !== null" class="swatch" :style="{ background: cssColor(chosen) }" />
       <Palette v-else :size="14" />
     </button>
-    <div v-if="open" class="popover" role="dialog" aria-label="Filter by colour">
+    <div v-if="open" ref="popover" class="popover" role="dialog" aria-label="Filter by colour">
       <div class="head">
         <span class="muted">Parts made in</span>
         <button class="link" :disabled="colour === null" @click="choose(null)">Any colour</button>
@@ -134,7 +135,7 @@ function choose(code: number | null) {
   z-index: 50;
   display: grid;
   gap: 6px;
-  width: 232px;
+  width: min(232px, calc(100vw - 8px));
   padding: 8px;
   border: 1px solid var(--border);
   border-radius: 6px;

@@ -30,7 +30,7 @@ and [links](https://example.com) in them.
 ### Parts panel
 
 - Parts can be filtered by a colour they were made in, from Rebrickable's data: the palette button beside the search
-  lists the colours by finish, with how many parts each has. **Any colour** clears the filter.
+  lists the colours by finish, with how many parts each has. The parts are drawn in that colour. **Any colour** clears the filter.
 - Grid, list and text views are chosen from one button beside the search.
 
 ### Export

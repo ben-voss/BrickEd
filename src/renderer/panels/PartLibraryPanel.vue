@@ -17,7 +17,6 @@ import PartThumb from "../components/PartThumb.vue";
 import CategorySelect, { type CategoryOption } from "../components/CategorySelect.vue";
 import PartsViewMenu from "../components/PartsViewMenu.vue";
 import PartColourFilter from "../components/PartColourFilter.vue";
-import { colorName, cssColor } from "../colors";
 import { ArchiveX, ArrowRightLeft, ShieldAlert } from "lucide-vue-next";
 import { stableComputed } from "../stable";
 
@@ -28,7 +27,7 @@ import { stableComputed } from "../stable";
  * in the part preview. Parts are shown as
  * a grid of pictures, a list with pictures, or text only; pictures are in the
  * current colour. With Rebrickable's data, the list can be narrowed to the
- * parts made in one colour.
+ * parts made in one colour, and the pictures are then in that colour.
  */
 const library = useLibraryStore();
 const store = useEditorStore();
@@ -292,12 +291,6 @@ function addToView(p: PartInfo) {
         <PartColourFilter v-model="colourFilter" />
         <PartsViewMenu v-model="view" />
       </div>
-      <p v-if="madeIn" class="filtered">
-        Made in <span class="swatch" :style="{ background: cssColor(library.colorOf(colourFilter!)) }" />
-        {{ colorName(library.colorOf(colourFilter!), colourFilter!) }}: {{ results.length.toLocaleString("en") }}
-        {{ results.length === 1 ? "part" : "parts" }}
-        <button class="link" @click="colourFilter = null">Any colour</button>
-      </p>
     </div>
     <p v-if="library.error" class="muted">{{ library.error }} <button class="link" @click="openSettings">Settings…</button></p>
     <p v-else-if="!library.loaded" class="muted">Loading the part index…</p>
@@ -315,7 +308,7 @@ function addToView(p: PartInfo) {
         @dblclick="addToView(p)"
         @contextmenu="partMenu(p, $event)"
       >
-        <PartThumb v-if="view !== 'text'" :file="fileOf(p)" :colour="store.currentColor" />
+        <PartThumb v-if="view !== 'text'" :file="fileOf(p)" :colour="colourFilter ?? store.currentColor" />
         <span class="num">{{ p.f }}</span>
         <span v-if="view !== 'grid'" class="desc">{{ p.d }}</span>
       </li>
@@ -344,17 +337,6 @@ function addToView(p: PartInfo) {
 .row input {
   flex: 1;
   width: 0; /* shrink to the space left, not the input's natural width */
-}
-.filtered {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-.filtered .link {
-  margin-left: auto;
 }
 .toggle.on {
   background: var(--accent-dim);

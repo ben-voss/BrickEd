@@ -25,7 +25,8 @@ const VIEWS = [
 const current = computed(() => VIEWS.find((v) => v.value === view.value) ?? VIEWS[0]);
 
 const root = ref<HTMLElement>();
-const open = usePopover(root);
+const popover = ref<HTMLElement>();
+const open = usePopover(root, popover);
 
 function choose(v: PartsView) {
   view.value = v;
@@ -46,7 +47,7 @@ function choose(v: PartsView) {
       <component :is="current.icon" :size="14" />
       <ChevronDown :size="11" class="chevron" />
     </button>
-    <div v-if="open" class="popover segmented" role="radiogroup" aria-label="How parts are shown">
+    <div v-if="open" ref="popover" class="popover segmented" role="radiogroup" aria-label="How parts are shown">
       <button
         v-for="v in VIEWS"
         :key="v.value"
