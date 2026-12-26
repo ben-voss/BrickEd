@@ -72,6 +72,38 @@ for (const style of ["editor", "realistic"] as const)
     expect(printed).toBeGreaterThan(2000);
   });
 
+test("a print on transparent plastic is opaque ink in the editor style too: the part's own walls don't tint it", async ({ page }) => {
+  // The same printed tile in white, clear and trans-red, seen from above: its black is black on all three. (The
+  // tile's walls under the print, drawn after it, used to wash it out: about half as much of it was dark.)
+  await openModel(page, "pyramid4", "editor");
+  const tile = (colour: number) => ["0 FILE main.ldr", `1 ${colour} 0 0 0 1 0 0 0 1 0 0 0 1 87079pxf.dat`, "0 NOFILE", ""].join("\n");
+  const view = page.locator(".viewport-host").filter({ visible: true });
+  /** Pixels darker than 100: the print's black. */
+  const dark = async () => {
+    const png = await view.screenshot();
+    return page.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const c = new OffscreenCanvas(img.width, img.height);
+      const g = c.getContext("2d")!;
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, img.width, img.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (Math.max(d[i], d[i + 1], d[i + 2]) < 100) n++;
+      return n;
+    }, png.toString("base64"));
+  };
+  const counts: number[] = [];
+  for (const c of [15, 47, 36]) {
+    await show(page, "", `t${c}.ldr`, tile(c));
+    counts.push(await dark());
+  }
+  expect(counts[0]).toBeGreaterThan(10_000);
+  expect(counts[1] / counts[0]).toBeGreaterThan(0.8);
+  expect(counts[2] / counts[0]).toBeGreaterThan(0.8);
+});
+
 test("a texmap in a submodel lays its image on the parts there, its image given the older way", async ({ page }) => {
   await openModel(page, "pyramid4", "editor");
   // A yellow image, given as `0 FILE` then `0 !DATA START`, its base64 straight after "!:".

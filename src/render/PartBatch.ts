@@ -126,10 +126,10 @@ export interface BatchContext {
   /** Per-copy colour variation of opaque parts, 0 = exact colours (realistic renderer only). */
   readonly colorVariation: number;
   opaqueMaterial: Material;
-  /** for transparent copies drawn as individual meshes */
-  transparentMaterial(color: ColorDef): Material | Material[];
-  /** for transparent copies drawn as one sorted InstancedMesh */
-  transparentInstancedMaterial: Material | Material[];
+  /** for transparent copies drawn as individual meshes (`printed`: the part has texmaps) */
+  transparentMaterial(color: ColorDef, printed?: boolean): Material | Material[];
+  /** for transparent copies drawn as one sorted InstancedMesh (`printed`: the part has texmaps) */
+  transparentInstancedMaterial(printed?: boolean): Material | Material[];
   lineMaterial: Material;
   condMaterial: Material;
 }
@@ -400,7 +400,7 @@ class TransparentLayer {
         g.setAttribute("ifin", ifin);
         g.userData.order = new TriangleOrder(g);
       });
-      const m = new InstancedMesh(this.withColours.get(ctx.realistic), ctx.transparentInstancedMaterial, expectedCopies);
+      const m = new InstancedMesh(this.withColours.get(ctx.realistic), ctx.transparentInstancedMaterial(this.printed), expectedCopies);
       m.instanceMatrix.setUsage(DynamicDrawUsage);
       m.userData.batch = batch;
       // The copies' triangles in the order for the nearest copy (the last, back to front),
@@ -429,7 +429,7 @@ class TransparentLayer {
   applyStyle() {
     if (this.instanced) {
       this.instanced.geometry = this.withColours!.get(this.ctx.realistic);
-      this.instanced.material = this.ctx.transparentInstancedMaterial;
+      this.instanced.material = this.ctx.transparentInstancedMaterial(this.printed);
     }
     for (const m of this.meshes) {
       m.geometry = this.geometry;
@@ -441,7 +441,12 @@ class TransparentLayer {
   private materialFor(p: Placement): Material | Material[] {
     const c = this.ctx.colorOf(p.color);
     const def = this.ctx.isGhost(p.key ?? p.owner) ? ghostDef(c) : c;
-    return this.ctx.transparentMaterial(levelDef(def, this.ctx.depthLevel(p.key ?? p.owner)));
+    return this.ctx.transparentMaterial(levelDef(def, this.ctx.depthLevel(p.key ?? p.owner)), this.printed);
+  }
+
+  /** Whether the part has texmaps (see inkDepth in materials.ts). */
+  private get printed(): boolean {
+    return !!this.plain.source.get(false).vtex;
   }
 
   /** Rewrites colours (which copies are ghosted changed). */

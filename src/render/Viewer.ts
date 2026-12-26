@@ -55,6 +55,8 @@ import {
   setBending,
   createRealisticTransparentInstancedMaterial,
   createRealisticTransparentMaterial,
+  createTransparentInkInstancedMaterial,
+  createTransparentInkMaterial,
   createTransparentInstancedMaterial,
   createTransparentMaterial,
   gbufferUniforms,
@@ -415,9 +417,12 @@ export class Viewer {
   private readonly lineMaterial = createLineMaterial();
   private readonly condMaterial = createConditionalLineMaterial();
   private readonly transparentInstancedMaterial = createTransparentInstancedMaterial();
+  /** For printed transparent parts in the editor style: the ink's depth first (see inkDepth), then the plastic. */
+  private readonly printedTransparentInstanced = [createTransparentInkInstancedMaterial(), this.transparentInstancedMaterial];
   private readonly toView = new Matrix4();
   /** Transparent materials by colour code and alpha (which carries a depth level, see PartBatch's levelDef). */
   private readonly transparentMaterials = new Map<string, Material>();
+  private readonly printedTransparent = new Map<string, Material[]>();
   private readonly realisticOpaque = createRealisticOpaqueMaterial();
   private readonly realisticTransparentInstanced = createRealisticTransparentInstancedMaterial();
   private readonly realisticTransparent = new Map<string, Material[]>();
@@ -455,10 +460,13 @@ export class Viewer {
       get opaqueMaterial() {
         return v.style === "realistic" ? v.realisticOpaque : v.opaqueMaterial;
       },
-      transparentMaterial: (c: ColorDef) => v.transparentMaterial(c),
-      get transparentInstancedMaterial() {
-        return v.style === "realistic" ? v.realisticTransparentInstanced : v.transparentInstancedMaterial;
-      },
+      transparentMaterial: (c: ColorDef, printed?: boolean) => v.transparentMaterial(c, printed),
+      transparentInstancedMaterial: (printed?: boolean) =>
+        v.style === "realistic"
+          ? v.realisticTransparentInstanced
+          : printed
+            ? v.printedTransparentInstanced
+            : v.transparentInstancedMaterial,
       lineMaterial: v.lineMaterial,
       condMaterial: v.condMaterial,
     };
@@ -1530,11 +1538,17 @@ export class Viewer {
     return resolveColor(this.colors, code);
   }
 
-  private transparentMaterial(c: ColorDef): Material | Material[] {
+  private transparentMaterial(c: ColorDef, printed = false): Material | Material[] {
     const key = `${c.code}@${c.alpha}`;
     if (this.style === "realistic") {
       let pair = this.realisticTransparent.get(key);
       if (!pair) this.realisticTransparent.set(key, (pair = createRealisticTransparentMaterial(c)));
+      return pair;
+    }
+    if (printed) {
+      // (The ink's depth first, then the plastic: see inkDepth. The geometry's groups give each a pass.)
+      let pair = this.printedTransparent.get(key);
+      if (!pair) this.printedTransparent.set(key, (pair = [createTransparentInkMaterial(c), this.transparentMaterial(c) as Material]));
       return pair;
     }
     let m = this.transparentMaterials.get(key);

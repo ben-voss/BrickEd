@@ -312,7 +312,7 @@ if (iRgba.a > 1.5) {
         `#include <project_vertex>
 {
   // Nearer the camera, for faces that share a plane with others (see DEPTH_BIAS).
-  float bias = levelBias(level)${material.transparent ? ` + ${DEPTH_BIAS.transparent.toFixed(1)}` : ""};
+  float bias = levelBias(level)${material.transparent || material.userData.ink ? ` + ${DEPTH_BIAS.transparent.toFixed(1)}` : ""};
   if (bias > 0.0) {
     vec3 toEye = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(-mvPosition.xyz);
     float facing = max(abs(dot(normalize(transformedNormal), toEye)), ${MIN_FACING.toFixed(2)});
@@ -366,7 +366,8 @@ gAlbedo = vec4(diffuseColor.rgb, 1.0);
       .replace(
         "vec4 diffuseColor = vec4( diffuse, opacity );",
         // (Where a print covers transparent plastic, the ink is opaque: see texmapInk.)
-        "vec4 diffuseColor = vRgba;\ndiffuseColor.rgb = texmapped(diffuseColor.rgb);\ndiffuseColor.a += texmapInk * (1.0 - diffuseColor.a);",
+        "vec4 diffuseColor = vRgba;\ndiffuseColor.rgb = texmapped(diffuseColor.rgb);\ndiffuseColor.a += texmapInk * (1.0 - diffuseColor.a);" +
+          (material.userData.ink ? "\nif (texmapInk < 0.5) discard;" : ""),
       )
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = vFinish.y;")
       .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = vFinish.x;");
@@ -472,6 +473,36 @@ export function createTransparentMaterial(c: ColorDef): MeshStandardMaterial {
     colour: new Vector4(c.rgb[0], c.rgb[1], c.rgb[2], c.alpha),
     finish: new Vector2(...finishOf(c)),
   });
+  return m;
+}
+
+/**
+ * The depth of a print's ink on a transparent part, drawn with the opaque
+ * parts (before any transparent face), and nothing else: where the ink
+ * covers the plastic, faces behind it fail the depth test, so the part's
+ * own walls (drawn in an order fixed per direction, not by depth: see
+ * triangleOrder.ts) can't tint the print, and anything in front still
+ * covers it. It is placed as the transparent pass places the face (the same
+ * depth bias and offset), so the print itself passes there. Only where the
+ * ink is at least half: its soft edge stays see-through.
+ */
+function inkDepth(m: MeshStandardMaterial): MeshStandardMaterial {
+  m.colorWrite = false;
+  m.userData.ink = true;
+  return m;
+}
+
+/** A print's ink depth (see inkDepth), for a transparent copy drawn as its own mesh (its colour: its depth level). */
+export function createTransparentInkMaterial(c: ColorDef): MeshStandardMaterial {
+  const m = inkDepth(new MeshStandardMaterial({ side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+  injectBrick(m, false, { colour: new Vector4(c.rgb[0], c.rgb[1], c.rgb[2], c.alpha), finish: new Vector2(...finishOf(c)) });
+  return m;
+}
+
+/** A print's ink depth (see inkDepth), for transparent copies drawn as one InstancedMesh. */
+export function createTransparentInkInstancedMaterial(): MeshStandardMaterial {
+  const m = inkDepth(new MeshStandardMaterial({ side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+  injectBrick(m, true);
   return m;
 }
 
