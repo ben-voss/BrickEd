@@ -26,6 +26,10 @@ and [links](https://example.com) in them.
 - Copying printed parts copies the images the model carries for them.
 - Prints' images are freed once nothing shows them, and small images take a quarter of the memory.
 
+### Export
+
+- glTF and OBJ export keep the faces of older parts, whose sides aren't known, visible from both sides, as the app draws them.
+
 ### Building
 
 - A part goes under another as well as on top: pointed at a part's underside from below, a new, pasted or dragged

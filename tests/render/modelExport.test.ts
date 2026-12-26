@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import { Box3, type Mesh, type MeshStandardMaterial } from "three";
+import { Box3, DoubleSide, type Mesh, type MeshStandardMaterial } from "three";
 import { bakeTexmap, exportObj, exportScene, METRES_PER_LDU, type ExportSource } from "@render/modelExport";
-import type { PartModel } from "@render/parts/PartModels";
-import { TEXMAP_SIZE, type ColorDef } from "@core/types";
+import { assemblePart, type PartModel } from "@render/parts/PartModels";
+import { TEXMAP_SIZE, type ColorDef, type PartGeometryData } from "@core/types";
 import { baseName, fillName, NAME_TOKEN } from "@shared/exportName";
 
 /** Two triangles: one in the copy's colour, one fixed white. */
@@ -215,6 +215,42 @@ describe("3D export", () => {
     expect(faces).toHaveLength(4);
     for (const f of faces.slice(1, 3)) expect(f).toMatch(/^f \d+\/\d+\/1 \d+\/\d+\/1 \d+\/\d+\/1$/);
     expect(faces[3]).toBe("f 7//1 5//1 8//1");
+  });
+
+  it("knows which triangles may face either way, from the worker's bevel codes (+ 4: BFC-certified)", () => {
+    const m = model();
+    const bevel = new Float32Array(2 * 49);
+    bevel[0] = 4.5; // the first's winding known; the second's not
+    bevel[49] = 0.5;
+    const part = {
+      name: "test.dat",
+      positions: m.positions,
+      normals: m.normals,
+      colors: m.colours,
+      indices: m.indices,
+      solidIndexCount: 6,
+      bevel,
+      studs: { kind: [], matrix: new Float32Array(), color: [] },
+      linePositions: new Float32Array(),
+      lineColors: new Float32Array(),
+      condPositions: new Float32Array(),
+      condControl1: new Float32Array(),
+      condControl2: new Float32Array(),
+      condColors: new Float32Array(),
+    } as unknown as PartGeometryData;
+    expect([...assemblePart(part, [], () => undefined).twoSided!]).toEqual([0, 1]);
+    bevel[49] = -5; // (a concave edge's code is negative)
+    expect(assemblePart(part, [], () => undefined).twoSided).toBeUndefined();
+  });
+
+  it("writes the backs of faces that may face either way: OBJ with a second face turned round, glTF two-sided", () => {
+    const m = { ...model(), twoSided: new Uint8Array([0, 1]) };
+    const src: ExportSource = { ...source([{ part: "3001.dat", color: 4, m: [...I, 0, 0, 0] }]), model: () => m };
+    const lines = exportObj(src, "m.mtl").obj.join("").split("\n");
+    expect(lines.filter((l) => l.startsWith("vn "))).toEqual(["vn 0 0 -1", "vn 0 0 1"]);
+    expect(lines.filter((l) => l.startsWith("f "))).toEqual(["f 1//1 2//1 3//1", "f 4//1 5//1 6//1", "f 4//2 6//2 5//2"]);
+    const mesh = exportScene(src, "m").children[0] as Mesh;
+    for (const mat of [mesh.material].flat()) expect(mat.side).toBe(DoubleSide);
   });
 
   it("refuses an OBJ too big to write", () => {

@@ -7,6 +7,7 @@ import {
   BufferGeometry,
   ClampToEdgeWrapping,
   DataTexture,
+  DoubleSide,
   Group,
   LinearFilter,
   LinearMipmapLinearFilter,
@@ -81,6 +82,8 @@ export const ldrawToExport = () =>
 interface ColourGroups {
   /** Triangle indices, regrouped so each colour's triangles are contiguous. */
   indices: Uint32Array;
+  /** Per regrouped triangle, 1 if it may face either way (see PartModel.twoSided). */
+  twoSided: Uint8Array;
   groups: { start: number; count: number; colour: [number, number, number, number] | null; layer: number }[];
 }
 
@@ -100,23 +103,26 @@ function colourGroups(model: PartModel, images = false): ColourGroups {
     g.tris.push(t);
   }
   const indices = new Uint32Array(ix.length);
+  const twoSided = new Uint8Array(ix.length / 3);
   const groups: ColourGroups["groups"] = [];
   let o = 0;
   for (const g of byKey.values()) {
     const start = o;
     for (const t of g.tris) {
+      if (model.twoSided?.[t / 3]) twoSided[o / 3] = 1;
       indices[o++] = ix[t];
       indices[o++] = ix[t + 1];
       indices[o++] = ix[t + 2];
     }
     groups.push({ start, count: o - start, colour: g.colour, layer: g.layer });
   }
-  return { indices, groups };
+  return { indices, twoSided, groups };
 }
 
 /** An LDraw colour as a PBR material (linear colour, finish, transparency). */
 function colourMaterial(name: string, rgb: readonly number[], alpha: number, finish: [number, number]): MeshStandardMaterial {
-  const m = new MeshStandardMaterial({ name, metalness: finish[0], roughness: finish[1] });
+  // Two-sided, as drawn: not every part's winding is known (BFC), so some faces face inwards.
+  const m = new MeshStandardMaterial({ name, metalness: finish[0], roughness: finish[1], side: DoubleSide });
   m.color.setRGB(rgb[0], rgb[1], rgb[2]); // linear, as glTF wants
   if (alpha < 1) {
     m.transparent = true;
@@ -332,8 +338,14 @@ interface CutCorner {
  * vertex indices, those past the model's own vertices being `extra`'s.
  */
 interface PrintCut {
-  inside: number[][];
-  outside: number[][];
+  inside: CutPiece[];
+  outside: CutPiece[];
+}
+
+/** A piece of a cut triangle: its corners, and whether the triangle may face either way. */
+interface CutPiece {
+  corners: number[];
+  twoSided: boolean;
 }
 
 /**
@@ -369,6 +381,7 @@ function cutAtImages(model: PartModel, cg: ColourGroups): { cuts: (PrintCut | nu
       );
     const cut: PrintCut = { inside: [], outside: [] };
     for (let t = gr.start; t < gr.start + gr.count; t += 3) {
+      const twoSided = cg.twoSided[t / 3] === 1;
       let poly = [cg.indices[t], cg.indices[t + 1], cg.indices[t + 2]];
       for (const f of planes) {
         const fs = poly.map((i) => {
@@ -403,11 +416,11 @@ function cutAtImages(model: PartModel, cg: ColourGroups): { cuts: (PrintCut | nu
             outside.push(x);
           }
         }
-        if (outside.length >= 3) cut.outside.push(outside);
+        if (outside.length >= 3) cut.outside.push({ corners: outside, twoSided });
         poly = inside;
         if (poly.length < 3) break;
       }
-      if (poly.length >= 3) cut.inside.push(poly);
+      if (poly.length >= 3) cut.inside.push({ corners: poly, twoSided });
     }
     return cut;
   });
@@ -540,7 +553,7 @@ export function exportObj(
     }
     // Each vertex's normal, as an index into the file's normals (written as they first appear).
     const vn = new Uint32Array(nor.length / 3 + extra.length);
-    const normal = (i: number, d: Vector3) => {
+    const normalIndexOf = (d: Vector3) => {
       d.applyMatrix3(nm).normalize();
       const key = `${num(Math.round(d.x * 1e4) / 1e4)} ${num(Math.round(d.y * 1e4) / 1e4)} ${num(Math.round(d.z * 1e4) / 1e4)}`;
       let k = normalIndex.get(key);
@@ -548,10 +561,14 @@ export function exportObj(
         normalIndex.set(key, (k = normalIndex.size + 1));
         lines.push(`vn ${key}\n`);
       }
-      vn[i] = k;
+      return k;
     };
-    for (let i = 0; i < nor.length; i += 3) normal(i / 3, v.fromArray(nor, i));
-    for (const [j, x] of extra.entries()) normal(nor.length / 3 + j, v.fromArray(x.nor));
+    const nv = nor.length / 3;
+    const normalOf = (i: number) => (i < nv ? v.fromArray(nor, i * 3) : v.fromArray(extra[i - nv].nor));
+    for (let i = 0; i < vn.length; i++) vn[i] = normalIndexOf(normalOf(i));
+    // Normals turned round, for the backs of faces that may face either way (written as needed).
+    const back = new Uint32Array(vn.length);
+    const backOf = (i: number) => back[i] || (back[i] = normalIndexOf(normalOf(i).negate()));
     // Texture coordinates, one per vertex, if any triangle is printed: into the baked image's
     // inside (one that repeats across has no border there), and v up from the image's bottom.
     const tex = model.texcoords;
@@ -561,14 +578,16 @@ export function exportObj(
       for (let i = 0; i < tex.length; i += 3) lines.push(vt(tex[i], tex[i + 1], tex[i + 2] < 0));
       for (const x of extra) lines.push(vt(x.u, x.v, x.wraps));
     }
-    const face = (poly: readonly number[], uv: boolean) => {
-      const corner = (i: number) => `${i + base}/${uv ? i + vtBase : ""}/${vn[i]}`;
-      // As triangles (a fan: the pieces are convex), turned back if mirrored.
+    // As triangles (a fan: the pieces are convex), turned back if mirrored. One that may face
+    // either way (not BFC-certified) also gets its back, as drawn: OBJ has no two-sided faces.
+    const face = (poly: readonly number[], uv: boolean, twoSided: boolean) => {
+      const corner = (i: number, n: number) => `${i + base}/${uv ? i + vtBase : ""}/${n}`;
       for (let k = 1; k + 1 < poly.length; k++) {
         const a = poly[0],
           b = poly[flip ? k + 1 : k],
           d = poly[flip ? k : k + 1];
-        lines.push(`f ${corner(a)} ${corner(b)} ${corner(d)}\n`);
+        lines.push(`f ${corner(a, vn[a])} ${corner(b, vn[b])} ${corner(d, vn[d])}\n`);
+        if (twoSided) lines.push(`f ${corner(a, backOf(a))} ${corner(d, backOf(d))} ${corner(b, backOf(b))}\n`);
       }
     };
     for (const [gi, gr] of g.groups.entries()) {
@@ -576,14 +595,15 @@ export function exportObj(
       lines.push(`usemtl ${name}\n`);
       const cut = printed ? g.cuts[gi] : null;
       if (cut) {
-        for (const poly of cut.inside) face(poly, true);
+        for (const piece of cut.inside) face(piece.corners, true, piece.twoSided);
         if (cut.outside.length) {
           lines.push(`usemtl ${gr.colour ? fixedMaterial(gr.colour) : ownMaterial(p.color)}\n`);
-          for (const poly of cut.outside) face(poly, false);
+          for (const piece of cut.outside) face(piece.corners, false, piece.twoSided);
         }
         continue;
       }
-      for (let t = gr.start; t < gr.start + gr.count; t += 3) face([g.indices[t], g.indices[t + 1], g.indices[t + 2]], false);
+      for (let t = gr.start; t < gr.start + gr.count; t += 3)
+        face([g.indices[t], g.indices[t + 1], g.indices[t + 2]], false, g.twoSided[t / 3] === 1);
     }
     base += pos.length / 3 + extra.length;
     if (hasVt) vtBase += tex.length / 3 + extra.length;

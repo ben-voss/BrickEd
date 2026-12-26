@@ -232,7 +232,7 @@ The older screen-space sky occlusion (`SkyOcclusion.ts`) is still there, for com
 - **Parts panel.** Categories are split into groups from LDraw's description conventions (`src/renderer/partCategories.ts`), and the search is `src/renderer/partSearch.ts`. Pictures are drawn when they first scroll into view and cached for as long as the window is open: a screenful takes about 0.3 s. The pictures and the Part panel's preview share one set of part models (`src/render/parts/`), from a second geometry worker.
 - **Parts list** is a fold over the scene's flattened placements (`core/document/partsList.ts`), so it's always the model as drawn.
 - **Image export** draws a transparent picture twice, on black and on grey, and takes each pixel's alpha from how much the two differ (`render/imageAlpha.ts`).
-- **3D export** is `src/render/modelExport.ts`, and Studio files are `src/core/studio/` (a small ZIP reader and writer, with the traditional ZIP encryption Studio uses).
+- **3D export** is `src/render/modelExport.ts`. Faces whose winding isn't known (not BFC-certified all the way down), which the app draws from both sides, are kept two-sided: glTF's materials are two-sided, and OBJ writes such a face twice, back to back (`PartModel.twoSided`, from the worker's bevel codes). Studio files are `src/core/studio/` (a small ZIP reader and writer, with the traditional ZIP encryption Studio uses).
 
 ### Settings
 

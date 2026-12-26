@@ -27,6 +27,12 @@ export interface PartModel {
   /** Texmaps' (u, v, layer + 1) per vertex (see MeshData.texcoords), if any piece has them. */
   texcoords?: Float32Array;
   indices: Uint16Array | Uint32Array;
+  /**
+   * Per triangle (in index order), 1 where its winding isn't known (not
+   * BFC-certified all the way down), so it may face either way: drawn from
+   * both sides. None if every triangle's is known.
+   */
+  twoSided?: Uint8Array;
   /** indices [0, solid) are drawn in the part's colour; [solid, end) are fixed-transparent ("glass"). */
   solid: number;
   /** Bounds in part (LDraw) space. */
@@ -198,11 +204,21 @@ export function assemblePart(
   }
   // Solid triangles of every piece first, then the transparent ones.
   let io = 0;
+  const twoSided = new Uint8Array(ni / 3);
+  let anyTwoSided = false;
   const copyIndices = (glass: boolean) =>
     pieces.forEach(({ lod }, p) => {
       const from = glass ? lod.solidIndexCount : 0;
       const to = glass ? lod.indices.length : lod.solidIndexCount;
-      for (let i = from; i < to; i++) indices[io++] = lod.indices[i] + bases[p];
+      // A triangle's winding is known where its own edges' bevel codes have the + 4 (see LodData.bevel).
+      const stride = lod.bevel.length / (lod.indices.length / 3);
+      for (let i = from; i < to; i += 3) {
+        if (stride > 0 && Math.abs(lod.bevel[(i / 3) * stride]) < 4) {
+          twoSided[io / 3] = 1;
+          anyTwoSided = true;
+        }
+        for (let k = 0; k < 3; k++) indices[io++] = lod.indices[i + k] + bases[p];
+      }
     });
   copyIndices(false);
   const solid = io;
@@ -234,6 +250,7 @@ export function assemblePart(
     colours,
     ...(texcoords ? { texcoords } : {}),
     indices,
+    ...(anyTwoSided ? { twoSided } : {}),
     solid,
     box,
     linePositions,
