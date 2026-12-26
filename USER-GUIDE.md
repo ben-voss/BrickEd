@@ -451,4 +451,11 @@ The **Speed** settings make drawing quicker on slower computers, and are all on 
 - **Reflections at half resolution:** reflections, and the editor style's shading, are worked out on a quarter of the pixels. They are a little softer.
 - **Depth of field at half resolution:** the out-of-focus blur is worked out on a quarter of the pixels. With a strong blur, things slightly out of focus are a little softer.
 
-Exported pictures always use full resolution.
+Under them, four settings change how the realistic style (and reflections in the editor style) keep what they draw first for every pixel, the G-buffer. They start light: Multisampling off, 8-bit Precision, and Smooth edges on.
+
+- **Multisampling** (4×, 2× or Off) samples each pixel several times for smooth edges. It is the biggest of the four: off, a frame takes about a quarter less time than at 4×, and edges are stepped unless Smooth edges is on.
+- **Precision:** 16-bit, or 8-bit for colours, or for colours and surface directions. Barely visible, and a few per cent quicker.
+- **Three targets** keeps the same in three pictures in place of four. Reflected light is kept as brightness only, so reflections in metal are coloured from the metal.
+- **Smooth edges (FXAA)** smooths edges after drawing: with Multisampling off, edges look nearly as smooth as with it, for very little time.
+
+Exported pictures always use full resolution and the full G-buffer.

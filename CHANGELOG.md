@@ -19,6 +19,9 @@ and [links](https://example.com) in them.
 - With one view in the window, it is drawn without copying its picture.
 - Reflections and depth of field are worked out at half resolution.
 - Each can be turned off under **Speed** in the Render panel.
+- The realistic style (and reflections) store less for each pixel: no multisampling, with edges smoothed after
+  drawing (FXAA), and 8-bit precision. This takes about a quarter off each frame. **Speed** in the Render panel has
+  settings to change these, and to store the same in three targets in place of four.
 
 ## 0.4.0-beta
 

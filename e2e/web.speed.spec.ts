@@ -128,3 +128,54 @@ test("reflections and depth of field at half resolution look much as at full", a
   expect(diff.mean).toBeGreaterThan(0); // it does draw differently
   expect(diff.mean).toBeLessThan(2);
 });
+
+test("each lighter G-buffer draws, and looks much as the full one", async ({ page }) => {
+  const gl: string[] = [];
+  page.on("console", (m) => {
+    if (/GL_INVALID|WebGL:/.test(m.text())) gl.push(m.text());
+  });
+  for (const style of ["realistic", "editor"] as const) {
+    expect(await openModel(page, "pyramid4", style)).toEqual([]);
+    await viewer(page, "setReflections", true);
+    await viewer(page, "setMotionResolution", false);
+    await viewer(page, "setGBuffer", { samples: 4, albedo8: false, info8: false, packed: false, fxaa: false });
+    const host = page.locator(".viewport-host").first();
+    await frames(page, 70);
+    const full = await host.screenshot();
+    const lighter = [
+      { albedo8: true, info8: true },
+      { albedo8: false, info8: false, packed: true },
+      { packed: false, samples: 2 },
+      { samples: 0 },
+      { samples: 0, fxaa: true },
+      { samples: 0, albedo8: true, packed: true, fxaa: true },
+    ];
+    for (const o of lighter) {
+      await viewer(page, "setGBuffer", o);
+      await frames(page, 70);
+      const diff = await compareImages(page, full, await host.screenshot());
+      expect(diff.mean, `${style} ${JSON.stringify(o)}`).toBeLessThan(1.5);
+    }
+    await viewer(page, "setGBuffer", { samples: 4, albedo8: false, info8: false, packed: false, fxaa: false });
+    await frames(page, 70);
+    expect((await compareImages(page, full, await host.screenshot())).mean).toBeLessThan(0.05); // back as it was
+  }
+  expect(gl).toEqual([]);
+});
+
+test("the Render panel's G-buffer controls reach the views", async ({ page }) => {
+  expect(await openModel(page, "pyramid4", "realistic")).toEqual([]);
+  await page.locator(".dv-tab", { hasText: /^Render$/ }).click();
+  await page.getByRole("combobox", { name: "Multisampling" }).first().selectOption("0");
+  await page.getByRole("combobox", { name: "Precision" }).first().selectOption("albedo8");
+  await page.getByRole("checkbox", { name: "Three targets", exact: true }).check();
+  await page.getByRole("checkbox", { name: "Smooth edges (FXAA)", exact: true }).check();
+  // Four changes in a row are drawn smaller, as for moving (another pipeline): then sharp, through the view's own.
+  const state = () =>
+    page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const v = (window as any).brickedStore.editor.viewer;
+      return { ...v.gbuffer, count: v.activeView.ssr.target.textures.length, samples: v.activeView.ssr.target.samples };
+    });
+  await expect.poll(state).toEqual({ samples: 0, albedo8: true, info8: false, packed: true, fxaa: true, count: 3 });
+});

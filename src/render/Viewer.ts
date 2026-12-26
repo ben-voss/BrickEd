@@ -56,13 +56,14 @@ import {
   createRealisticTransparentMaterial,
   createTransparentInstancedMaterial,
   createTransparentMaterial,
+  gbufferUniforms,
   lineUniforms,
   realisticUniforms,
   TIE_LEVELS,
   withNeutralGBuffer,
 } from "./materials";
 import { ModelView, START_DIRECTIONS, type ViewStart } from "./ModelView";
-import { ScreenSpaceReflections, solidUniforms } from "./ScreenSpaceReflections";
+import { FULL_GBUFFER, ScreenSpaceReflections, solidUniforms, type GBufferOptions } from "./ScreenSpaceReflections";
 import { UNMIX_GREY, unmix } from "./imageAlpha";
 import { INDICATOR_MARGIN, INDICATOR_SIZE, type IndicatorMode } from "./AxisIndicator";
 import { PartStage } from "./parts/PartStage";
@@ -453,6 +454,8 @@ export class Viewer {
   private motionResolution = true;
   private halfReflections = true;
   private halfDof = true;
+  /** How each view's G-buffer is kept (see GBufferOptions). */
+  private gbuffer: GBufferOptions = { ...FULL_GBUFFER };
   /** How much smaller (on a side) the view being drawn is than full size. */
   private drawScale = 1;
   /** The change count when the bounced light last blended a step on: that change is no movement. */
@@ -810,6 +813,7 @@ export class Viewer {
     const ssr = low ? v.lowPipeline(pw + margin, ph + margin) : v.ssr;
     ssr.setHalfTrace(this.halfReflections);
     ssr.halfDof = this.halfDof;
+    ssr.setGBuffer(this.gbuffer);
     this.drawScale = s;
     // Stud detail and line fading go by the full size, so nothing changes when the picture sharpens.
     this.renderScene(cam, ssr, (pw + margin) / pr, (ph + margin) / pr, v.pixelHeight, v === this.active);
@@ -1028,6 +1032,7 @@ export class Viewer {
     ssr.bloom.strength = this.pipeline.bloomStrength;
     ssr.maxDistance = this.pipeline.maxDistance;
     ssr.aoStrength = this.pipeline.aoStrength;
+    ssr.subsurface = this.style === "realistic" ? realisticUniforms.uSubsurface.value : 0;
     this.updateSunShadow();
     this.updateSunFilter();
     this.ensurePartOcclusion();
@@ -1037,7 +1042,10 @@ export class Viewer {
     probeUniforms.uProbesOn.value = ssr.skyProbes && ssr.skyStrength > 0 ? 1 : 0;
     this.updateSolid();
     if (this.screenSpace) ssr.render(r, this.scene, cam);
-    else r.render(this.scene, cam);
+    else {
+      gbufferUniforms.uGHardEdges.value = 0; // the canvas is multisampled
+      r.render(this.scene, cam);
+    }
   }
 
   /**
@@ -1486,6 +1494,15 @@ export class Viewer {
   setHalfDepthOfField(on: boolean) {
     this.halfDof = on;
     this.invalidate();
+  }
+
+  /**
+   * How the screen-space pipeline keeps its G-buffer: multisampling, 8-bit targets, three targets
+   * in place of four, and edge smoothing after. Lighter is quicker, and a little rougher.
+   */
+  setGBuffer(o: Partial<GBufferOptions>) {
+    this.gbuffer = { ...this.gbuffer, ...o };
+    this.resetHistory();
   }
 
   /** Whether a view shown alone in the window is drawn straight to (else its picture is copied into its canvas, which tests read). */

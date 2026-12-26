@@ -53,6 +53,13 @@ export const useViewStore = defineStore("view", () => {
     v.setMotionResolution(settings.motionResolution);
     v.setHalfReflections(settings.halfReflections);
     v.setHalfDepthOfField(settings.halfDepthOfField);
+    v.setGBuffer({
+      samples: settings.gbufferSamples,
+      albedo8: settings.gbufferPrecision !== "half",
+      info8: settings.gbufferPrecision === "all8",
+      packed: settings.gbufferPacked,
+      fxaa: settings.fxaa,
+    });
   }
 
   /** Every open document draws with the same settings. */

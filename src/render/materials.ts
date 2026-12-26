@@ -47,7 +47,8 @@ export const GHOST_FINISH: [number, number] = [0, 0.28];
  * Every material drawn in the main pass declares these extra outputs.
  * When rendering straight to the canvas they are simply discarded.
  *
- *   gInfo    rg = view-space normal (octahedral), b = metalness, a = roughness
+ *   gInfo    rg = view-space normal (octahedral, mapped to 0-1 so an 8-bit target can hold it),
+ *            b = metalness, a = roughness
  *   gAlbedo  rgb = base colour (tints metal reflections),
  *            a = how much ambient occlusion applies (less on light,
  *            translucent plastic: see subsurface scattering)
@@ -62,16 +63,34 @@ export const GHOST_FINISH: [number, number] = [0, 0.28];
  *
  * Blended materials write vec4(0): with normal alpha blending that leaves
  * the opaque surface underneath untouched.
+ *
+ * Packed into three targets (gbufferUniforms.uGPacked, see
+ * ScreenSpaceReflections.setGBuffer), gEnvSpec isn't kept:
+ *
+ *   gInfo.b    the reflected environment light's brightness (its colour is
+ *              taken as white, or the base colour on metal)
+ *   gAlbedo.a  metalness or the diffuse share: 0.5 - metalness / 2 on metal,
+ *              0.5 + share / 2 on the rest. How much ambient occlusion applies
+ *              is worked out again from the base colour and finish.
  */
 export const GBUFFER_GLSL = /* glsl */ `
 layout(location = 1) out highp vec4 gInfo;
 layout(location = 2) out highp vec4 gAlbedo;
 layout(location = 3) out highp vec4 gEnvSpec;
+uniform float uGPacked;
+uniform float uGHardEdges;
 vec2 octEncode(vec3 n) {
   n /= abs(n.x) + abs(n.y) + abs(n.z);
   vec2 s = vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
-  return n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * s;
+  return (n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * s) * 0.5 + 0.5;
 }`;
+
+/** The G-buffer's layout, for every material writing it: 1 = packed into three targets (see GBUFFER_GLSL). */
+export const gbufferUniforms = {
+  uGPacked: { value: 0 },
+  /** 1 when drawing with no multisampling: rounded silhouettes are cut at half coverage, not dithered. */
+  uGHardEdges: { value: 0 },
+};
 
 /** Adds G-buffer outputs to a built-in material that should not reflect (e.g. ShadowMaterial). */
 export function withNeutralGBuffer<T extends Material>(m: T): T {
@@ -87,7 +106,7 @@ export function withNeutralGBuffer<T extends Material>(m: T): T {
       // black and on grey) got dark edges wrong.
       .replace(
         "void main() {",
-        "void main() {\n\tgInfo = vec4(0.0, 0.0, 0.0, 1.0);\n\tgAlbedo = vec4(0.0, 0.0, 0.0, 1.0);\n\tgEnvSpec = vec4(0.0, 0.0, 0.0, 1.0);",
+        "void main() {\n\tgInfo = vec4(0.5, 0.5, 0.0, 1.0);\n\tgAlbedo = vec4(0.0, 0.0, 0.0, 1.0);\n\tgEnvSpec = vec4(0.0, 0.0, 0.0, 1.0);",
       );
   };
   return m;
@@ -247,6 +266,7 @@ function injectBrick(
     shader.uniforms.uIfin = { value: single.finish };
     if (instanced) shader.uniforms.uBendTable = bendTable.uniform;
     if (realistic) Object.assign(shader.uniforms, realisticUniforms);
+    Object.assign(shader.uniforms, gbufferUniforms);
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
@@ -310,6 +330,11 @@ if (iRgba.a > 1.5) {
           : `#include <dithering_fragment>
 #ifdef ROUND_SILHOUETTES
 gl_FragColor.a = silhouetteCoverage; // alpha to coverage
+// With one sample a pixel, coverage can only be all or none: a clean cut at half (else it dithers into dashes).
+if (uGHardEdges > 0.5) {
+  if (silhouetteCoverage < 0.5) discard;
+  gl_FragColor.a = 1.0;
+}
 #endif
 gInfo = vec4(octEncode(normalize(normal)), metalnessFactor, roughnessFactor);
 gAlbedo = vec4(diffuseColor.rgb, 1.0);
@@ -327,6 +352,11 @@ gAlbedo = vec4(diffuseColor.rgb, 1.0);
   const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
   float rest = dot(max(gl_FragColor.rgb - envSpec, 0.0), luma);
   gEnvSpec = vec4(envSpec, clamp(dot(envDiffuse, luma) / max(rest, 1e-5), 0.0, 1.0));
+  if (uGPacked > 0.5) {
+    // Three targets (see GBUFFER_GLSL): gEnvSpec folded into the other two.
+    gInfo.b = dot(envSpec, luma);
+    gAlbedo.a = metalnessFactor > 0.01 ? 0.5 - 0.5 * metalnessFactor : 0.5 + 0.5 * gEnvSpec.a;
+  }
 }`,
       )
       .replace("vec4 diffuseColor = vec4( diffuse, opacity );", "vec4 diffuseColor = vRgba;")
@@ -967,7 +997,8 @@ void RE_Direct_Brick(const in IncidentLight directLight, const in vec3 geometryP
   // in the G-buffer too, which the composite takes back out where the sky is hidden).
   vec3 through = plasticThrough(diffuseColor.rgb, vRgba.a, cosV);
   gl_FragColor = vec4(through, 1.0 - dot(through, vec3(1.0 / 3.0)));
-  gInfo = vec4(1.0, 1.0, 1.0, 0.0);
+  // Packed, gInfo.b is the reflected environment light behind: let through too.
+  gInfo = vec4(1.0, 1.0, uGPacked > 0.5 ? dot(through, vec3(0.2126, 0.7152, 0.0722)) : 1.0, 0.0);
   gAlbedo = vec4(1.0, 1.0, 1.0, 0.0);
   gEnvSpec = vec4(through, 0.0);
 #else

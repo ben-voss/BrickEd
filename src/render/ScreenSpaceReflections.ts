@@ -4,6 +4,7 @@
 
 import {
   AlwaysDepth,
+  Color,
   CustomBlending,
   OneFactor,
   OneMinusSrcAlphaFactor,
@@ -17,6 +18,8 @@ import {
   PerspectiveCamera,
   PlaneGeometry,
   Scene,
+  SRGBColorSpace,
+  UnsignedByteType,
   Vector3,
   ShaderMaterial,
   Texture,
@@ -29,6 +32,39 @@ import { SKY_GLSL, skyUniforms } from "./SkyOcclusion";
 import { PROBE_SKY_GLSL, probeUniforms } from "./volume/SkyProbes";
 import { BOUNCE_GLSL, bounceUniforms } from "./volume/BounceLight";
 import { HIZ_TRACE_GLSL, HiZ } from "./hiZ";
+import { gbufferUniforms } from "./materials";
+
+/**
+ * How the G-buffer is kept: lighter ones move fewer bytes per pixel, which is most of the
+ * pipeline's cost (see setGBuffer).
+ */
+export interface GBufferOptions {
+  /** Multisampling: 4, 2, or 0 (none). */
+  samples: number;
+  /** The base colour in 8 bits a channel (else half floats). */
+  albedo8: boolean;
+  /** The normal and finish in 8 bits a channel (four targets only: packed, it holds the reflected light's brightness). */
+  info8: boolean;
+  /** Three targets in place of four (see GBUFFER_GLSL in materials.ts). */
+  packed: boolean;
+  /** Smooth edges after tone mapping (FXAA), for when there is little or no multisampling. */
+  fxaa: boolean;
+}
+
+/** The G-buffer as it has always been: four half-float targets, 4x multisampled. Pictures exported are drawn with it. */
+export const FULL_GBUFFER: Readonly<GBufferOptions> = { samples: 4, albedo8: false, info8: false, packed: false, fxaa: false };
+
+function makeGBuffer(o: GBufferOptions, width: number, height: number): WebGLRenderTarget {
+  const t = new WebGLRenderTarget(width, height, {
+    count: o.packed ? 3 : 4,
+    type: HalfFloatType,
+    samples: o.samples,
+    depthTexture: new DepthTexture(width, height),
+  });
+  if (o.info8 && !o.packed) t.textures[1].type = UnsignedByteType;
+  if (o.albedo8) t.textures[2].type = UnsignedByteType;
+  return t;
+}
 
 /**
  * The model's light in the brick grid (BounceLight's radiance: each surface
@@ -95,7 +131,18 @@ export const solidUniforms = {
  *    chain, then added back before tone mapping (see BLOOM_* below).
  */
 export class ScreenSpaceReflections {
-  readonly target: WebGLRenderTarget;
+  /** The G-buffer: made again when its layout changes (setGBuffer). */
+  target: WebGLRenderTarget;
+  private options: GBufferOptions = { ...FULL_GBUFFER };
+  /** The G-buffer's textures, as the passes read them. */
+  private readonly gbuffer: Record<"tColor" | "tInfo" | "tAlbedo" | "tEnvSpec" | "tDepth", IUniform>;
+  /** How the passes read the G-buffer (see GBUFFER_READ). */
+  private readonly gread = { uGPacked: { value: 0 }, uGSubsurface: { value: 0 } };
+  /** How much subsurface scattering lessens ambient occlusion on light plastic (the realistic style's): packed, it is worked out again. */
+  subsurface = 0;
+  /** With FXAA: the finished picture, tone-mapped as for the canvas (a render target three.js treats as the screen), then smoothed onto it. */
+  private readonly aaTarget: WebGLRenderTarget;
+  private readonly fxaaMaterial: ShaderMaterial;
   private readonly traceTarget: WebGLRenderTarget;
   /** The depth pyramid reflections are traced against. */
   private readonly hiZ = new HiZ();
@@ -171,12 +218,12 @@ export class ScreenSpaceReflections {
   private readonly lastProj = new Matrix4();
 
   constructor() {
-    this.target = new WebGLRenderTarget(1, 1, {
-      count: 4,
-      type: HalfFloatType,
-      samples: 4,
-      depthTexture: new DepthTexture(1, 1),
-    });
+    this.target = makeGBuffer(this.options, 1, 1);
+    this.aaTarget = new WebGLRenderTarget(1, 1, { depthBuffer: false });
+    // Tone-mapped and sRGB-encoded by the passes (as for the canvas), and stored as they write it.
+    this.aaTarget.texture.colorSpace = SRGBColorSpace;
+    this.aaTarget.texture.internalFormat = "RGBA8";
+    Object.assign(this.aaTarget, { isXRRenderTarget: true });
     // [0] reflection term  [1] hit: (distance, 1) or (0, 0) on a miss
     this.traceTarget = new WebGLRenderTarget(1, 1, { count: 2, type: HalfFloatType, depthBuffer: false });
     const makeHistory = () => {
@@ -194,13 +241,13 @@ export class ScreenSpaceReflections {
       this.bloomMips.push(new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false }));
     }
 
-    const gbuffer = {
+    const gbuffer = (this.gbuffer = {
       tColor: { value: this.target.textures[0] },
       tInfo: { value: this.target.textures[1] },
       tAlbedo: { value: this.target.textures[2] },
       tEnvSpec: { value: this.target.textures[3] },
       tDepth: { value: this.target.depthTexture },
-    };
+    });
     const camera = {
       uProj: { value: new Matrix4() },
       uInvProj: { value: new Matrix4() },
@@ -234,6 +281,7 @@ export class ScreenSpaceReflections {
       ...probeUniforms,
       uSky: { value: 0 },
       uViewToWorld: { value: new Matrix4() },
+      ...this.gread,
     });
     this.traceMaterial.defines = {};
     this.temporalMaterial = pass(TEMPORAL, {
@@ -265,6 +313,7 @@ export class ScreenSpaceReflections {
       uBounce: { value: 0 },
       uSkyStrength: { value: 0 },
       uViewToWorld: { value: new Matrix4() },
+      ...this.gread,
     });
     // Bounced light has a pass of its own: the composite has no room for six more textures.
     this.bounceMaterial = pass(BOUNCE_PASS, {
@@ -335,6 +384,15 @@ export class ScreenSpaceReflections {
     this.bloomFinal.depthWrite = true;
     this.bloomFinal.depthTest = true;
 
+    this.fxaaMaterial = pass(FXAA, {
+      tColor: { value: this.aaTarget.texture },
+      tDepth: gbuffer.tDepth,
+      uTexel: { value: new Vector2(1, 1) },
+    });
+    this.fxaaMaterial.depthFunc = AlwaysDepth;
+    this.fxaaMaterial.depthWrite = true;
+    this.fxaaMaterial.depthTest = true;
+
     this.quad = new Mesh(new PlaneGeometry(2, 2), this.compositeMaterial);
     this.quad.frustumCulled = false;
     this.quadScene.add(this.quad);
@@ -343,6 +401,8 @@ export class ScreenSpaceReflections {
   setSize(width: number, height: number) {
     this.size = { width, height };
     this.target.setSize(width, height);
+    this.aaTarget.setSize(width, height);
+    this.fxaaMaterial.uniforms.uTexel.value.set(1 / width, 1 / height);
     this.sizeTrace();
     this.hiZ.setSize(width, height);
     this.traceMaterial.uniforms.uHiZLevels.value = this.hiZ.levelCount;
@@ -367,6 +427,27 @@ export class ScreenSpaceReflections {
       mip.setSize(w, h);
     }
     this.bloomFinal.uniforms.uBloomTexel.value.set(1 / this.bloomMips[0].width, 1 / this.bloomMips[0].height);
+    this.resetHistory();
+  }
+
+  /**
+   * How the G-buffer is kept (see GBufferOptions): made again when it changes,
+   * which clears the reflection history.
+   */
+  setGBuffer(o: GBufferOptions) {
+    const was = this.options;
+    if (o.samples === was.samples && o.albedo8 === was.albedo8 && o.info8 === was.info8 && o.packed === was.packed && o.fxaa === was.fxaa)
+      return;
+    this.options = { ...o };
+    if (o.samples === was.samples && o.albedo8 === was.albedo8 && o.info8 === was.info8 && o.packed === was.packed) return; // FXAA only
+    this.target.dispose();
+    this.target = makeGBuffer(o, this.size.width, this.size.height);
+    const g = this.gbuffer;
+    g.tColor.value = this.target.textures[0];
+    g.tInfo.value = this.target.textures[1];
+    g.tAlbedo.value = this.target.textures[2];
+    g.tEnvSpec.value = this.target.textures[3] ?? null;
+    g.tDepth.value = this.target.depthTexture;
     this.resetHistory();
   }
 
@@ -403,6 +484,22 @@ export class ScreenSpaceReflections {
     this.staticFrames = 0;
   }
 
+  /**
+   * Clears the G-buffer: the colour to the scene's background, as three.js would, and
+   * the normal to one facing the camera. (three.js clears every target to the
+   * background; as a normal stored 0-1, black is one turned far aside, which edge
+   * pixels, partly background, took in: a picture drawn on black then differed
+   * from one on grey.)
+   */
+  private clearGBuffer(renderer: WebGLRenderer, scene: Scene) {
+    const colour = renderer.getClearColor(new Color());
+    const alpha = renderer.getClearAlpha();
+    if (scene.background instanceof Color) renderer.setClearColor(scene.background, 1);
+    renderer.clear(true, true, true);
+    (renderer.getContext() as WebGL2RenderingContext).clearBufferfv(WebGL2RenderingContext.COLOR, 1, [0.5, 0.5, 0, 1]);
+    renderer.setClearColor(colour, alpha);
+  }
+
   private draw(renderer: WebGLRenderer, material: ShaderMaterial, target: WebGLRenderTarget | null) {
     this.quad.material = material;
     renderer.setRenderTarget(target);
@@ -413,9 +510,24 @@ export class ScreenSpaceReflections {
   render(renderer: WebGLRenderer, scene: Scene, camera: Camera) {
     const cam = camera as PerspectiveCamera | OrthographicCamera;
 
-    // 1. G-buffer
+    // 1. G-buffer (the materials write it in the layout chosen)
+    const packed = this.options.packed ? 1 : 0;
+    gbufferUniforms.uGPacked.value = packed;
+    gbufferUniforms.uGHardEdges.value = this.options.samples === 0 ? 1 : 0;
+    this.gread.uGPacked.value = packed;
+    this.gread.uGSubsurface.value = this.subsurface;
     renderer.setRenderTarget(this.target);
-    renderer.render(scene, camera);
+    this.clearGBuffer(renderer, scene);
+    const autoClear = renderer.autoClear;
+    const background = scene.background;
+    renderer.autoClear = false;
+    scene.background = null;
+    try {
+      renderer.render(scene, camera);
+    } finally {
+      scene.background = background;
+      renderer.autoClear = autoClear;
+    }
 
     // Has the camera moved since last frame?
     const moved = !this.lastCamera.equals(cam.matrixWorld) || !this.lastProj.equals(cam.projectionMatrix);
@@ -495,7 +607,9 @@ export class ScreenSpaceReflections {
     this.compositeMaterial.uniforms.tReflect.value = reflect;
     this.compositeMaterial.uniforms.tHit.value = hits;
     const bloom = this.bloom.enabled && this.bloom.strength > 0;
-    this.draw(renderer, this.compositeMaterial, this.dof.enabled || bloom ? this.dofSource : null);
+    // The finished picture goes to the canvas, or with FXAA through aaTarget.
+    const final = this.options.fxaa ? this.aaTarget : null;
+    this.draw(renderer, this.compositeMaterial, this.dof.enabled || bloom ? this.dofSource : final);
 
     // 5. Depth of field to the canvas (or, with bloom, to an HDR target; three.js
     //    only tone-maps when drawing to the canvas)
@@ -508,7 +622,7 @@ export class ScreenSpaceReflections {
         d.uAperture.value = this.dof.strength * 0.06 * h;
         d.uMaxBlur.value = Math.max(this.dof.strength * 0.018 * h, 1);
       };
-      const out = bloom ? this.dofOutput : null;
+      const out = bloom ? this.dofOutput : final;
       if (this.halfDof) {
         // The blur at half size, then mixed with the sharp picture where things are out of focus.
         lens(this.dofHalfMaterial, this.dofHalf.height);
@@ -522,10 +636,13 @@ export class ScreenSpaceReflections {
     }
 
     // 6. Bloom to the canvas
-    if (bloom) this.renderBloom(renderer, this.dof.enabled ? this.dofOutput : this.dofSource);
+    if (bloom) this.renderBloom(renderer, this.dof.enabled ? this.dofOutput : this.dofSource, final);
+
+    // 7. Edges smoothed onto the canvas
+    if (final) this.draw(renderer, this.fxaaMaterial, null);
   }
 
-  private renderBloom(renderer: WebGLRenderer, source: WebGLRenderTarget) {
+  private renderBloom(renderer: WebGLRenderer, source: WebGLRenderTarget, final: WebGLRenderTarget | null) {
     const down = this.bloomDown.uniforms;
     down.uThreshold.value = this.bloom.threshold;
     let from = source;
@@ -551,11 +668,13 @@ export class ScreenSpaceReflections {
     const f = this.bloomFinal.uniforms;
     f.tColor.value = source.texture;
     f.uStrength.value = this.bloom.strength * 0.5;
-    this.draw(renderer, this.bloomFinal, null);
+    this.draw(renderer, this.bloomFinal, final);
   }
 
   dispose() {
     this.target.dispose();
+    this.aaTarget.dispose();
+    this.fxaaMaterial.dispose();
     this.traceTarget.dispose();
     this.hiZ.dispose();
     this.bounceTarget.dispose();
@@ -614,6 +733,7 @@ float depthToViewZ(float depth, float near, float far) {
 }
 
 vec3 octDecode(vec2 e) {
+  e = e * 2.0 - 1.0; // stored as 0-1 (see GBUFFER_GLSL)
   vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
   if (n.z < 0.0) {
     vec2 s = vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
@@ -628,12 +748,45 @@ vec3 viewPosition(mat4 invProj, vec2 uv, float depth) {
 }
 `;
 
+/**
+ * What the G-buffer holds at a point, in either layout (see GBUFFER_GLSL in
+ * materials.ts): four targets, or packed into three. For passes that declare
+ * tInfo, tAlbedo and tEnvSpec.
+ */
+const GBUFFER_READ = /* glsl */ `
+uniform float uGPacked;
+uniform float uGSubsurface;
+float gMetal(vec2 uv) {
+  return uGPacked > 0.5 ? clamp(1.0 - 2.0 * texture2D(tAlbedo, uv).a, 0.0, 1.0) : clamp(texture2D(tInfo, uv).b, 0.0, 1.0);
+}
+// The reflected environment light in the colour.
+vec3 gEnvSpec(vec2 uv) {
+  if (uGPacked < 0.5) return texture2D(tEnvSpec, uv).rgb;
+  vec3 albedo = texture2D(tAlbedo, uv).rgb;
+  float l = max(dot(albedo, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+  return texture2D(tInfo, uv).b * mix(vec3(1.0), albedo / l, gMetal(uv));
+}
+// The share of the rest of the colour that is diffuse environment light.
+float gDiffuseShare(vec2 uv) {
+  return uGPacked > 0.5 ? clamp(2.0 * texture2D(tAlbedo, uv).a - 1.0, 0.0, 1.0) : texture2D(tEnvSpec, uv).a;
+}
+// How much ambient occlusion applies: less on light plastic (as subsurface scattering in materials.ts).
+float gAOWeight(vec2 uv) {
+  vec4 albedo = texture2D(tAlbedo, uv);
+  if (uGPacked < 0.5) return albedo.a;
+  float luma = dot(albedo.rgb, vec3(0.2126, 0.7152, 0.0722));
+  float rough = texture2D(tInfo, uv).a;
+  return 1.0 - 0.3 * uGSubsurface * smoothstep(0.12, 0.6, luma) * (1.0 - gMetal(uv)) * (1.0 - smoothstep(0.6, 0.85, rough));
+}
+`;
+
 const TRACE = /* glsl */ `
 ${COMMON}
 uniform sampler2D tColor;
 uniform sampler2D tEnvSpec;
 uniform sampler2D tInfo;
 uniform sampler2D tAlbedo;
+${GBUFFER_READ}
 uniform sampler2D tDepth;
 uniform mat4 uProj;
 uniform mat4 uInvProj;
@@ -732,7 +885,7 @@ vec4 volumeTrace(vec3 P, vec3 N, vec3 R, float spread, out float hitT) {
     if (c.w > 0.0 && all(greaterThan(guv, vec2(0.0))) && all(lessThan(guv, vec2(1.0)))) {
       float seen = -depthToViewZ(texture2D(tDepth, guv).x, uNear, uFar);
       if (abs(seen + G.z) < 0.02 * seen + 2.0) {
-        vec3 gc = max(texture2D(tColor, guv).rgb - texture2D(tEnvSpec, guv).rgb, 0.0);
+        vec3 gc = max(texture2D(tColor, guv).rgb - gEnvSpec(guv), 0.0);
         light += left * gc;
         tSum += left * tGround;
         left = 0.0;
@@ -819,7 +972,7 @@ void main() {
 
   // Skip background / shadow catcher (roughness 1, see materials.ts).
   if (uReflect > 0.5 && depth < 1.0 && info.a <= 0.99) {
-    float metal = clamp(info.b, 0.0, 1.0);
+    float metal = gMetal(vUv);
     float rough = clamp(info.a, 0.0, 1.0);
     vec3 N = octDecode(info.rg);
     vec3 P = viewPosition(uInvProj, vUv, depth);
@@ -863,8 +1016,8 @@ void main() {
         // side). A metal has no diffuse light: all it shows is what it reflects,
         // and the reflection seen from here is closer to the one the camera sees
         // than to none.
-        float hitMetal = clamp(texture2D(tInfo, huv).b, 0.0, 1.0);
-        vec3 hc = max(texture2D(tColor, huv).rgb - texture2D(tEnvSpec, huv).rgb * (1.0 - hitMetal), 0.0);
+        float hitMetal = gMetal(huv);
+        vec3 hc = max(texture2D(tColor, huv).rgb - gEnvSpec(huv) * (1.0 - hitMetal), 0.0);
         // Only the hit's diffuse light is the same from every side: a lit
         // surface can't be brighter than its own base colour times the light
         // falling on it. Anything above that is a highlight aimed at the
@@ -880,7 +1033,7 @@ void main() {
           vec3 hN = normalize(mat3(uViewToWorld) * hn);
           vec2 sv = skySeen(hw, hN);
           vec3 visible = skyColour(hw, hN, sv.y > 1e-4 ? sv.x / sv.y : 1.0);
-          hc *= 1.0 - texture2D(tEnvSpec, huv).a * (1.0 - visible);
+          hc *= 1.0 - gDiffuseShare(huv) * (1.0 - visible);
         }
         // And lit by the light bounced onto it, as the composite lights it.
         if (uBounce > 0.5) hc += texture2D(tBounceLight, huv).rgb;
@@ -981,6 +1134,7 @@ uniform float uConeScale;
 uniform float uAOStrength;
 uniform sampler2D tAlbedo;
 uniform sampler2D tEnvSpec;
+${GBUFFER_READ}
 uniform float uSkyStrength;
 uniform mat4 uViewToWorld;
 ${SKY_GLSL}
@@ -1112,7 +1266,7 @@ void main() {
   // through without tone mapping, exactly as when rendering to the canvas.
   bool passThrough = depth >= 1.0 || info.a > 0.99;
   // Reflected environment light: handled separately below.
-  vec3 env = passThrough ? vec3(0.0) : min(texture2D(tEnvSpec, vUv).rgb, color);
+  vec3 env = passThrough ? vec3(0.0) : min(gEnvSpec(vUv), color);
   color -= env;
   // Screen-space AO only when it is used (it jitters from frame to frame, and has to settle).
   float ao = uAOStrength > 0.0 && depth < 1.0 ? occlusion(viewZAt(vUv)) : 1.0;
@@ -1133,7 +1287,7 @@ void main() {
     // inside the hollow: that light is the bounce.
     vec3 albedo = texture2D(tAlbedo, vUv).rgb;
     vec3 seen = (uBounce > 0.5 ? vec3(sky) : multiBounce(sky, albedo)) + colour - sky;
-    color *= 1.0 - texture2D(tEnvSpec, vUv).a * (1.0 - seen);
+    color *= 1.0 - gDiffuseShare(vUv) * (1.0 - seen);
     // Reflected sky is blocked by the same overhangs.
     skyOcclusion = sky;
     // Light bounced off the parts and the ground nearby (BounceLight), sent back in this colour.
@@ -1141,7 +1295,7 @@ void main() {
   }
   if (uAOStrength > 0.0 && depth < 1.0) {
     // Light plastic scatters light into its own crevices: less occlusion (gAlbedo.a).
-    float aoWeight = info.a > 0.99 ? 1.0 : texture2D(tAlbedo, vUv).a;
+    float aoWeight = info.a > 0.99 ? 1.0 : gAOWeight(vUv);
     color *= mix(1.0, ao, uAOStrength * aoWeight);
   }
   if (!passThrough) {
@@ -1270,6 +1424,38 @@ void main() {
   #include <tonemapping_fragment>
   if (passThrough) gl_FragColor.rgb = color;
   #include <colorspace_fragment>
+}`;
+
+/**
+ * Edge smoothing on the finished (tone-mapped, sRGB) picture: FXAA, after
+ * Timothy Lottes. Each pixel is blurred along the edge through it, found from
+ * the brightness of its corners, unless that overshoots the brightness around
+ * it. Depth is written for the overlays drawn after.
+ */
+const FXAA = /* glsl */ `
+varying vec2 vUv;
+uniform sampler2D tColor;
+uniform sampler2D tDepth;
+uniform vec2 uTexel;
+
+void main() {
+  gl_FragDepth = texture2D(tDepth, vUv).x;
+  const vec3 L = vec3(0.299, 0.587, 0.114);
+  float nw = dot(texture2D(tColor, vUv + vec2(-1.0, -1.0) * uTexel).rgb, L);
+  float ne = dot(texture2D(tColor, vUv + vec2(1.0, -1.0) * uTexel).rgb, L);
+  float sw = dot(texture2D(tColor, vUv + vec2(-1.0, 1.0) * uTexel).rgb, L);
+  float se = dot(texture2D(tColor, vUv + vec2(1.0, 1.0) * uTexel).rgb, L);
+  vec3 centre = texture2D(tColor, vUv).rgb;
+  float m = dot(centre, L);
+  float lo = min(m, min(min(nw, ne), min(sw, se)));
+  float hi = max(m, max(max(nw, ne), max(sw, se)));
+  vec2 dir = vec2(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));
+  float reduce = max((nw + ne + sw + se) * (0.25 / 8.0), 1.0 / 128.0);
+  dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + reduce), -8.0, 8.0) * uTexel;
+  vec3 a = 0.5 * (texture2D(tColor, vUv + dir * (1.0 / 3.0 - 0.5)).rgb + texture2D(tColor, vUv + dir * (2.0 / 3.0 - 0.5)).rgb);
+  vec3 b = a * 0.5 + 0.25 * (texture2D(tColor, vUv - dir * 0.5).rgb + texture2D(tColor, vUv + dir * 0.5).rgb);
+  float lb = dot(b, L);
+  gl_FragColor = vec4(lb < lo || lb > hi ? a : b, 1.0);
 }`;
 
 const BLOOM_LEVELS = 6;

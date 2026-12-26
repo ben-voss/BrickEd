@@ -198,6 +198,34 @@ const fixed = (v: number, digits = 2) => v.toFixed(digits);
       ><input v-model="s.halfDepthOfField" type="checkbox" :disabled="!s.depthOfField || !realistic" /> Depth of field at half resolution
       <small v-if="detailed">Faster blur (realistic renderer)</small></label
     >
+    <p v-if="detailed" class="note">
+      How the realistic renderer (and reflections) keep what they draw first, for every pixel: lighter is quicker, and a little rougher.
+    </p>
+    <label class="row" title="Samples a pixel for smooth edges: each one more costs as much again"
+      >Multisampling
+      <select v-model.number="s.gbufferSamples" aria-label="Multisampling">
+        <option :value="4">4×</option>
+        <option :value="2">2×</option>
+        <option :value="0">Off</option>
+      </select></label
+    >
+    <label class="row" title="How finely colours and surface directions are kept"
+      >Precision
+      <select v-model="s.gbufferPrecision" aria-label="Precision">
+        <option value="half">16-bit</option>
+        <option value="albedo8">8-bit colours</option>
+        <option value="all8">8-bit colours and normals</option>
+      </select></label
+    >
+    <p v-if="s.gbufferPacked && s.gbufferPrecision === 'all8'" class="note">With three targets, normals stay 16-bit.</p>
+    <label title="Three targets in place of four: reflected light kept as brightness only"
+      ><input v-model="s.gbufferPacked" type="checkbox" /> Three targets
+      <small v-if="detailed">Less to store; reflected light's colour approximated</small></label
+    >
+    <label title="Smooths edges after drawing: for when multisampling is lower or off"
+      ><input v-model="s.fxaa" type="checkbox" /> Smooth edges (FXAA)
+      <small v-if="detailed">Cheap edge smoothing; softens fine detail a little</small></label
+    >
 
     <p><button @click="view.reset()">Reset to defaults</button></p>
   </div>
