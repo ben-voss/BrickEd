@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, type Page } from "@playwright/test";
-import { chooseCategory, compareImages, openModel } from "./helpers.ts";
+import { chooseCategory, compareImages, openModel, showPartsAs } from "./helpers.ts";
 
 /** Thumbnails of the rows on screen in the parts panel: [finished, total]. */
 const onScreen = (page: Page) =>
@@ -20,7 +20,7 @@ test("parts panel draws thumbnails of the parts on screen, in the current colour
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
-  await page.locator(".library").getByRole("radio", { name: "Grid" }).click();
+  await showPartsAs(page, "Grid");
   await chooseCategory(page, "Brick");
 
   await expect
@@ -63,8 +63,73 @@ test("parts panel draws thumbnails of the parts on screen, in the current colour
   expect(colour.cover).toBeGreaterThan(0.2);
   expect(colour.r).toBeGreaterThan(colour.gb * 2);
 
-  await page.locator(".library").getByRole("radio", { name: "Text" }).click();
+  await showPartsAs(page, "Text");
   await expect(page.locator(".results .thumb")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("parts can be filtered by a colour they were made in (from Rebrickable's data), drawn in it, and the filter cleared", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  const library = page.locator(".library");
+  await showPartsAs(page, "Text");
+  await chooseCategory(page, "Brick");
+  const numbers = () => library.locator(".results .num").allTextContents();
+  await expect.poll(async () => (await numbers()).length).toBeGreaterThan(50);
+  const all = await numbers();
+
+  const made: Record<string, number[]> = (await (await page.request.get("/api/rebrickable/data")).json()).partColours;
+  const filter = library.getByRole("button", { name: "Filter by colour" });
+  await expect(filter).toBeEnabled();
+  await filter.click();
+  const colours = page.getByRole("dialog", { name: "Filter by colour" });
+  // Trans-Clear (47): fewer bricks, each one Rebrickable lists in it.
+  await colours.locator(".chip[data-code='47']").click();
+  await expect(colours).toBeHidden();
+  await expect.poll(async () => (await numbers()).length).toBeLessThan(all.length);
+  const clear = await numbers();
+  expect(clear.length).toBeGreaterThan(0);
+  for (const n of clear) expect(made[n.toLowerCase()], n).toContain(47);
+  // The button shows the colour chosen.
+  await expect(library.getByRole("button", { name: "Made in Trans Clear" })).toBeVisible();
+
+  // Pictures are drawn in the colour filtered by, not the current colour (red):
+  // Blue (1) bricks are blue.
+  await showPartsAs(page, "Grid");
+  await library.getByRole("button", { name: "Made in Trans Clear" }).click();
+  await colours.locator(".chip[data-code='1']").click();
+  const blueness = () =>
+    library
+      .locator(".results img")
+      .first()
+      .evaluate(async (img: HTMLImageElement) => {
+        await img.decode();
+        const c = document.createElement("canvas");
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const g = c.getContext("2d")!;
+        g.drawImage(img, 0, 0);
+        const d = g.getImageData(0, 0, c.width, c.height).data;
+        let blue = 0;
+        let solid = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] <= 200) continue;
+          solid++;
+          if (d[i + 2] > d[i]) blue++;
+        }
+        return blue / Math.max(1, solid);
+      });
+  await expect.poll(blueness, { timeout: 10_000 }).toBeGreaterThan(0.8);
+
+  // Any Colour, in the colours, clears it.
+  await library.getByRole("button", { name: "Made in Blue" }).click();
+  await colours.getByRole("button", { name: "Any colour" }).click();
+  await expect(library.getByRole("button", { name: "Filter by colour" })).toBeVisible();
+  await showPartsAs(page, "Text");
+  await expect.poll(async () => (await numbers()).length).toBe(all.length);
   expect(errors).toEqual([]);
 });
 
@@ -204,7 +269,7 @@ test("big categories split into groups; a new category starts at the top; a part
   const errors = await openModel(page, "pyramid4");
   const select = page.locator(".library").getByRole("combobox", { name: "Category" });
   const results = page.locator(".library .results");
-  await page.locator(".library").getByRole("radio", { name: "Text" }).click();
+  await showPartsAs(page, "Text");
 
   // Brick has groups: Plain, Modified, Printed… Plain lists no printed bricks.
   await select.click();
@@ -313,7 +378,7 @@ test("the category dropdown leaves out categories the toggles leave empty; a new
   await library.getByRole("button", { name: "Substitutes" }).click();
 
   // "up down" among the plain brackets: the Up ones and the Down ones.
-  await library.getByRole("radio", { name: "Text" }).click();
+  await showPartsAs(page, "Text");
   await chooseCategory(page, "Bracket/Plain");
   const search = library.getByPlaceholder("Search parts");
   await search.fill("up down");
@@ -328,4 +393,23 @@ test("the category dropdown leaves out categories the toggles leave empty; a new
   await chooseCategory(page, "Plate");
   await expect(search).toHaveValue("");
   expect(errors).toEqual([]);
+});
+
+test("the colour filter's colours stay in the window, whole, when the Parts panel is narrow", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 600 });
+  await page.goto("/");
+  const library = page.locator(".library");
+  await expect.poll(async () => (await library.boundingBox())?.width).toBeLessThan(150);
+  await library.getByRole("button", { name: "Filter by colour" }).click();
+  const colours = page.getByRole("dialog", { name: "Filter by colour" });
+  const r = (await colours.boundingBox())!;
+  expect(r.x).toBeGreaterThanOrEqual(0);
+  expect(r.x + r.width).toBeLessThanOrEqual(360);
+  // Not cut off by the panel: a chip at the far right of the colours can be clicked.
+  const chips = colours.locator(".grid").first().locator(".chip");
+  const last = chips.nth(Math.min(9, (await chips.count()) - 1));
+  expect((await last.boundingBox())!.x).toBeGreaterThan((await library.boundingBox())!.width);
+  await last.click();
+  await expect(colours).toBeHidden();
+  await expect(library.getByRole("button", { name: /^Made in / })).toBeVisible();
 });

@@ -154,6 +154,17 @@ function onNavButton(e: MouseEvent) {
   e.stopPropagation(); // nothing in the page acts on them either (the views' orbit controls would start on the press)
 }
 
+/**
+ * A right-click in a text field is the field's: the browser's menu (or, in
+ * Electron, the main process's), with Cut, Copy and Paste. The panels' own
+ * menus never see it, whatever holds the field.
+ */
+function onTextContextMenu(e: MouseEvent) {
+  const t = e.target;
+  if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || (t instanceof HTMLElement && t.isContentEditable))
+    e.stopPropagation();
+}
+
 /** Reset Layout: the window's panels as they start (the store resets the document's views). */
 function resetLayout() {
   if (api) buildWindow(api);
@@ -171,6 +182,7 @@ onMounted(async () => {
   window.addEventListener("bricked:help", openHelp);
   window.addEventListener("bricked:export-image", openExportImage);
   window.addEventListener("keydown", onKey);
+  window.addEventListener("contextmenu", onTextContextMenu, true);
   window.addEventListener("keydown", onNavKey, true);
   window.addEventListener("keydown", onAltKey, true);
   window.addEventListener("keyup", onAltKey, true);
@@ -198,6 +210,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("bricked:help", openHelp);
   window.removeEventListener("bricked:export-image", openExportImage);
   window.removeEventListener("keydown", onKey);
+  window.removeEventListener("contextmenu", onTextContextMenu, true);
   window.removeEventListener("keydown", onNavKey, true);
   window.removeEventListener("keydown", onAltKey, true);
   window.removeEventListener("keyup", onAltKey, true);
