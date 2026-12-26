@@ -2,7 +2,7 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
-import type { LDrawFile } from "@core/ldraw/parse";
+import type { LDrawFile, TexmapCmd } from "@core/ldraw/parse";
 import { finishOf, resolveColor } from "@core/ldraw/colors";
 import type { ColorDef, LineData, LodData, PartGeometryData, PartStuds } from "@core/types";
 import { isDuploStud, isSnapStud, isTube } from "@core/ldraw/studSnap";
@@ -590,6 +590,106 @@ export function buildPartGeometry(
     ports: packPorts(portsOf(part.name, part.description, f0, portsFound, nozzles)),
     collision: collisionOf(f0),
   };
+}
+
+/**
+ * A part with a model's texmap laid on it, as flatten generates one for a
+ * copy under a model's or submodel's texmap (see FlatPlacement.drawn): the
+ * texmap, the part drawn once as it is, and END. Null for any other file.
+ */
+export function texmappedPartOf(file: LDrawFile): { part: string; texmap: TexmapCmd } | null {
+  const c = file.commands;
+  if (c.length !== 3) return null;
+  const [tex, ref, end] = c;
+  if (tex.t !== "texmap" || tex.next || ref.t !== 1 || end.t !== "texend") return null;
+  if (ref.color !== 16 || ref.invert || ref.only || ref.m.some((v, i) => v !== IDENTITY[i])) return null;
+  return { part: ref.file, texmap: tex };
+}
+
+/**
+ * A part's geometry with a texmap laid on it: as building flatten's
+ * generated part (see texmappedPartOf) gives, but from the part's own
+ * geometry, so a copy moved under a model's texmap needs only its image
+ * coordinates worked out again. Triangles the part prints itself keep their
+ * own image (the innermost texmap wins); the rest get `image`'s (its index,
+ * as MeshData.texcoords has it), a vertex split where triangles meeting at
+ * it need it at different places on the image (across a seam). Everything
+ * but the meshes is copied as it is.
+ */
+export function withTexmap(part: PartGeometryData, projection: Projection, image: number): PartGeometryData {
+  const layer = (image + 1) * (projection.wraps ? -1 : 1);
+  // (On a copy of the part: its arrays are its own, to be sent away.)
+  const level = (l: LodData) => {
+    const nv = l.positions.length / 3;
+    const own = l.texcoords;
+    const positions: number[] = [],
+      normals: number[] = [],
+      colors: number[] = [],
+      finishes: number[] = [];
+    const texcoords = new Float32Array(nv * 3);
+    if (own) texcoords.set(own);
+    const extra: number[] = []; // texcoords of split vertices
+    /** Whether a vertex has its image coordinates (its own texmap's, or set here). */
+    const claimed = new Uint8Array(nv);
+    if (own) for (let v = 0; v < nv; v++) claimed[v] = own[v * 3 + 2] !== 0 ? 1 : 0;
+    const splits = new Map<string, number>();
+    const indices = Uint32Array.from(l.indices);
+    const pts = new Float32Array(9);
+    const pos = l.positions;
+    for (let t = 0; t < indices.length; t += 3) {
+      // (A triangle's corners share their image: one printed by the part itself keeps it.)
+      if (own && own[indices[t] * 3 + 2] !== 0) continue;
+      for (let k = 0; k < 3; k++) {
+        const o = indices[t + k] * 3;
+        pts[k * 3] = pos[o];
+        pts[k * 3 + 1] = pos[o + 1];
+        pts[k * 3 + 2] = pos[o + 2];
+      }
+      const uv = triangleTexCoords(projection, pts);
+      for (let k = 0; k < 3; k++) {
+        const v = indices[t + k];
+        // (Image coordinates are float32 on the GPU: compared as stored.)
+        const u = Math.fround(uv[k * 2]),
+          w = Math.fround(uv[k * 2 + 1]);
+        if (!claimed[v]) {
+          claimed[v] = 1;
+          texcoords[v * 3] = u;
+          texcoords[v * 3 + 1] = w;
+          texcoords[v * 3 + 2] = layer;
+          continue;
+        }
+        if (texcoords[v * 3] === u && texcoords[v * 3 + 1] === w && texcoords[v * 3 + 2] === layer) continue;
+        const key = `${v}:${u},${w}`;
+        let s = splits.get(key);
+        if (s === undefined) {
+          s = nv + positions.length / 3;
+          splits.set(key, s);
+          for (let q = 0; q < 3; q++) positions.push(l.positions[v * 3 + q]);
+          for (let q = 0; q < 3; q++) normals.push(l.normals[v * 3 + q]);
+          for (let q = 0; q < 4; q++) colors.push(l.colors[v * 4 + q]);
+          for (let q = 0; q < 2; q++) finishes.push(l.finishes[v * 2 + q]);
+          extra.push(u, w, layer);
+        }
+        indices[t + k] = s;
+      }
+    }
+    const grow = (a: Float32Array, more: number[]) => {
+      const out = new Float32Array(a.length + more.length);
+      out.set(a);
+      out.set(more, a.length);
+      return out;
+    };
+    const total = nv + positions.length / 3;
+    l.positions = grow(l.positions, positions);
+    l.normals = grow(l.normals, normals);
+    l.colors = grow(l.colors, colors);
+    l.finishes = grow(l.finishes, finishes);
+    l.indices = total < 65536 ? Uint16Array.from(indices) : indices;
+    l.texcoords = grow(texcoords, extra);
+  };
+  const out = structuredClone(part);
+  for (const l of [out, out.lod1, out.lod2, out.logo]) if (l) level(l);
+  return out;
 }
 
 /** A description that says a part has pin holes. */

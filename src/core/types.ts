@@ -87,6 +87,13 @@ export interface PartGeometryData extends LodData {
 
   /** triangles before welding/degenerate removal */
   sourceTriangles: number;
+  /**
+   * The part whose shape this is, if another's: a copy with a model's
+   * texmap laid on it (see withTexmap) is that part's shape, printed. What
+   * goes by shape alone (the brick-grid volume's cells, baked occlusion) is
+   * made once for both.
+   */
+  shapeOf?: string;
   /** Studs of this part, drawn as instances of the worker's stud kinds (PartsResult.studKinds) (not in the mesh above). */
   studs: PartStuds;
   /**

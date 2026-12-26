@@ -5,10 +5,11 @@
 import { describe, expect, it } from "vitest";
 import { imageHash, parseLDraw, type LDrawFile, type TexmapCmd } from "../../src/core/ldraw/parse";
 import { projectionOf, texCoordOf, triangleTexCoords } from "../../src/core/ldraw/texmap";
-import { buildPartGeometry } from "../../src/worker/geometry";
+import { buildPartGeometry, IDENTITY as ID, texmappedPartOf, withTexmap } from "../../src/worker/geometry";
 import { LibraryService } from "../../src/main/library/LibraryService";
 import { testLibraryDir } from "../../build/devPaths.ts";
-import type { ColorDef } from "../../src/core/types";
+import type { ColorDef, LodData } from "../../src/core/types";
+import { libraryFiles } from "./libraryPorts";
 import { embeddedImages, isDataFile, isEmbeddedPart } from "../../src/core/document/Document";
 import { parseDocument, writeDocument } from "../../src/core/document/io";
 import { submodelFiles } from "../../src/core/document/submodels";
@@ -289,6 +290,76 @@ describe.runIf(LibraryService.isLibrary(testLibraryDir))("texmap images from the
     expect([...png.subarray(1, 4)].map((c) => String.fromCharCode(c)).join("")).toBe("PNG");
     expect(files["textures/87079pxf.png"]).toBe(files["87079PXF.png"]);
     expect(files["nope.png"]).toBeNull();
+  });
+});
+
+/** A mesh's triangles, each its corners' place and image coordinates (rounded), in a canonical order. */
+function texturedTriangles(l: LodData): string[] {
+  const corner = (v: number) =>
+    [...l.positions.subarray(v * 3, v * 3 + 3), ...(l.texcoords?.subarray(v * 3, v * 3 + 3) ?? [0, 0, 0])]
+      .map((x) => (Math.round(x * 1e4) / 1e4).toString())
+      .join(",");
+  const out: string[] = [];
+  for (let t = 0; t < l.indices.length; t += 3) {
+    const c = [0, 1, 2].map((k) => corner(l.indices[t + k]));
+    const first = c.indexOf([...c].sort()[0]);
+    out.push([0, 1, 2].map((k) => c[(first + k) % 3]).join(" "));
+  }
+  return out.sort();
+}
+
+describe.runIf(LibraryService.isLibrary(testLibraryDir))("a model's texmap laid on a part's geometry (withTexmap)", () => {
+  // Each laid on a part as flatten writes it (see texmappedPart), and as the part's own geometry with it laid on.
+  const cases: [string, string][] = [
+    ["3068b.dat", "PLANAR -20 -8 -20 20 -8 -20 -20 -8 20"],
+    ["3062b.dat", "CYLINDRICAL 0 -24 0 0 0 0 0 -24 -10 360"], // all the way round: a seam
+    ["3626c.dat", "SPHERICAL 0 -12 0 0 -12 -10 0 -24 0 360 180"],
+    ["87079pxf.dat", "PLANAR -40 -8 -20 40 -8 -20 -40 -8 20"], // printed itself: its print wins where it has one
+  ];
+  it("draws as building the generated part does: the same triangles, each corner in the same place on the same image", async () => {
+    const { files, colors } = await libraryFiles(cases.map(([n]) => n));
+    const images: string[] = [];
+    const image = (n: string) => (images.includes(n) ? images.indexOf(n) : images.push(n) - 1);
+    const resolve = (n: string) => files.get(n);
+    for (const [name, tex] of cases) {
+      const text = [`0 !TEXMAP START ${tex} model.png`, `1 16 0 0 0 1 0 0 0 1 0 0 0 1 ${name}`, "0 !TEXMAP END", ""].join("\n");
+      const wrapper = parseLDraw(text, "bricked-texmap/x.dat")[0];
+      wrapper.kind = "part";
+      const t = texmappedPartOf(wrapper)!;
+      expect(t.part).toBe(name);
+      const built = buildPartGeometry(wrapper, resolve, colors, new Set(), () => 0, image);
+      const base = buildPartGeometry(files.get(name)!, resolve, colors, new Set(), () => 0, image);
+      const laid = withTexmap(base, projectionOf(t.texmap, ID)!, image("model.png"));
+      expect(texturedTriangles(laid), name).toEqual(texturedTriangles(built));
+      const model = Math.abs(image("model.png") + 1);
+      expect([...laid.texcoords!].filter((v, i) => i % 3 === 2 && Math.abs(v) === model).length, name).toBeGreaterThan(9);
+      if (built.lod1) expect(texturedTriangles(laid.lod1!), `${name} lod1`).toEqual(texturedTriangles(built.lod1));
+      // The part's own geometry is left as it was, and its winding with it (BFC: the generated part has none).
+      expect(laid.bevel).toEqual(base.bevel);
+      expect(base.texcoords === undefined || !base.texcoords.some((v, i) => i % 3 === 2 && v === image("model.png") + 1)).toBe(true);
+    }
+    // (The printed tile keeps its own print: some triangles on another image than the model's.)
+    const printed = withTexmap(
+      buildPartGeometry(files.get("87079pxf.dat")!, resolve, colors, new Set(), () => 0, image),
+      projectionOf(
+        texmappedPartOf(
+          parseLDraw(`0 !TEXMAP START ${cases[3][1]} model.png\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 87079pxf.dat\n0 !TEXMAP END\n`, "x.dat")[0],
+        )!.texmap,
+        ID,
+      )!,
+      image("model.png"),
+    );
+    const layers = new Set([...printed.texcoords!].filter((_, i) => i % 3 === 2));
+    expect(layers.size).toBe(2);
+  });
+
+  it("knows only the generated form: a texmap, the part once as it is, END", () => {
+    const file = (lines: string[]) => parseLDraw(lines.join("\n"), "x.dat")[0];
+    const start = "0 !TEXMAP START PLANAR 0 0 0 1 0 0 0 0 1 a.png";
+    expect(texmappedPartOf(file([start, "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat", "0 !TEXMAP END"]))?.part).toBe("3001.dat");
+    expect(texmappedPartOf(file([start, "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat", "0 !TEXMAP END"]))).toBeNull();
+    expect(texmappedPartOf(file([start, "1 16 0 -8 0 1 0 0 0 1 0 0 0 1 3001.dat", "0 !TEXMAP END"]))).toBeNull();
+    expect(texmappedPartOf(file([start, "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat", "3 16 0 0 0 1 0 0 0 0 1", "0 !TEXMAP END"]))).toBeNull();
   });
 });
 

@@ -5,7 +5,9 @@
 /// <reference lib="webworker" />
 import { imageHash, parseLDraw, type LDrawFile } from "@core/ldraw/parse";
 import { parseLDConfig } from "@core/ldraw/colors";
-import { buildPartGeometry, buildStudGeometry, hiResName, logoName, lowResName } from "./geometry";
+import { buildPartGeometry, buildStudGeometry, hiResName, IDENTITY, logoName, lowResName, texmappedPartOf, withTexmap } from "./geometry";
+import { projectionOf } from "@core/ldraw/texmap";
+import { FileCache } from "./fileCache";
 import {
   texmapSizeFor,
   type ColorDef,
@@ -29,7 +31,10 @@ declare const self: DedicatedWorkerGlobalScope;
 /** Library endpoint base: "/api/" on the page's own origin (see shared/ipc.ts LIBRARY_BASE); a worker name overrides it. */
 const BASE = self.name || "/api/";
 
-const library = new Map<string, LDrawFile | null>();
+/** Commands of library files kept between builds: some 80 MB (see FileCache). */
+const LIBRARY_BUDGET = 400_000;
+/** Library files parsed so far (null: not in the library), the least used let go past LIBRARY_BUDGET. */
+const library = new FileCache(LIBRARY_BUDGET);
 /** Names served from the library's primitive folders (p/). */
 const primitives = new Set<string>();
 let colorsPromise: Promise<Map<number, ColorDef>> | null = null;
@@ -71,13 +76,23 @@ async function fetchBatch(names: string[]) {
   }
 }
 
-/** Parts embedded in the open document, overriding the library. */
-const embedded = new Map<string, LDrawFile>();
+/** The text each part embedded in the open document came as last (to see one change); not flatten's generated ones. */
+const embeddedText = new Map<string, string>();
+
+/**
+ * The geometry of parts under a model's texmap (see texmappedPartOf), kept
+ * as built (results' buffers are sent away), least recently used first: a
+ * copy moved under the texmap is laid on it again without rebuilding the
+ * part. Emptied when an embedded part changes (it may be one, or in one).
+ */
+const texmapBases = new Map<string, PartGeometryData>();
+const TEXMAP_BASES = 32;
 /** Stud primitives seen so far; the index is the stud kind. */
 const studNames: string[] = [];
 let studKindsBuilt = 0;
 
-const resolve = (n: string) => embedded.get(n) ?? library.get(n);
+// (A primitive let go is one again when fetched again.)
+library.onTrim = (names) => names.forEach((n) => primitives.delete(n));
 
 /**
  * Texmap images seen so far, by key (see PartsResult.images): "lib:" and a
@@ -188,7 +203,7 @@ async function decodeImage(base64: string): Promise<Uint8Array | null> {
 }
 
 /** The texmap images (by name, as written) the files of these parts use, all the way down. */
-function imagesOf(names: string[]): Set<string> {
+function imagesOf(names: string[], resolve: (n: string) => LDrawFile | null | undefined): Set<string> {
   const out = new Set<string>();
   const seen = new Set<string>();
   const visit = (name: string) => {
@@ -204,12 +219,31 @@ function imagesOf(names: string[]): Set<string> {
   return out;
 }
 
+/** The names flatten gives the parts it generates for copies under a model's texmap (see FlatPlacement.drawn). */
+const GENERATED = "bricked-texmap/";
+
 async function buildParts(id: number, request: PartsRequest): Promise<PartsResult> {
+  library.begin();
+  try {
+    return await buildPartsNow(id, request);
+  } finally {
+    library.end();
+  }
+}
+
+async function buildPartsNow(id: number, request: PartsRequest): Promise<PartsResult> {
   const progress = (message: string) => post({ type: "progress", id, message });
   const t0 = performance.now();
   const colors = await getColors();
 
+  // The document's embedded parts (and flatten's generated ones), for this build only: each request brings them all.
+  const embedded = new Map<string, LDrawFile>();
   for (const e of request.embedded) {
+    if (!e.name.startsWith(GENERATED)) {
+      const was = embeddedText.get(e.name);
+      if (was !== undefined && was !== e.text) texmapBases.clear();
+      embeddedText.set(e.name, e.text);
+    }
     const f = parseLDraw(e.text, e.name)[0];
     if (!f) continue;
     f.name = e.name;
@@ -217,6 +251,7 @@ async function buildParts(id: number, request: PartsRequest): Promise<PartsResul
     embedded.set(e.name, f);
     keepOwnImages(f);
   }
+  const resolve = (n: string) => embedded.get(n) ?? library.get(n);
   for (const im of request.images ?? []) {
     const key = imageHash(im.data);
     embeddedImages.set(im.name, key);
@@ -226,7 +261,7 @@ async function buildParts(id: number, request: PartsRequest): Promise<PartsResul
   // Fetch dependencies wave by wave: one request per level of the tree.
   let pending = new Set<string>();
   const need = (n: string) => {
-    if (!embedded.has(n) && !library.has(n)) pending.add(n);
+    if (!embedded.has(n) && library.get(n) === undefined) pending.add(n);
   };
   const visit = (f: LDrawFile) => f.refs.forEach(need);
   for (const n of request.names) {
@@ -267,7 +302,7 @@ async function buildParts(id: number, request: PartsRequest): Promise<PartsResul
   const parts: PartGeometryData[] = [];
   // The images first, so a texmap whose image is missing can draw its fallback instead.
   const first = imagesSent;
-  for (const name of imagesOf(request.names)) imageIndex(imageKey(name));
+  for (const name of imagesOf(request.names, resolve)) imageIndex(imageKey(name));
   const fresh = imageKeys.slice(first);
   imagesSent = imageKeys.length;
   const decoded = await fetchImages(fresh);
@@ -282,8 +317,48 @@ async function buildParts(id: number, request: PartsRequest): Promise<PartsResul
     }
     return imageIndex(key);
   };
+  // Parts laid under a model's texmap: built from the part's own geometry (kept for the next time).
+  const texmapped = new Map<string, NonNullable<ReturnType<typeof texmappedPartOf>>>();
+  for (const name of request.names) {
+    const f = embedded.get(name);
+    const t = f && texmappedPartOf(f);
+    if (t) texmapped.set(name, t);
+  }
+  const bases = new Set([...texmapped.values()].map((t) => t.part));
+  const baseOf = (part: string): PartGeometryData | null => {
+    let g = texmapBases.get(part);
+    if (g)
+      texmapBases.delete(part); // (to the end: just used)
+    else {
+      const file = resolve(part);
+      if (!file) return null;
+      g = buildPartGeometry(file, resolve, colors, missing, studKind, image);
+      if (texmapBases.size >= TEXMAP_BASES) texmapBases.delete(texmapBases.keys().next().value!);
+    }
+    texmapBases.set(part, g);
+    return g;
+  };
   request.names.forEach((name, i) => {
     if (i % 25 === 0) progress(`Building geometry ${i + 1} / ${request.names.length}…`);
+    const t = texmapped.get(name);
+    if (t) {
+      const base = baseOf(t.part);
+      if (!base) {
+        missing.add(t.part);
+        return;
+      }
+      const p = projectionOf(t.texmap, IDENTITY);
+      const k = p ? image(t.texmap.image) : -1;
+      const g = p && k >= 0 ? withTexmap(base, p, k) : structuredClone(base);
+      parts.push({ ...g, name, shapeOf: t.part });
+      return;
+    }
+    if (bases.has(name)) {
+      const base = baseOf(name);
+      if (base) parts.push(structuredClone(base));
+      else missing.add(name);
+      return;
+    }
     const file = resolve(name);
     if (!file) {
       missing.add(name);

@@ -25,6 +25,7 @@ and [links](https://example.com) in them.
 - glTF and OBJ export carry the prints (OBJ's as PNG images beside it).
 - Copying printed parts copies the images the model carries for them.
 - Prints' images are freed once nothing shows them, and small images take a quarter of the memory.
+- Moving parts under a model's texmap is several times faster: 64 at once take 10 to 25 ms.
 
 ### Export
 
@@ -37,6 +38,8 @@ and [links](https://example.com) in them.
 
 ### Faster drawing
 
+- The library files kept for building parts are let go, least used first, past about 80 MB: browsing many parts no longer
+  grows memory without end.
 - A view being turned, or with parts being dragged in it, is drawn with fewer pixels, and sharp again as soon as it
   stops. This makes each frame about four times quicker while it moves.
 - With one view in the window, it is drawn without copying its picture.

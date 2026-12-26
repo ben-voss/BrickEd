@@ -1380,13 +1380,14 @@ export class Viewer {
     if (this.style !== "realistic" || !this.partOcclusionOn) return;
     for (const b of [...this.batches, ...this.groundBatches]) {
       if (b.hasOwnMaterial) continue;
-      const name = b.data.name;
-      let entry = this.partOcclusion.get(name);
+      // (By shape: a texmapped copy's is its part's.)
+      const shape = shapeOf(b.data);
+      let entry = this.partOcclusion.get(shape);
       if (!entry) {
         this.occlusionBaker ??= new PartOcclusionBaker();
-        const field = this.occlusionBaker.bake(this.renderer, this.partGrid(name, b.data));
+        const field = this.occlusionBaker.bake(this.renderer, this.partGrid(b.data));
         entry = { field, material: field ? createRealisticOpaqueMaterial(partOcclusionUniforms(field)) : null };
-        this.partOcclusion.set(name, entry);
+        this.partOcclusion.set(shape, entry);
       }
       if (entry.material) b.setOwnMaterial(entry.material);
     }
@@ -1731,15 +1732,19 @@ export class Viewer {
       if (this.unused.size <= KEEP_UNUSED) break;
       this.unused.delete(part);
       if (this.inUse(part)) continue;
+      const data = this.partData.get(part);
       this.partData.delete(part);
       releaseLayers(this.partLayers.get(part) ?? []);
       this.partLayers.delete(part);
-      this.partGrids.delete(part);
-      const occlusion = this.partOcclusion.get(part);
+      // What goes by shape goes with the last part of that shape.
+      const shape = data ? shapeOf(data) : part;
+      if ([...this.partData.values()].some((d) => shapeOf(d) === shape)) continue;
+      this.partGrids.delete(shape);
+      const occlusion = this.partOcclusion.get(shape);
       if (occlusion) {
         occlusion.field?.dispose();
         occlusion.material?.dispose();
-        this.partOcclusion.delete(part);
+        this.partOcclusion.delete(shape);
       }
     }
   }
@@ -1888,9 +1893,10 @@ export class Viewer {
   }
 
   /** A part's fine cells, studs included (see partGrid.ts), made the first time they are asked for. */
-  private partGrid(name: string, data: PartGeometryData): PartGrid {
-    let g = this.partGrids.get(name);
-    if (!g) this.partGrids.set(name, (g = voxelizePart(data, data.studs, this.studKinds)));
+  private partGrid(data: PartGeometryData): PartGrid {
+    const shape = shapeOf(data);
+    let g = this.partGrids.get(shape);
+    if (!g) this.partGrids.set(shape, (g = voxelizePart(data, data.studs, this.studKinds)));
     return g;
   }
 
@@ -1916,14 +1922,14 @@ export class Viewer {
           const m = p.matrix.elements;
           const rgb = this.stampColour(p.color);
           if (was && was.part === name && sameMatrix(was.m, m) && sameRgb(was.rgb, rgb)) continue;
-          if (was) v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1, was.rgb);
-          const grid = this.partGrid(name, data);
-          v.stamp(name, grid, m, 1, rgb);
-          stamped.set(p.key, { part: name, m: Float32Array.from(m), rgb: [...rgb] });
+          if (was) v.stamp(was.shape, this.partGrids.get(was.shape)!, was.m, -1, was.rgb);
+          const shape = shapeOf(data);
+          v.stamp(shape, this.partGrid(data), m, 1, rgb);
+          stamped.set(p.key, { part: name, shape, m: Float32Array.from(m), rgb: [...rgb] });
         }
         for (const [key, was] of stamped) {
           if (was.part !== name || seen.has(key)) continue;
-          v.stamp(was.part, this.partGrids.get(was.part)!, was.m, -1, was.rgb);
+          v.stamp(was.shape, this.partGrids.get(was.shape)!, was.m, -1, was.rgb);
           stamped.delete(key);
         }
       }
@@ -1980,12 +1986,13 @@ export class Viewer {
     const stamped = new Map<string, Stamped>();
     for (const b of this.batches) {
       const name = b.data.name;
-      const grid = this.partGrid(name, b.data);
+      const shape = shapeOf(b.data);
+      const grid = this.partGrid(b.data);
       for (const p of b.placements) {
         if (p.key === undefined) continue;
         const rgb = this.stampColour(p.color);
-        v.stamp(name, grid, p.matrix.elements, 1, rgb);
-        stamped.set(p.key, { part: name, m: Float32Array.from(p.matrix.elements), rgb: [...rgb] });
+        v.stamp(shape, grid, p.matrix.elements, 1, rgb);
+        stamped.set(p.key, { part: name, shape, m: Float32Array.from(p.matrix.elements), rgb: [...rgb] });
       }
     }
     this.volume = { view: new VolumeView(v), stamped };
@@ -3179,8 +3186,13 @@ export function glassOpacity(rgb: readonly number[], alpha: number): [number, nu
   return [1 - 0.81 * t(0), 1 - 0.81 * t(1), 1 - 0.81 * t(2)];
 }
 
+/** What a part's shape goes by (see PartGeometryData.shapeOf). */
+const shapeOf = (data: PartGeometryData) => data.shapeOf ?? data.name;
+
 interface Stamped {
   part: string;
+  /** Its part's shape (see shapeOf): the grid it was stamped with. */
+  shape: string;
   m: Float32Array;
   /** As stampColour: linear rgb, metalness, and opacity if transparent. */
   rgb: number[];
