@@ -2,7 +2,7 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
-import { app, BrowserWindow, dialog, ipcMain, screen, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell } from "electron";
 import fsp from "node:fs/promises";
 import fs from "node:fs";
 import path from "node:path";
@@ -22,6 +22,7 @@ import {
 import { LibraryHost } from "./library/LibraryHost";
 import { handleAppProtocol, registerAppScheme } from "./appProtocol";
 import { buildMenu, focusedWindow, setMenuState } from "./menu";
+import { textMenuTemplate } from "./textMenu";
 import { startUpdates, type Updates } from "./updater";
 import type { ExampleEntry } from "@shared/examples";
 import type { ViewStateEntry } from "@shared/viewState";
@@ -126,6 +127,11 @@ async function createWindow(): Promise<BrowserWindow> {
   win.on("closed", () => {
     windows.delete(win);
     if (!windows.size) setMenuState(null); // on a Mac the app stays open: grey out the document's items
+  });
+  // Text fields and selected text get the usual Cut, Copy and Paste menu (the page draws its other menus).
+  win.webContents.on("context-menu", (_e, params) => {
+    const template = textMenuTemplate(params);
+    if (template.length) Menu.buildFromTemplate(template).popup({ window: win });
   });
   // Links in the page (Help, About) open in the browser; the window never navigates away or opens another.
   win.webContents.setWindowOpenHandler(({ url }) => {

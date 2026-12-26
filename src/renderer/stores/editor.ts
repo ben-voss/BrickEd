@@ -366,6 +366,17 @@ export const useEditorStore = defineStore("editor", () => {
       ...Object.fromEntries(TOOL_PANELS.map((p) => [panelCommand(p.id), on(true, openPanels.value.includes(p.id))])),
       // The Start page in front: nothing to act on but itself.
       ...(editor.value ? {} : Object.fromEntries(DOCUMENT_COMMANDS.map((c) => [c, on(false)]))),
+      // A text field's own: always there to act on its text. (A greyed-out item would also take
+      // its key, so ⌘C and the rest would do nothing in the field.)
+      ...(editing && {
+        undo: on(true),
+        redo: on(true),
+        cut: on(true),
+        copy: on(true),
+        paste: on(true),
+        "select-all": on(true),
+      }),
+      ...(!editing && selected && { copy: on(true) }),
       close: on(!!editor.value || startShown.value),
       "start-page": on(!startShown.value),
     };
