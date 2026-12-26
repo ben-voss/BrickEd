@@ -45,6 +45,7 @@ import { BounceLight, type BounceLighting, type BounceUpdates } from "./volume/B
 import { studioIrradiance } from "./studioLight";
 import { GROUND_BLENDING, SUN_FILTER_LAYER, SUN_RADIUS, groundWithSoftSun, sunShadowUniforms } from "./volume/sunShadow";
 import { PartOcclusionBaker, partOcclusionUniforms, type PartOcclusion } from "./volume/partOcclusion";
+import { holdLayers, layersOfPart, releaseLayers } from "./texmaps";
 import type { ColorDef, PartGeometryData } from "@core/types";
 import {
   createConditionalLineMaterial,
@@ -197,6 +198,9 @@ export interface ReferenceSnapshot {
 
 /** The part shown by each view's axis indicator: a 2x4 brick. */
 export const INDICATOR_PART = "3001.dat";
+
+/** Parts with geometry nothing uses that are kept (the most recently unused): undo, or a part put back, needs no fetch. */
+export const KEEP_UNUSED = 64;
 /** The largest exported picture: on a side, and in all (the screen-space targets take ~100 bytes a pixel). */
 const MAX_IMAGE_SIDE = 8192;
 const MAX_IMAGE_PIXELS = 36e6;
@@ -331,6 +335,15 @@ export class Viewer {
   private batches: PartBatch[] = [];
   /** Geometry from the worker, kept so batches can be recreated (more copies, new transparent colours). */
   private readonly partData = new Map<string, PartGeometryData>();
+  /** The texmap layers each part's geometry holds (see texmaps.ts), released when it goes. */
+  private readonly partLayers = new Map<string, number[]>();
+  /**
+   * Parts with geometry that nothing draws or wants, least recently used
+   * first: the oldest go once there are more than KEEP_UNUSED (see dropUnused).
+   */
+  private readonly unused = new Set<string>();
+  /** Parts the document has copies of, drawn or not (hidden ones too): kept (see setWanted). */
+  private wanted = new Set<string>();
   private studKinds: PartGeometryData[] = [];
   private kindBoxes: Box3[] = [];
   /** Placement key -> where it is drawn; rebuilt lazily after changes. */
@@ -1648,7 +1661,15 @@ export class Viewer {
 
   /** Geometry from the worker. Stud kinds keep the worker's indices. */
   addGeometry(parts: PartGeometryData[], studKinds: { kind: number; data: PartGeometryData }[]) {
-    for (const p of parts) this.partData.set(p.name, p);
+    for (const p of parts) {
+      const was = this.partLayers.get(p.name);
+      const layers = layersOfPart(p);
+      holdLayers(layers);
+      if (was) releaseLayers(was);
+      this.partLayers.set(p.name, layers);
+      this.partData.set(p.name, p);
+      this.markUsed(p.name);
+    }
     for (const k of studKinds) {
       this.studKinds[k.kind] = k.data;
       this.kindBoxes[k.kind] = new Box3().setFromArray(k.data.positions);
@@ -1662,7 +1683,9 @@ export class Viewer {
    */
   forgetGeometry() {
     this.clear();
+    this.releaseAllLayers();
     this.partData.clear();
+    this.unused.clear();
     this.studKinds.length = 0;
     this.partGrids.clear();
     this.forgetPartOcclusion();
@@ -1671,6 +1694,59 @@ export class Viewer {
 
   hasGeometry(part: string): boolean {
     return this.partData.has(part);
+  }
+
+  /**
+   * The parts the document has copies of (drawn or hidden), and those it
+   * draws them from: their geometry is kept. Any other part's goes once it
+   * is among the oldest of more than KEEP_UNUSED nothing uses (see dropUnused).
+   */
+  setWanted(parts: Iterable<string>) {
+    const was = this.wanted;
+    this.wanted = new Set(parts);
+    for (const p of was) if (!this.wanted.has(p)) this.markUsed(p);
+    for (const p of this.wanted) this.unused.delete(p);
+    this.dropUnused();
+  }
+
+  /** Whether anything draws or wants a part's geometry (the model, the ground, the indicator). */
+  private inUse(part: string): boolean {
+    return (
+      part === INDICATOR_PART ||
+      this.wanted.has(part) ||
+      this.batchByPart.has(part) ||
+      this.groundBatches.some((b) => b.group.name === part)
+    );
+  }
+
+  /** A part's use may have changed: if nothing uses it, it is the most recently unused. */
+  private markUsed(part: string) {
+    this.unused.delete(part);
+    if (this.partData.has(part) && !this.inUse(part)) this.unused.add(part);
+  }
+
+  /** Drops the geometry of the parts unused longest, past KEEP_UNUSED (kept a while: undo, a part put back). */
+  private dropUnused() {
+    for (const part of this.unused) {
+      if (this.unused.size <= KEEP_UNUSED) break;
+      this.unused.delete(part);
+      if (this.inUse(part)) continue;
+      this.partData.delete(part);
+      releaseLayers(this.partLayers.get(part) ?? []);
+      this.partLayers.delete(part);
+      this.partGrids.delete(part);
+      const occlusion = this.partOcclusion.get(part);
+      if (occlusion) {
+        occlusion.field?.dispose();
+        occlusion.material?.dispose();
+        this.partOcclusion.delete(part);
+      }
+    }
+  }
+
+  private releaseAllLayers() {
+    for (const layers of this.partLayers.values()) releaseLayers(layers);
+    this.partLayers.clear();
   }
 
   /** A part's full model (mesh with its studs, in part space), for export; undefined if its geometry isn't loaded. */
@@ -1796,6 +1872,8 @@ export class Viewer {
     this.updateVolume(changes);
     if (this.volumeShown) for (const b of this.modelBatches) b.group.visible = false;
     this.resetHistory();
+    for (const name of changes.keys()) this.markUsed(name);
+    this.dropUnused();
     return performance.now() - t0;
   }
 
@@ -1978,8 +2056,10 @@ export class Viewer {
       this.groundRoot.remove(b.group);
       b.dispose();
     }
+    const parts = this.groundBatches.map((b) => b.group.name);
     this.groundBatches = [];
     this.groundStuds = null;
+    for (const p of parts) this.markUsed(p);
   }
 
   /** Bounds of the copies in `batches`, in LDraw (model) space. */
@@ -3063,6 +3143,7 @@ export class Viewer {
   dispose() {
     renderHub.remove(this);
     this.clear();
+    this.releaseAllLayers();
     if (this.tieTimer !== null) clearTimeout(this.tieTimer);
     if (this.probesTimer !== null) clearTimeout(this.probesTimer);
     for (const id of [...this.views.keys()]) this.removeView(id);

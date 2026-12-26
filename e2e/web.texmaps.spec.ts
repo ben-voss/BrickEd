@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 import fs from "node:fs";
+import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { command, openModel } from "./helpers.ts";
 import { exampleModel } from "../build/devPaths.ts";
@@ -260,6 +261,63 @@ for (const file of ["texmaps-library.ldr", "texmaps-own.mpd", "texmaps-studio.io
     expect(await page.evaluate(() => (window as any).brickedStore.editor.lastSync.missing)).toEqual([]);
     expect(errors).toEqual([]);
   });
+
+/** How many texmap layers are in use (see texmaps.ts). */
+const usedLayers = (page: Page) =>
+  page.evaluate(async (file) => {
+    // (The app's own module: the dev server serves files outside its root under /@fs/.)
+    const m = await import(/* @vite-ignore */ `/@fs${file}`);
+    await new Promise((r) => setTimeout(r, 50)); // (past takeImages' hold)
+    return (m.texmapLayers() as { name: string; refs: number }[]).length;
+  }, path.resolve("src/render/texmaps.ts"));
+
+test("a document's images are freed when it closes, and come back when it opens again", async ({ page }) => {
+  const layers = () => usedLayers(page);
+  await openModel(page, "pyramid4");
+  const before = await layers();
+  await openExample(page, "texmaps-library.ldr");
+  const open = await layers();
+  expect(open - before).toBeGreaterThanOrEqual(8);
+  await command(page, "close");
+  await expect.poll(layers).toBe(before);
+  // Opened again, every print is back (and drawn: the shown model has its layers again).
+  await openExample(page, "texmaps-library.ldr");
+  expect(await layers()).toBe(open);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).brickedStore.editor.lastSync.missing)).toEqual([]);
+});
+
+test("a part's images are freed with its geometry once it is long unused, and asked for again when it is back", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await openExample(page, "texmaps-library.ldr");
+  const open = await usedLayers(page);
+  await command(page, "select-all");
+  await command(page, "delete");
+  await expect.poll(() => usedLayers(page)).toBe(open); // (kept a while: KEEP_UNUSED)
+  // As if many other parts had gone unused since (more than KEEP_UNUSED): these are the oldest, and go.
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const v = (window as any).brickedStore.editor.viewer;
+    for (let i = 0; i < 100; i++) v.unused.add(`unused${i}.dat`);
+    v.dropUnused();
+  });
+  expect(await usedLayers(page)).toBe(0);
+  // Back (undo): its geometry fetched again, and its images, which the worker had sent before.
+  await command(page, "undo");
+  await expect.poll(() => usedLayers(page)).toBe(open);
+  await expect
+    .poll(() =>
+      page.evaluate(async (file) => {
+        const m = await import(/* @vite-ignore */ `/@fs${file}`);
+        const ls = m.texmapLayers() as { layer: number }[];
+        // Every layer has its image (no layer left clear).
+        return ls.every((l) => (m.layerPixels(l.layer) as { pixels: Uint8Array }).pixels.some((v) => v !== 0));
+      }, path.resolve("src/render/texmaps.ts")),
+    )
+    .toBe(true);
+  expect(errors).toEqual([]);
+});
 
 test("export as glTF carries the prints: images baked onto their colours, with texture coordinates", async ({ page }) => {
   await openExample(page, "texmaps-own.mpd");

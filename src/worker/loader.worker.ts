@@ -7,7 +7,7 @@ import { imageHash, parseLDraw, type LDrawFile } from "@core/ldraw/parse";
 import { parseLDConfig } from "@core/ldraw/colors";
 import { buildPartGeometry, buildStudGeometry, hiResName, logoName, lowResName } from "./geometry";
 import {
-  TEXMAP_SIZE,
+  texmapSizeFor,
   type ColorDef,
   type PartGeometryData,
   type PartsRequest,
@@ -120,7 +120,12 @@ async function fetchImages(keys: string[]): Promise<(Uint8Array | null)[]> {
   return Promise.all(
     keys.map((k) => {
       const b64 = k.startsWith("lib:") ? fromLibrary.get(k.slice(4)) : embeddedData.get(k);
-      return b64 ? decodeImage(b64) : null;
+      return b64
+        ? decodeImage(b64).then((data) => {
+            if (data) imageSizes.set(k, Math.sqrt(data.length / 4));
+            return data;
+          })
+        : null;
     }),
   );
 }
@@ -151,8 +156,11 @@ const toLinear = Float32Array.from({ length: 256 }, (_, i) => {
 });
 const toSrgb = (l: number) => Math.round(255 * (l <= 0.0031308 ? l * 12.92 : 1.055 * l ** (1 / 2.4) - 0.055));
 
+/** Each image's size (see TEXMAP_SIZES), by key, once decoded. */
+const imageSizes = new Map<string, number>();
+
 /**
- * A PNG (base64) as TEXMAP_SIZE square RGBA, premultiplied by its alpha (so
+ * A PNG (base64) as square RGBA (its size by texmapSizeFor), premultiplied by its alpha (so
  * it filters cleanly: no fringe of the colour under clear pixels), or null if
  * it can't be read. Premultiplied in linear light and stored as sRGB, which
  * the GPU turns back into linear exactly as it samples.
@@ -161,12 +169,13 @@ async function decodeImage(base64: string): Promise<Uint8Array | null> {
   try {
     const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
     const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-    const canvas = new OffscreenCanvas(TEXMAP_SIZE, TEXMAP_SIZE);
+    const size = texmapSizeFor(bitmap.width, bitmap.height);
+    const canvas = new OffscreenCanvas(size, size);
     const g = canvas.getContext("2d")!;
     g.imageSmoothingQuality = "high";
-    g.drawImage(bitmap, 0, 0, TEXMAP_SIZE, TEXMAP_SIZE);
+    g.drawImage(bitmap, 0, 0, size, size);
     bitmap.close();
-    const data = new Uint8Array(g.getImageData(0, 0, TEXMAP_SIZE, TEXMAP_SIZE).data.buffer);
+    const data = new Uint8Array(g.getImageData(0, 0, size, size).data.buffer);
     for (let i = 0; i < data.length; i += 4) {
       const a = data[i + 3];
       if (a === 255) continue;
@@ -287,7 +296,7 @@ async function buildParts(id: number, request: PartsRequest): Promise<PartsResul
     studKinds.push({ kind: studKindsBuilt, data: buildStudGeometry(studNames[studKindsBuilt], resolve, colors, missing) });
   }
   // Every image so far by name (a part may use one another request is still fetching), each one's data once.
-  const images: PartsResult["images"] = imageKeys.map((name) => ({ name }));
+  const images: PartsResult["images"] = imageKeys.map((name) => ({ name, size: imageSizes.get(name) }));
   fresh.forEach((_, i) => (images[first + i].data = decoded[i]));
   const t2 = performance.now();
   return { parts, studKinds, images, missing: [...missing].sort(), filesLoaded, timings: { fetchParse: t1 - t0, geometry: t2 - t1 } };
@@ -334,6 +343,13 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
   try {
     if (msg.type === "colors") {
       post({ type: "colors", id: msg.id, colors: [...(await getColors()).values()] });
+    } else if (msg.type === "images") {
+      const decoded = await fetchImages(msg.names);
+      const images = msg.names.map((name, i) => ({ name, size: imageSizes.get(name), data: decoded[i] }));
+      post(
+        { type: "images", id: msg.id, images },
+        images.flatMap((im) => (im.data ? [im.data.buffer] : [])),
+      );
     } else {
       const result = await buildParts(msg.id, msg.request);
       post({ type: "parts", id: msg.id, result }, transferables(result));

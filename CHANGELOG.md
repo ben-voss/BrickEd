@@ -24,6 +24,7 @@ and [links](https://example.com) in them.
 - Prints on transparent parts are opaque ink, not tinted glass.
 - glTF export carries the prints.
 - Copying printed parts copies the images the model carries for them.
+- Prints' images are freed once nothing shows them, and small images take a quarter of the memory.
 
 ### Building
 

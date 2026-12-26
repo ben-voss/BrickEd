@@ -175,6 +175,9 @@ export class SceneSync {
       flat = flattened(); // it may have changed while waiting
     }
 
+    // (What the document has, hidden copies too, keeps its geometry: see Viewer.setWanted.)
+    this.viewer.setWanted(flat.placements.flatMap(needed));
+
     const byPart = new Map<string, FlatPlacement[]>();
     for (const p of flat.placements) {
       const drawn = p.drawn && this.viewer.hasGeometry(p.drawn) ? p.drawn : p.part;

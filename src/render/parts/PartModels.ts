@@ -6,6 +6,7 @@ import { Box3, Matrix3, Matrix4, Vector3 } from "three";
 import { normaliseName } from "@core/ldraw/parse";
 import type { ColorDef, LodData, PartGeometryData } from "@core/types";
 import { GeometryClient } from "../GeometryClient";
+import { holdLayers, layersOfPart, releaseLayers } from "../texmaps";
 
 /**
  * Library parts as single self-contained models (mesh, studs, edge and
@@ -46,6 +47,8 @@ export class PartModels {
   private colourMap = new Map<number, ColorDef>();
   /** Built parts, least recently used first; null = could not be built. */
   private readonly built = new Map<string, PartModel | null>();
+  /** The texmap layers each built part holds (see texmaps.ts), released when it is dropped. */
+  private readonly held = new Map<string, number[]>();
   /** Stud geometry by kind, kept for the life of the worker. */
   private readonly studKinds: PartGeometryData[] = [];
   /** Loads run one at a time, so stud kinds always arrive before parts that use them. */
@@ -87,13 +90,18 @@ export class PartModels {
         for (const n of names) {
           const p = byName.get(n);
           this.built.set(n, p ? assemblePart(p, this.studKinds, (c) => this.colourMap.get(c)) : null);
+          if (p) {
+            const layers = layersOfPart(p);
+            holdLayers(layers);
+            this.held.set(n, layers);
+          }
         }
       } catch {
         for (const n of names) this.built.set(n, null);
       }
       for (const n of this.built.keys()) {
         if (this.built.size <= CACHE) break;
-        this.built.delete(n);
+        this.drop(n);
       }
     };
     const next = this.chain.then(run);
@@ -101,9 +109,15 @@ export class PartModels {
     return next;
   }
 
+  private drop(name: string) {
+    this.built.delete(name);
+    releaseLayers(this.held.get(name) ?? []);
+    this.held.delete(name);
+  }
+
   dispose() {
     this.worker.dispose();
-    this.built.clear();
+    for (const n of [...this.built.keys()]) this.drop(n);
   }
 }
 

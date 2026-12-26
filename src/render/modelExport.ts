@@ -22,7 +22,7 @@ import {
 import { finishOf } from "@core/ldraw/colors";
 import { toColumnMajor } from "@core/ldraw/matrix";
 import type { Mat } from "@core/document/Document";
-import { TEXMAP_SIZE, type ColorDef } from "@core/types";
+import type { ColorDef } from "@core/types";
 import type { PartModel } from "./parts/PartModels";
 
 /**
@@ -60,11 +60,11 @@ export interface ExportSource {
   label(part: string): string;
   colour(code: number): ColorDef | undefined;
   /**
-   * A texmap image's pixels, by its layer (see PartModel.texcoords):
-   * TEXMAP_SIZE square RGBA, premultiplied by alpha in linear light and
-   * stored as sRGB (see PartsResult.images). None: images left out.
+   * A texmap image's pixels, by its layer (see PartModel.texcoords): `size`
+   * square RGBA, premultiplied by alpha in linear light and stored as sRGB
+   * (see PartsResult.images). None: images left out.
    */
-  image?(layer: number): Uint8Array | null;
+  image?(layer: number): { pixels: Uint8Array; size: number } | null;
 }
 
 /** LDraw space to the exported space: upright, in metres. */
@@ -125,8 +125,8 @@ function colourMaterial(name: string, rgb: readonly number[], alpha: number, fin
   return m;
 }
 
-/** The size a texmap's image is baked at for export (a quarter of its pixels: plenty for a print). */
-const BAKE_SIZE = TEXMAP_SIZE / 2;
+/** The size a texmap's image is baked at for export (the smaller texmap size: plenty for a print). */
+const BAKE_SIZE = 512;
 
 const srgbToLinear = Float32Array.from({ length: 256 }, (_, i) => {
   const c = i / 255;
@@ -143,15 +143,17 @@ const toBaked = (t: number) => (t * BAKE_SIZE + 1) / (BAKE_SIZE + 2);
  * that repeats across (`wraps`) has the border above and below only.
  */
 export function bakeTexmap(
-  pixels: Uint8Array,
+  image: { pixels: Uint8Array; size: number },
   rgb: readonly number[],
   wraps: boolean,
 ): { data: Uint8Array; width: number; height: number } {
+  const { pixels, size } = image;
   const width = wraps ? BAKE_SIZE : BAKE_SIZE + 2;
   const height = BAKE_SIZE + 2;
   const data = new Uint8Array(width * height * 4);
   const ox = wraps ? 0 : 1;
-  const k = TEXMAP_SIZE / BAKE_SIZE;
+  // (Images are at least BAKE_SIZE: each baked pixel is a k x k of the image's.)
+  const k = Math.max(1, Math.round(size / BAKE_SIZE));
   const toSrgb8 = (l: number) => Math.round(255 * Math.min(1, toSrgb(l)));
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) {
@@ -163,7 +165,7 @@ export function bakeTexmap(
       if (ix >= 0 && ix < BAKE_SIZE && iy >= 0 && iy < BAKE_SIZE)
         for (let dy = 0; dy < k; dy++)
           for (let dx = 0; dx < k; dx++) {
-            const p = ((iy * k + dy) * TEXMAP_SIZE + ix * k + dx) * 4;
+            const p = ((iy * k + dy) * size + ix * k + dx) * 4;
             for (let c = 0; c < 3; c++) sum[c] += srgbToLinear[pixels[p + c]];
             sum[3] += pixels[p + 3] / 255;
           }

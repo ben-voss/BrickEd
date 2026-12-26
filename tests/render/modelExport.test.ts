@@ -76,7 +76,8 @@ describe("3D export", () => {
     // A clear image with one opaque white pixel, top left.
     const pixels = new Uint8Array(TEXMAP_SIZE * TEXMAP_SIZE * 4);
     pixels.fill(255, 0, 4);
-    const src: ExportSource = { ...source([]), model: () => m, image: (l) => (l === 0 ? pixels : null) };
+    const img = { pixels, size: TEXMAP_SIZE };
+    const src: ExportSource = { ...source([]), model: () => m, image: (l) => (l === 0 ? img : null) };
     const root = exportScene(
       {
         ...src,
@@ -98,14 +99,19 @@ describe("3D export", () => {
     expect(uv.getX(3)).toBeCloseTo(1 / (S + 2));
     expect(uv.getX(4)).toBeCloseTo((S + 1) / (S + 2));
     // The baked image: the colour in the border, the image over it inside (a quarter of the white pixel).
-    const { data, width, height } = bakeTexmap(pixels, [1, 0, 0], false);
+    const { data, width, height } = bakeTexmap(img, [1, 0, 0], false);
     expect([width, height]).toEqual([S + 2, S + 2]);
     expect([...data.subarray(0, 4)]).toEqual([255, 0, 0, 255]);
     const inside = data.subarray((width + 1) * 4, (width + 1) * 4 + 4);
     expect(inside[0]).toBe(255);
     expect(inside[1]).toBeGreaterThan(100);
     expect([...data.subarray((width * 2 + 2) * 4, (width * 2 + 2) * 4 + 4)]).toEqual([255, 0, 0, 255]);
-    expect(bakeTexmap(pixels, [1, 0, 0], true).width).toBe(S);
+    expect(bakeTexmap(img, [1, 0, 0], true).width).toBe(S);
+    // From a smaller image (512: TEXMAP_SIZES), pixel for pixel: the white one whole.
+    const small = new Uint8Array(512 * 512 * 4);
+    small.fill(255, 0, 4);
+    const baked = bakeTexmap({ pixels: small, size: 512 }, [1, 0, 0], false);
+    expect([...baked.data.subarray((baked.width + 1) * 4, (baked.width + 1) * 4 + 4)]).toEqual([255, 255, 255, 255]);
   });
 
   it("writes OBJ with every copy, upright in metres, and its MTL", () => {

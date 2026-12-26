@@ -16,8 +16,18 @@ export interface ColorDef {
   material: "plastic" | "chrome" | "metal" | "pearl" | "rubber" | "other";
 }
 
-/** The size, in pixels, each texmap image is stretched to (square) for the texture holding them all. */
+/**
+ * The sizes, in pixels, texmap images are stretched to (square), smallest
+ * first: each image the smallest its own width and height fit (the largest
+ * for any bigger), as the layer of the texture holding that size's images.
+ * (Most of the library's are 512 or less.)
+ */
+export const TEXMAP_SIZES = [512, 1024] as const;
+/** The largest of TEXMAP_SIZES. */
 export const TEXMAP_SIZE = 1024;
+
+/** The size (of TEXMAP_SIZES) an image of this width and height is stretched to. */
+export const texmapSizeFor = (width: number, height: number) => TEXMAP_SIZES.find((s) => Math.max(width, height) <= s) ?? TEXMAP_SIZE;
 
 /** Shaded triangles (indexed, welded, smoothed) for one detail level. */
 export interface MeshData {
@@ -164,21 +174,26 @@ export interface PartsResult {
    * content (so two documents' images of the same name are kept apart).
    * Each one's `data` comes
    * once, in the first result after it is met: the image as RGBA bytes
-   * (premultiplied by alpha), TEXMAP_SIZE square (stretched to it: texmaps
-   * cover their image 0 to 1 whatever its shape), or null if it couldn't be
-   * found or read.
+   * (premultiplied by alpha), `size` square (one of TEXMAP_SIZES, stretched to
+   * it: texmaps cover their image 0 to 1 whatever its shape), or null if it
+   * couldn't be found or read. `size` is given every time once it is known.
    */
-  images: { name: string; data?: Uint8Array | null }[];
+  images: { name: string; size?: number; data?: Uint8Array | null }[];
   /** Files that couldn't be found (requested parts or their subfiles). */
   missing: string[];
   filesLoaded: number;
   timings: { fetchParse: number; geometry: number };
 }
 
-export type WorkerRequest = { type: "colors"; id: number } | { type: "parts"; id: number; request: PartsRequest };
+export type WorkerRequest =
+  | { type: "colors"; id: number }
+  | { type: "parts"; id: number; request: PartsRequest }
+  /** Images again, by name (as PartsResult.images names them): one whose layer was freed, needed again. */
+  | { type: "images"; id: number; names: string[] };
 
 export type WorkerResponse =
   | { type: "progress"; id: number; message: string }
   | { type: "colors"; id: number; colors: ColorDef[] }
   | { type: "parts"; id: number; result: PartsResult }
+  | { type: "images"; id: number; images: PartsResult["images"] }
   | { type: "error"; id: number; message: string };

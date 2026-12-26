@@ -88,6 +88,8 @@ export class FakeViewer {
   hasGeometry(part: string) {
     return this.geometry.has(part);
   }
+  /** (Geometry is never dropped here: see Viewer.setWanted.) */
+  setWanted() {}
   addGeometry(parts: PartGeometryData[]) {
     for (const p of parts) this.geometry.add(p.name);
   }
