@@ -226,11 +226,12 @@ Press on a selected part and drag to move the selection. Dragging anywhere else 
 
 ### Stud snapping
 
-New parts, pasted parts and dragged parts go onto the studs of the part under the pointer, as real bricks join:
+New parts, pasted parts and dragged parts go onto the studs of the part under the pointer, as real bricks join, or under it:
 
 - **Where:** the part's underside goes on the stud nearest the pointer, and the part moves a whole stud at a time as the pointer moves.
 - **Turned:** the part stands along the stud, so studs on the side of a part (SNOT bricks, headlight bricks) take parts sideways. Of the four quarter turns about the stud, it keeps the one closest to how it was turned.
 - **Underneath:** parts sit by the tubes under them where they have them, so a plate with a towball, a ladder or a bar below it sits on the studs by its tubes, with the rest hanging past them. Duplo parts go onto Duplo studs, and onto ordinary studs as Duplo does, over four of them.
+- **Under a part:** looking at a part's underside from below, a part goes under it instead, its studs up in the part's underside. Whichever is nearer the pointer wins: the studs on top, or the underside.
 - **Groups:** a dragged or pasted selection moves as one, by the part grabbed or one of the parts at its bottom.
 - **When not:** over a part with no studs near the pointer (a tile, the side of a tall part), or over empty space, parts land on the grid, standing on the part's top or on the ground. **⌥** while dragging, or turning off **Onto studs**, does the same.
 

@@ -288,3 +288,89 @@ test("a long brick held by its end goes into a bogie's well once it is over it, 
   expect(Math.abs(result.at[0])).toBe(10);
   expect(errors).toEqual([]);
 });
+
+test("a part dropped on another's underside goes under it, its studs up in the sockets", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  // A 2 x 4 brick on its own, high up, seen from below: where it went (LDraw model space).
+  const [bx, by, bz] = await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    e.selectAll();
+    e.deleteSelection();
+    await e.paste("1 1 0 -200 0 1 0 0 0 1 0 0 0 1 3001.dat\n", null);
+    e.select([]);
+    await e.sync.idle();
+    const m: number[] = e.sync.placements[0].m;
+    const view = e.viewer.activeView;
+    // three.js's world is LDraw's turned over.
+    view.controls.target.set(m[9], -m[10], -m[11]);
+    view.camera.position.set(m[9] + 120, -m[10] - 140, -m[11] + 160);
+    view.controls.update();
+    for (let i = 0; i < 5; i++) await new Promise((r) => requestAnimationFrame(r));
+    return [m[9], m[10], m[11]];
+  });
+  // A point on its underside (24 below its top), near its middle.
+  const spot = await page.evaluate(
+    ([bx, by, bz]) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const e = (window as any).brickedStore.editor;
+      const rect = (document.querySelector(".viewport canvas") as HTMLCanvasElement).getBoundingClientRect();
+      for (let fy = 0.2; fy < 0.8; fy += 0.01)
+        for (let fx = 0.2; fx < 0.8; fx += 0.01) {
+          const x = rect.x + rect.width * fx,
+            y = rect.y + rect.height * fy;
+          const hit = e.viewer.pick(x, y);
+          if (hit && Math.abs(hit.point.y - (by + 24)) < 0.5 && Math.abs(hit.point.x - bx) < 25 && Math.abs(hit.point.z - bz) < 5)
+            return { x, y };
+        }
+      return null;
+    },
+    [bx, by, bz],
+  );
+  expect(spot).not.toBeNull();
+  await page.evaluate(([x, y]) => (window as any).brickedStore.editor.addPartAt("3005.dat", 4, x, y), [spot!.x, spot!.y]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  await expect.poll(async () => (await state(page)).undoLabel).toBe("Add Part");
+  const added = await state(page);
+  // Its top (its origin, where its stud stands) at the 2 x 4's underside, on one of its sockets, upright.
+  const [x, y, z] = added.position!;
+  expect(y).toBeCloseTo(by + 24, 6);
+  expect([-30, -10, 10, 30]).toContain(Math.round(x - bx));
+  expect([-10, 10]).toContain(Math.round(z - bz));
+  expect(added.matrix).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  expect(errors).toEqual([]);
+});
+
+test("a part dropped on a tile's top doesn't go under it: the sockets are taken only from below", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const top = await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    e.selectAll();
+    e.deleteSelection();
+    await e.paste("1 1 0 0 0 1 0 0 0 1 0 0 0 1 3068b.dat\n", null);
+    e.select([]);
+    await e.sync.idle();
+    e.viewer.frameModel();
+    for (let i = 0; i < 5; i++) await new Promise((r) => requestAnimationFrame(r));
+    return e.sync.placements[0].m[10] as number;
+  });
+  const spot = await page.evaluate((top) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    const rect = (document.querySelector(".viewport canvas") as HTMLCanvasElement).getBoundingClientRect();
+    for (let fy = 0.2; fy < 0.8; fy += 0.01)
+      for (let fx = 0.2; fx < 0.8; fx += 0.01) {
+        const x = rect.x + rect.width * fx,
+          y = rect.y + rect.height * fy;
+        const hit = e.viewer.pick(x, y);
+        if (hit && Math.abs(hit.point.y - top) < 0.5) return { x, y };
+      }
+    return null;
+  }, top);
+  expect(spot).not.toBeNull();
+  await page.evaluate(([x, y]) => (window as any).brickedStore.editor.addPartAt("3005.dat", 4, x, y), [spot!.x, spot!.y]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  await expect.poll(async () => (await state(page)).undoLabel).toBe("Add Part");
+  // On (or above) the tile, not hanging under it (its top would be at the tile's underside, 8 below).
+  expect((await state(page)).position![1]).toBeLessThan(top);
+  expect(errors).toEqual([]);
+});
