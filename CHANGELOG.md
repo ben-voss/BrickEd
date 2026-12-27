@@ -33,6 +33,14 @@ and [links](https://example.com) in them.
   lists the colours by finish, with how many parts each has. The parts are drawn in that colour. **Any colour** clears the filter.
 - Grid, list and text views are chosen from one button beside the search.
 
+### Document tabs
+
+- Tabs drag along their row to reorder them.
+- Dragged onto the left or right of the views, a tab opens in a pane of its own, showing two documents (or more)
+  side by side. Each pane has its own tabs; the menus and panels follow the one last clicked. The edge between two
+  panes drags to share out the width, and dragging a pane's last tab away closes it.
+- A tab's menu has **Split Right**, and **Move to Left Pane** and **Move to Right Pane**.
+
 ### Text fields
 
 - Cut, Copy, Paste, Undo and Select All work in every text field, from their keys and the Edit menu, on the Start
