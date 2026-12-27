@@ -8,6 +8,7 @@
 import { computed } from "vue";
 import { GROUND_COLOURS, useViewStore } from "../stores/view";
 import { useEditorStore } from "../stores/editor";
+import { useCalibrationStore } from "../stores/calibration";
 
 /**
  * Every render setting: the renderer (editor or realistic) and its
@@ -26,6 +27,13 @@ const project = (ortho: boolean) => {
   if (ortho !== orthographic.value) editors.toggleOrthographic();
 };
 const fixed = (v: number, digits = 2) => v.toFixed(digits);
+const calib = useCalibrationStore();
+/** The display's own pixel ratio: a Resolution above it changes nothing. */
+const displayRatio = window.devicePixelRatio || 1;
+const lastChosen = computed(() => {
+  const at = calib.record.at ? new Date(calib.record.at) : null;
+  return at && !Number.isNaN(at.getTime()) ? at.toLocaleDateString() : "";
+});
 </script>
 
 <template>
@@ -186,6 +194,17 @@ const fixed = (v: number, digits = 2) => v.toFixed(digits);
     </template>
 
     <h3>Speed</h3>
+    <label class="row" title="How many pixels are drawn for each on screen: fewer is quicker, and softer on a high-resolution display"
+      >Resolution
+      <select v-model.number="s.maxPixelRatio" aria-label="Resolution">
+        <option :value="2">Full (up to 2×)</option>
+        <option :value="1.5">1.5×</option>
+        <option :value="1">1×</option>
+      </select></label
+    >
+    <p v-if="detailed" class="note">
+      This display is {{ displayRatio }}×<template v-if="displayRatio <= 1">: every choice draws the same</template>.
+    </p>
     <label title="Turning the view or dragging parts draws a smaller picture, sharp again as soon as it stops"
       ><input v-model="s.motionResolution" type="checkbox" /> Lower resolution while moving
       <small v-if="detailed">Smoother turning and dragging; sharp again when still</small></label
@@ -227,7 +246,25 @@ const fixed = (v: number, digits = 2) => v.toFixed(digits);
       <small v-if="detailed">Cheap edge smoothing; softens fine detail a little</small></label
     >
 
-    <p><button @click="view.reset()">Reset to defaults</button></p>
+    <p class="actions">
+      <button @click="view.reset()">Reset to defaults</button>
+      <button
+        :disabled="calib.phase !== 'idle'"
+        title="Draws a test scene for a few seconds, and chooses the settings that look best while turning stays smooth"
+        @click="calib.start()"
+      >
+        Choose Settings for This Computer…
+      </button>
+    </p>
+    <p v-if="detailed || lastChosen" class="note">
+      <template v-if="detailed"
+        >Times a test scene, and sets the Speed settings and Resolution (and on a slow computer, effects) for it.</template
+      >
+      <template v-if="lastChosen">
+        Last chosen {{ lastChosen }}<template v-if="calib.record.gpu"> for {{ calib.record.gpu }}</template
+        >.</template
+      >
+    </p>
   </div>
 </template>
 
@@ -269,6 +306,12 @@ small {
   margin: 4px 0 0;
   color: var(--muted);
   font-size: 12px;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 0;
 }
 .detailed label {
   padding: 3px 0;

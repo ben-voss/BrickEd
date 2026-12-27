@@ -741,6 +741,48 @@ export class Viewer {
     if (v.pixelWidth > 0 && v.pixelHeight > 0) this.drawView(v);
   }
 
+  /**
+   * Times drawing view `id` `frames` times, back to back, as the frame loop
+   * draws it: still (sharp, the camera where it is), or `moving` (turned a
+   * little each frame, drawn smaller with Lower Resolution While Moving on).
+   * The GPU is waited for before and after, so the time is the GPU's as well
+   * as this thread's. Milliseconds a frame (for choosing settings: see calibration/).
+   */
+  timeDraws(id: string, frames: number, moving: boolean): number {
+    const v = this.views.get(id);
+    if (!v || v.pixelWidth === 0 || v.pixelHeight === 0) throw new Error(`No view ${id} to time`);
+    const r = this.renderer;
+    const gl = r.getContext();
+    const pixel = new Uint8Array(4);
+    // Reading a pixel back waits for everything drawn before it.
+    const finish = () => {
+      r.setRenderTarget(null);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    };
+    const turn = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 0.02);
+    const cam = v.camera;
+    const target = v.controls.target;
+    finish();
+    const start = performance.now();
+    for (let i = 0; i < frames; i++) {
+      if (moving) {
+        cam.position.sub(target).applyQuaternion(turn).add(target);
+        cam.quaternion.premultiply(turn);
+        cam.updateMatrixWorld();
+      }
+      this.drawView(v, moving && this.motionResolution);
+    }
+    finish();
+    const ms = (performance.now() - start) / frames;
+    this.invalidate();
+    return ms;
+  }
+
+  pixelRatioChanged() {
+    for (const v of this.views.values()) this.sizeView(v);
+    this.invalidate();
+  }
+
   contextRestored() {
     this.environments = renderHub.environments;
     this.applyLighting();

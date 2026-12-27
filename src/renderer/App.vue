@@ -12,6 +12,7 @@ import SettingsDialog, { type SettingsTab } from "./components/SettingsDialog.vu
 import HelpDialog, { type HelpTab } from "./components/HelpDialog.vue";
 import ExportImageDialog from "./components/ExportImageDialog.vue";
 import SubstitutesDialog from "./components/SubstitutesDialog.vue";
+import CalibrationDialog from "./components/CalibrationDialog.vue";
 import ContextMenu from "./components/ContextMenu.vue";
 import DocumentsPanel from "./panels/DocumentsPanel.vue";
 import ModelTreePanel from "./panels/ModelTreePanel.vue";
@@ -25,6 +26,7 @@ import PartsListPanel from "./panels/PartsListPanel.vue";
 import { useEditorStore } from "./stores/editor";
 import { useViewStore } from "./stores/view";
 import { useLibraryStore } from "./stores/library";
+import { useCalibrationStore } from "./stores/calibration";
 import { host, readExample } from "./host";
 import type { MenuCommand } from "@shared/ipc";
 import { buildWindow, loadWindow, openPanels, saveWindow, togglePanel } from "./layouts";
@@ -165,6 +167,17 @@ function onTextContextMenu(e: MouseEvent) {
     e.stopPropagation();
 }
 
+/**
+ * The first time BrickEd is used (with a library: the test scene needs its parts), it offers
+ * to choose render settings for the computer; after that, only the Render panel's button does.
+ * Not under test automation, unless asked for (?calibrate=offer).
+ */
+function offerCalibration() {
+  const calib = useCalibrationStore();
+  const asked = new URLSearchParams(location.search).get("calibrate") === "offer";
+  if (!calib.record.asked && (asked || !navigator.webdriver)) calib.offer();
+}
+
 /** Reset Layout: the window's panels as they start (the store resets the document's views). */
 function resetLayout() {
   if (api) buildWindow(api);
@@ -193,6 +206,7 @@ onMounted(async () => {
   const library = useLibraryStore();
   void library.load().then(() => {
     if (library.status && !library.status.path) window.dispatchEvent(new CustomEvent("bricked:settings", { detail: "library" }));
+    else offerCalibration();
   });
   // Start with an example (?model=part-of-its-name, handy for tests), else the Start page.
   // (A file opened from the system as the app starts takes the Start page's place.)
@@ -227,6 +241,7 @@ onBeforeUnmount(() => {
     <HelpDialog v-model:tab="helpTab" :open="helpOpen" @close="helpOpen = false" />
     <ExportImageDialog :open="exportImageOpen" @close="exportImageOpen = false" />
     <SubstitutesDialog />
+    <CalibrationDialog />
     <ContextMenu />
     <div class="dock">
       <DockviewVue style="height: 100%" :theme="themeDark" @ready="onReady">

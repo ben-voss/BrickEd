@@ -60,6 +60,16 @@ export interface ViewSettings {
   gbufferPrecision: "half" | "albedo8" | "all8";
   gbufferPacked: boolean;
   fxaa: boolean;
+  /** The most device pixels drawn per CSS pixel (a display's own ratio, if lower, is used): 2, 1.5 or 1. */
+  maxPixelRatio: number;
+}
+
+/** Choose Settings for This Computer: whether it was offered (on first use), and the graphics it last chose for. */
+export interface CalibrationRecord {
+  asked: boolean;
+  /** The GPU it last ran on ("" if never, or not known), and when (an ISO date, "" if never). */
+  gpu: string;
+  at: string;
 }
 
 export interface Settings {
@@ -81,6 +91,7 @@ export interface Settings {
   imageTransparent: boolean;
   /** The version whose release notes the Start page was told not to show ("" for none): a new version's show again. */
   releaseNotesHidden: string;
+  calibration: CalibrationRecord;
 }
 
 export const DEFAULTS: Readonly<Settings> = {
@@ -114,6 +125,7 @@ export const DEFAULTS: Readonly<Settings> = {
     gbufferPrecision: "all8",
     gbufferPacked: false,
     fxaa: true,
+    maxPixelRatio: 2,
   },
   // The large grid (a stud across, a brick up, quarter turns), as Editor.ts's GRID_PRESETS.large.
   grid: { across: 20, vertical: 24, angle: 90, snap: true, studs: true, collide: false },
@@ -125,6 +137,7 @@ export const DEFAULTS: Readonly<Settings> = {
   partsView: "grid",
   imageTransparent: false,
   releaseNotesHidden: "",
+  calibration: { asked: false, gpu: "", at: "" },
 };
 
 type Key = keyof Settings;
@@ -141,6 +154,7 @@ const STORAGE: Record<Key, string> = {
   partsView: "bricked.library.view",
   imageTransparent: "bricked.image.transparent",
   releaseNotesHidden: "bricked.start.notesHidden",
+  calibration: "bricked.render.calibration",
 };
 
 // ---- What a saved value may be -------------------------------------------------------
@@ -186,6 +200,7 @@ const CHECKS: { [K in Key]: Settings[K] extends object ? Record<keyof Settings[K
     gbufferPrecision: oneOf("half", "albedo8", "all8"),
     gbufferPacked: isBool,
     fxaa: isBool,
+    maxPixelRatio: oneOf(1, 1.5, 2),
   },
   grid: { across: isPositive, vertical: isPositive, angle: isPositive, snap: isBool, studs: isBool, collide: isBool },
   pivot: oneOf("auto", "centre", "origin"),
@@ -196,6 +211,7 @@ const CHECKS: { [K in Key]: Settings[K] extends object ? Record<keyof Settings[K
   partsView: oneOf("grid", "list", "text"),
   imageTransparent: isBool,
   releaseNotesHidden: (v) => typeof v === "string",
+  calibration: { asked: isBool, gpu: (v) => typeof v === "string", at: (v) => typeof v === "string" },
 };
 
 /** A stored string as a value: JSON, or as earlier versions wrote some (a bare word; on/off or 1/0 for switches). */
