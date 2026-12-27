@@ -194,24 +194,6 @@ const lastChosen = computed(() => {
     </template>
 
     <h3>Speed</h3>
-    <p class="calibrate">
-      <button
-        :disabled="calib.phase !== 'idle'"
-        title="Draws a test scene for a few seconds, and chooses the settings that look best while turning stays smooth"
-        @click="calib.start()"
-      >
-        Choose Settings for This Computer…
-      </button>
-    </p>
-    <p v-if="detailed || lastChosen" class="note">
-      <template v-if="detailed"
-        >Times a test scene, and sets the Speed settings and Resolution (and on a slow computer, effects) for it.</template
-      >
-      <template v-if="lastChosen">
-        Last chosen {{ lastChosen }}<template v-if="calib.record.gpu"> for {{ calib.record.gpu }}</template
-        >.</template
-      >
-    </p>
     <label class="row" title="How many pixels are drawn for each on screen: fewer is quicker, and softer on a high-resolution display"
       >Resolution
       <select v-model.number="s.maxPixelRatio" aria-label="Resolution">
@@ -264,7 +246,25 @@ const lastChosen = computed(() => {
       <small v-if="detailed">Cheap edge smoothing; softens fine detail a little</small></label
     >
 
-    <p><button @click="view.reset()">Reset to defaults</button></p>
+    <p class="actions">
+      <button @click="view.reset()">Reset to defaults</button>
+      <button
+        :disabled="calib.phase !== 'idle'"
+        title="Draws a test scene for a few seconds, and chooses the settings that look best while turning stays smooth"
+        @click="calib.start()"
+      >
+        Choose Settings for This Computer…
+      </button>
+    </p>
+    <p v-if="detailed || lastChosen" class="note">
+      <template v-if="detailed"
+        >Times a test scene, and sets the Speed settings and Resolution (and on a slow computer, effects) for it.</template
+      >
+      <template v-if="lastChosen">
+        Last chosen {{ lastChosen }}<template v-if="calib.record.gpu"> for {{ calib.record.gpu }}</template
+        >.</template
+      >
+    </p>
   </div>
 </template>
 
@@ -307,11 +307,11 @@ small {
   color: var(--muted);
   font-size: 12px;
 }
-.calibrate {
-  margin: 2px 0 6px;
-}
-.calibrate button {
-  width: 100%;
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 0;
 }
 .detailed label {
   padding: 3px 0;
