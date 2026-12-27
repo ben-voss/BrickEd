@@ -166,3 +166,95 @@ test("a view's menu splits it, turns it, and closes it", async ({ page }) => {
   await expect(shown(page).locator(".viewport-host")).toHaveCount(1);
   expect(await page.evaluate(() => (window as unknown as { brickedStore: { viewCount: number } }).brickedStore.viewCount)).toBe(1);
 });
+
+test("document tabs drag to reorder them, and beside each other to show two documents at once", async ({ page }) => {
+  expect(await openModel(page, "pyramid4")).toEqual([]);
+  await page.getByRole("button", { name: "New document" }).click();
+  await page.getByRole("button", { name: "New document" }).click();
+  const row = (n: number) => page.getByRole("tablist", { name: n === 1 ? "Documents" : `Documents, pane ${n}`, exact: true });
+  const rows = page.locator(".documents [role=tablist]");
+  await expect(row(1).getByRole("tab")).toHaveText(["pyramid4.ldr", "untitled.ldr", "untitled 2.ldr"]);
+
+  /** Drags with the mouse, in steps, from the middle of one box to a point. */
+  const drag = async (from: { x: number; y: number; width: number; height: number }, x: number, y: number) => {
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 8 });
+    await page.mouse.up();
+  };
+  const box = async (l: ReturnType<Page["locator"]>) => (await l.boundingBox())!;
+
+  // Along the row: the last tab to before the first.
+  const first = await box(row(1).getByRole("tab").nth(0));
+  await drag(await box(row(1).getByRole("tab").nth(2)), first.x + 4, first.y + first.height / 2);
+  await expect(row(1).getByRole("tab")).toHaveText(["untitled 2.ldr", "pyramid4.ldr", "untitled.ldr"]);
+  expect(await title(page)).toBe("untitled 2.ldr");
+
+  // Onto the right of the views: pyramid4 in a pane of its own beside the others, the window's document.
+  const views = await box(page.locator(".documents .bodies"));
+  await drag(await box(row(1).getByRole("tab", { name: "pyramid4.ldr" })), views.x + views.width * 0.92, views.y + views.height / 2);
+  await expect(rows).toHaveCount(2);
+  await expect(row(1).getByRole("tab")).toHaveText(["untitled 2.ldr", "untitled.ldr"]);
+  await expect(row(2).getByRole("tab")).toHaveText(["pyramid4.ldr"]);
+  expect(await title(page)).toBe("pyramid4.ldr");
+  // Both shown, side by side, each half the width, and pyramid4 drawn in its half.
+  const bodies = page.locator(".documents .body:visible");
+  await expect(bodies).toHaveCount(2);
+  /** The shown documents' boxes, left to right (they are in the page in the order they opened). */
+  const placed = async () => (await Promise.all((await bodies.all()).map(box))).sort((a, b) => a.x - b.x);
+  const [left, right] = await placed();
+  expect(Math.abs(left.width - views.width / 2)).toBeLessThan(3);
+  expect(right.x).toBeGreaterThan(left.x + left.width - 3);
+  const pyramid = page
+    .locator(".documents .body:visible", { has: page.locator("canvas") })
+    .last()
+    .locator("canvas")
+    .first();
+  await expect.poll(async () => (await pyramid.screenshot()).length).toBeGreaterThan(5000);
+
+  // A click in the left pane makes its document the window's; its tab in front there is the one shown.
+  const leftFront = await row(1).getByRole("tab", { selected: true }).innerText();
+  await page.mouse.click(left.x + left.width / 2, left.y + left.height / 2);
+  expect(await title(page)).toBe(leftFront);
+  await expect(row(2).getByRole("tab", { selected: true })).toHaveText("pyramid4.ldr"); // still in front of its own pane
+
+  // The edge between them drags to share out the width.
+  const edge = await box(page.getByRole("separator", { name: "Between panes 1 and 2" }));
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + 50);
+  await page.mouse.down();
+  await page.mouse.move(edge.x + edge.width / 2 + 120, edge.y + 50, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await placed())[0].width).toBeGreaterThan(left.width + 100);
+
+  // Back onto the first row, at its end: one pane again, the documents as they were ordered.
+  const last = await box(row(1).getByRole("tab").nth(1));
+  await drag(await box(row(2).getByRole("tab").nth(0)), last.x + last.width - 4, last.y + last.height / 2);
+  await expect(rows).toHaveCount(1);
+  await expect(row(1).getByRole("tab")).toHaveText(["untitled 2.ldr", "untitled.ldr", "pyramid4.ldr"]);
+  await expect(bodies).toHaveCount(1);
+  expect(Math.abs((await box(bodies.nth(0))).width - views.width)).toBeLessThan(3);
+});
+
+test("a tab's menu splits it off to the right and moves it between panes", async ({ page }) => {
+  expect(await openModel(page, "pyramid4")).toEqual([]);
+  await page.getByRole("button", { name: "New document" }).click();
+  const rows = page.locator(".documents [role=tablist]");
+  const menu = page.locator(".context-menu");
+  // Alone in the window's only pane, there's nothing to split it from.
+  await page.locator(".documents .tab", { hasText: "untitled.ldr" }).click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Split Right" }).click();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1).getByRole("tab")).toHaveText(["untitled.ldr"]);
+  await page.locator(".documents .tab", { hasText: "untitled.ldr" }).click({ button: "right" });
+  await expect(menu.getByRole("menuitem", { name: "Split Right" })).toHaveAttribute("aria-disabled", "true");
+  await menu.getByRole("menuitem", { name: "Move to Left Pane" }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0).getByRole("tab")).toHaveText(["pyramid4.ldr", "untitled.ldr"]);
+  // Closing a pane's last tab closes the pane.
+  await page.locator(".documents .tab", { hasText: "pyramid4.ldr" }).click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Split Right" }).click();
+  await expect(rows).toHaveCount(2);
+  await page.getByRole("button", { name: "Close pyramid4.ldr" }).click();
+  await expect(rows).toHaveCount(1);
+  expect(await title(page)).toBe("untitled.ldr");
+});

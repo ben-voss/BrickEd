@@ -34,6 +34,7 @@ import {
   type ViewDrop,
 } from "../layouts";
 import { stableComputed } from "../stable";
+import * as panes from "../docPanes";
 
 /** One open document: its tab in the Documents panel, its Editor, and how its views are arranged. */
 export interface DocTab {
@@ -156,6 +157,17 @@ export const useEditorStore = defineStore("editor", () => {
   const startOpen = ref(false);
   const startShown = computed(() => startOpen.value && activeDocId.value === START_TAB);
   const activeDoc = computed(() => docs.value.find((d) => d.id === activeDocId.value) ?? null);
+  /**
+   * The tabs in panes side by side (see docPanes.ts), following the open
+   * tabs: activeDocId is always the active pane's tab in front.
+   */
+  const layout = reactive(panes.newLayout());
+  const openTabs = () => [...(startOpen.value ? [START_TAB] : []), ...docs.value.map((d) => d.id)];
+  watch(
+    () => [docs.value, startOpen.value, activeDocId.value] as const,
+    () => panes.sync(layout, openTabs(), activeDocId.value, [START_TAB]),
+    { flush: "sync", immediate: true },
+  );
   const editor = computed(() => activeDoc.value?.editor ?? null);
   /** The grid of 3D views of each document (registered by DocumentViews when it's ready). */
   const grids = new Map<string, GridviewApi>();
@@ -284,15 +296,46 @@ export const useEditorStore = defineStore("editor", () => {
   /** How many 3D views the active document has (the active one is outlined when there are several). */
   const viewCount = read((e) => e.viewer.viewCount, 0);
   const preset = computed(() => activeDoc.value?.preset ?? lastPreset());
-  /** The tabs: the Start page's, if open, then each document's name and unsaved changes. */
-  const tabs = computed(() => {
+  /** A tab as shown: the Start page's, or a document's name and unsaved changes. */
+  const tabInfo = (id: string) => {
+    if (id === START_TAB) return { id, name: "Start", path: null as string | null, dirty: false, start: true };
+    const e = docById(id)!.editor;
+    return { id, name: e.name, path: e.path, dirty: e.dirty, start: false };
+  };
+  /** The panes, left to right, each with its tabs. */
+  const paneTabs = computed(() => {
     void rev.value;
-    const start = startOpen.value ? [{ id: START_TAB, name: "Start", path: null as string | null, dirty: false, start: true }] : [];
-    return [
-      ...start,
-      ...docs.value.map((d) => ({ id: d.id, name: d.editor.name, path: d.editor.path, dirty: d.editor.dirty, start: false })),
-    ];
+    return layout.panes.map((p) => ({
+      id: p.id,
+      size: p.size,
+      front: p.front,
+      tabs: p.tabs.filter((t) => t === START_TAB || docById(t)).map(tabInfo),
+    }));
   });
+  /** Every tab, pane by pane. */
+  const tabs = computed(() => paneTabs.value.flatMap((p) => p.tabs));
+
+  /** After a change to the layout: its active pane's tab in front is the window's document. */
+  function layoutChanged() {
+    activeDocId.value = panes.focused(layout);
+    rev.value++;
+    publishWindowState();
+  }
+  /** Drags a tab to place `index` in pane `pane`'s row (its own pane's to reorder it). */
+  function moveTab(tab: string, pane: string, index: number) {
+    panes.moveTab(layout, tab, pane, index);
+    layoutChanged();
+  }
+  /** Shows a tab in a new pane beside pane `beside`. */
+  function splitTab(tab: string, beside: string, side: "left" | "right") {
+    panes.splitWith(layout, tab, beside, side);
+    layoutChanged();
+  }
+  const canSplitTab = (tab: string, beside: string, side: "left" | "right") => panes.canSplit(layout, tab, beside, side);
+  /** Moves the edge after pane `left` by `delta` of the width. */
+  function resizePanes(left: string, delta: number) {
+    panes.resize(layout, left, delta);
+  }
 
   // ---- Menu state ----
 
@@ -727,8 +770,9 @@ export const useEditorStore = defineStore("editor", () => {
   /** Closes the Start page's tab. With no document open, a new one takes its place: there is always something in the window. */
   async function closeStart() {
     if (!startOpen.value) return;
+    const next = panes.removeTab(layout, START_TAB);
     startOpen.value = false;
-    if (activeDocId.value === START_TAB) activeDocId.value = docs.value[0]?.id ?? null;
+    if (activeDocId.value === START_TAB) activeDocId.value = next;
     rev.value++;
     publishWindowState();
     if (!docs.value.length) await newDocument();
@@ -878,10 +922,11 @@ export const useEditorStore = defineStore("editor", () => {
     if (substituteReview.value?.docId === d.id) substituteReview.value = null;
     // Its picture as it was left (not with changes thrown away).
     if (!d.editor.dirty) await keepThumbnail(d);
-    const i = docs.value.indexOf(d);
+    // The tab beside it in its pane comes to the front (or, its pane emptied, the next pane's).
+    const next = panes.removeTab(layout, d.id);
     docs.value = docs.value.filter((x) => x !== d);
     grids.delete(d.id);
-    if (activeDocId.value === d.id) activeDocId.value = (docs.value[i] ?? docs.value[i - 1])?.id ?? (startOpen.value ? START_TAB : null);
+    if (activeDocId.value === d.id) activeDocId.value = next ?? (startOpen.value ? START_TAB : null);
     d.editor.dispose();
     rev.value++;
     publishWindowState();
@@ -1129,6 +1174,11 @@ export const useEditorStore = defineStore("editor", () => {
   return {
     docs,
     tabs,
+    paneTabs,
+    moveTab,
+    splitTab,
+    canSplitTab,
+    resizePanes,
     activeDocId,
     startOpen,
     startShown,

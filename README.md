@@ -230,6 +230,7 @@ The older screen-space sky occlusion (`SkyOcclusion.ts`) is still there, for com
 
 ### Panels
 
+- **Document tabs** are in panes side by side (`src/renderer/docPanes.ts`, kept by the editor store): a tab drags along its row to reorder it, onto another pane's row, or onto the left or right quarter of a pane's views to open a new pane there (up to four). The document in front of the pane last clicked is the window's: the menus and panels act on it. Every document's views stay in one container, placed over their pane's part of it, so moving a tab never rebuilds its views. The panes aren't saved: a window opens with one.
 - **Model Tree** draws only the rows in sight, so it lists models of any size quickly. Steps are read from the file's lines each time (`core/document/steps.ts`) and numbered in build order (`core/document/buildOrder.ts`). Rearranging them is a `ReorderLines` operation, which finds references by id. Submodel contexts are in `core/document/context.ts`, and the file operations in `core/document/submodels.ts`.
 - **Parts panel.** Categories are split into groups from LDraw's description conventions (`src/renderer/partCategories.ts`), and the search is `src/renderer/partSearch.ts`. Pictures are drawn when they first scroll into view and cached for as long as the window is open: a screenful takes about 0.3 s. The pictures and the Part panel's preview share one set of part models (`src/render/parts/`), from a second geometry worker. The colour filter keeps the parts Rebrickable lists in the chosen colour (`partsMadeIn` in `src/renderer/stores/library.ts`, worked out once for each colour), and draws their pictures in it; it isn't saved, so the panel opens with every part.
 - **Parts list** is a fold over the scene's flattened placements (`core/document/partsList.ts`), so it's always the model as drawn.
@@ -253,7 +254,6 @@ The icon is a 2×2 brick in isometric view, held in the teal selection corners t
 - Transparent parts are sorted rather than drawn with order-independent transparency.
 - Texmaps' glossmaps aren't drawn (no library part uses one). Studio's textures projected through a box (a `PE_TEX_INFO` with numbers before its image) aren't drawn, and saving as Studio doesn't carry texmaps across.
 - Motor speeds aren't saved with the model.
-- Document tabs can't be dragged to reorder them, or to show two documents side by side.
 - The unsaved-changes prompts in Electron (closing a tab or the window), and the native Open and Save dialogs, haven't been tested automatically. The Electron spec saves to a path it already knows.
 - TypeScript is 6.0, not 7: typescript-eslint and vue-tsc don't support 7 yet.
 
