@@ -68,6 +68,10 @@ and [links](https://example.com) in them.
 - The realistic style (and reflections) store less for each pixel: no multisampling, with edges smoothed after
   drawing (FXAA), and 8-bit precision. This takes about a quarter off each frame. **Speed** in the Render panel has
   settings to change these, and to store the same in three targets in place of four.
+- **Choose Settings for This Computer**, under **Speed** in the Render panel, draws a test scene for a few seconds.
+  It then sets the Speed settings to those that look best while turning the view stays smooth. It keeps your
+  renderer and effects, says what it changed, and can undo it. It is offered once, the first time BrickEd is used.
+- A new **Resolution** setting draws fewer pixels on a high-resolution display (1.5× or 1×), for slower computers.
 
 ## 0.4.0-beta
 

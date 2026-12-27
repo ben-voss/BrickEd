@@ -18,6 +18,8 @@ export interface HubClient {
   redrawViews(): void;
   /** Draw one of its views now. */
   drawViewNow(view: ModelView): void;
+  /** The renderer's pixel ratio changed: every view sized again, and drawn. */
+  pixelRatioChanged(): void;
 }
 
 /**
@@ -40,11 +42,13 @@ class RenderHub {
    * tests read a view's picture from its own canvas (a WebGL canvas can't be read once shown).
    */
   directDraw = !navigator.webdriver;
+  /** The most device pixels drawn per CSS pixel (the Resolution setting). */
+  private maxRatio = 2;
 
   get renderer(): WebGLRenderer {
     if (this.r) return this.r;
     const r = new WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-    r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    r.setPixelRatio(this.pixelRatio);
     r.toneMapping = NeutralToneMapping;
     r.toneMappingExposure = 1.0;
     r.shadowMap.enabled = true;
@@ -66,6 +70,20 @@ class RenderHub {
     });
     this.r = r;
     return r;
+  }
+
+  /** The pixel ratio drawn at: the display's, up to the Resolution setting's cap. */
+  get pixelRatio(): number {
+    return Math.min(window.devicePixelRatio || 1, this.maxRatio);
+  }
+
+  /** The Resolution setting: draws at most `cap` device pixels per CSS pixel, every view sized again for it. */
+  setMaxPixelRatio(cap: number) {
+    this.maxRatio = cap;
+    const r = this.r;
+    if (!r || r.getPixelRatio() === this.pixelRatio) return;
+    r.setPixelRatio(this.pixelRatio);
+    for (const c of this.clients) c.pixelRatioChanged();
   }
 
   /** The studio lighting of each renderer style, made once for every Viewer. */

@@ -5,6 +5,7 @@
 import { defineStore } from "pinia";
 import { reactive, watch } from "vue";
 import type { Editor } from "../editor/Editor";
+import { renderHub } from "@render/RenderHub";
 import { useEditorStore } from "./editor";
 import { DEFAULTS, loadSetting, saveSetting, type ViewSettings } from "../settings";
 
@@ -28,37 +29,37 @@ export const useViewStore = defineStore("view", () => {
 
   const editorStore = useEditorStore();
 
-  /** Pushes every setting into one document's viewer. */
-  function applyTo(e: Editor) {
+  /** Pushes every setting (or those of `s`) into one document's viewer. The Resolution setting is the window's: see setMaxPixelRatio. */
+  function applyTo(e: Editor, s: ViewSettings = settings) {
     const v = e.viewer;
-    v.setRenderStyle(settings.style);
-    v.setLines(settings.edges, settings.conditional);
-    v.setEdgeFade(settings.fadeEdges);
-    v.setStudLod(settings.studLod);
-    v.setShadows(settings.shadows);
-    v.setReflections(settings.reflections);
-    v.setSubsurface(settings.subsurface);
-    v.setCloudiness(settings.cloudiness);
-    v.setSkyShading(settings.skyShading);
-    v.setSunBrightness(settings.sunBrightness);
-    v.setLightFollowsView(settings.lightFollowsView);
-    v.setBounceUpdates(settings.bounceUpdates);
-    v.setBloom(settings.bloom);
-    v.setBloomStrength(settings.bloomStrength);
-    v.setColorVariation(settings.variation);
-    v.setDepthOfField(settings.depthOfField);
-    v.setDofStrength(settings.dofStrength);
-    v.setDofTilt(settings.dofTilt);
-    v.setAxisIndicator(settings.axisIndicator);
-    v.setMotionResolution(settings.motionResolution);
-    v.setHalfReflections(settings.halfReflections);
-    v.setHalfDepthOfField(settings.halfDepthOfField);
+    v.setRenderStyle(s.style);
+    v.setLines(s.edges, s.conditional);
+    v.setEdgeFade(s.fadeEdges);
+    v.setStudLod(s.studLod);
+    v.setShadows(s.shadows);
+    v.setReflections(s.reflections);
+    v.setSubsurface(s.subsurface);
+    v.setCloudiness(s.cloudiness);
+    v.setSkyShading(s.skyShading);
+    v.setSunBrightness(s.sunBrightness);
+    v.setLightFollowsView(s.lightFollowsView);
+    v.setBounceUpdates(s.bounceUpdates);
+    v.setBloom(s.bloom);
+    v.setBloomStrength(s.bloomStrength);
+    v.setColorVariation(s.variation);
+    v.setDepthOfField(s.depthOfField);
+    v.setDofStrength(s.dofStrength);
+    v.setDofTilt(s.dofTilt);
+    v.setAxisIndicator(s.axisIndicator);
+    v.setMotionResolution(s.motionResolution);
+    v.setHalfReflections(s.halfReflections);
+    v.setHalfDepthOfField(s.halfDepthOfField);
     v.setGBuffer({
-      samples: settings.gbufferSamples,
-      albedo8: settings.gbufferPrecision !== "half",
-      info8: settings.gbufferPrecision === "all8",
-      packed: settings.gbufferPacked,
-      fxaa: settings.fxaa,
+      samples: s.gbufferSamples,
+      albedo8: s.gbufferPrecision !== "half",
+      info8: s.gbufferPrecision === "all8",
+      packed: s.gbufferPacked,
+      fxaa: s.fxaa,
     });
   }
 
@@ -67,8 +68,14 @@ export const useViewStore = defineStore("view", () => {
 
   watch(settings, () => {
     saveSetting("view", settings);
-    editors().forEach(applyTo);
+    editors().forEach((e) => applyTo(e));
   });
+  // The Resolution setting: one renderer draws every document.
+  watch(
+    () => settings.maxPixelRatio,
+    (cap) => renderHub.setMaxPixelRatio(cap),
+    { immediate: true },
+  );
   watch(
     () => settings.ground,
     (g) => editors().forEach((e) => void e.setGround(g)),
@@ -83,5 +90,5 @@ export const useViewStore = defineStore("view", () => {
     Object.assign(settings, DEFAULTS.view);
   }
 
-  return { settings, reset };
+  return { settings, reset, applyTo };
 });
