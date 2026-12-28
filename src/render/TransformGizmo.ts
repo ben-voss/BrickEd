@@ -26,8 +26,10 @@ export interface GizmoHandle {
 
 /**
  * Where the gizmo sits, in LDraw model space: its centre, and the frame its
- * axes follow (a rotation, as the first nine numbers of an LDraw matrix, row
- * major: the frame's x axis is the first column).
+ * axes follow (the first nine numbers of an LDraw matrix, row major: the
+ * frame's x axis is the first column). The frame may mirror, scale or skew
+ * (a submodel's placement): the gizmo's arrows point along its axes, kept
+ * square to each other and the same length.
  */
 export interface GizmoPlacement {
   origin: Vector3;
@@ -134,11 +136,22 @@ export class TransformGizmo {
     this.root.visible = p !== null;
     if (!p) return;
     this.root.position.copy(p.origin);
-    const b = p.basis;
-    this.root.quaternion.setFromRotationMatrix(
-      new Matrix4().set(b[0], b[1], b[2], 0, b[3], b[4], b[5], 0, b[6], b[7], b[8], 0, 0, 0, 0, 1),
-    );
+    // A rotation from the frame's axes: x as it is, y made square to it, z square to both
+    // (on the side the frame's z is, so a mirrored frame draws with its x arrow turned round: see fitTo).
+    const x = this.axis(0);
+    const y = this.axis(1);
+    y.sub(x.clone().multiplyScalar(y.dot(x))).normalize();
+    const z = new Vector3().crossVectors(x, y);
+    this.hand = z.dot(this.axis(2)) < 0 ? -1 : 1;
+    // Mirrored: the rotation's x is the frame's x turned round, and the root's scale turns it back.
+    if (this.hand < 0) x.negate();
+    z.crossVectors(x, y);
+    this.root.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(x, y, z));
+    this.root.scale.x = this.hand * Math.abs(this.root.scale.x);
   }
+
+  /** -1 when the frame mirrors: the root is scaled by -1 along its x. */
+  private hand: 1 | -1 = 1;
 
   get shown(): GizmoPlacement | null {
     return this.placement;
@@ -167,7 +180,7 @@ export class TransformGizmo {
       const at = this.placement.origin.clone().applyMatrix4(toWorld);
       worldPerPx = (2 * at.distanceTo(p.position) * Math.tan((p.fov * Math.PI) / 360)) / heightPx;
     }
-    this.root.scale.setScalar(RADIUS_PX * worldPerPx);
+    this.root.scale.set(this.hand * RADIUS_PX * worldPerPx, RADIUS_PX * worldPerPx, RADIUS_PX * worldPerPx);
   }
 
   /** Hides the arrows this camera sees end on and the rings it sees edge on. */

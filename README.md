@@ -233,7 +233,7 @@ The older screen-space sky occlusion (`SkyOcclusion.ts`) is still there, for com
 ### Panels
 
 - **Document tabs** are in panes side by side (`src/renderer/docPanes.ts`, kept by the editor store): a tab drags along its row to reorder it, onto another pane's row, or onto the left or right quarter of a pane's views to open a new pane there (up to four). The document in front of the pane last clicked is the window's: the menus and panels act on it. Every document's views stay in one container, placed over their pane's part of it, so moving a tab never rebuilds its views. The panes aren't saved: a window opens with one.
-- **Model Tree** draws only the rows in sight, so it lists models of any size quickly. Steps are read from the file's lines each time (`core/document/steps.ts`) and numbered in build order (`core/document/buildOrder.ts`). Rearranging them is a `ReorderLines` operation, which finds references by id. Submodel contexts are in `core/document/context.ts`, and the file operations in `core/document/submodels.ts`.
+- **Model Tree** draws only the rows in sight, so it lists models of any size quickly. Steps are read from the file's lines each time (`core/document/steps.ts`) and numbered in build order (`core/document/buildOrder.ts`). Rearranging them is a `ReorderLines` operation, which finds references by id. Submodel contexts are in `core/document/context.ts`, and the file operations in `core/document/submodels.ts`. Points and directions go into a context by the inverse of its placement, so a copy placed mirrored, scaled or skewed is edited as it shows: right on screen is right, and a turn shows the way it was asked for (in a mirrored copy the turn in its own space is the other way round: `Editor.contextHand`). Lengths are the copy's own units: in a copy at twice the size, a grid step is twice as long in the model. The gizmo measures drags in the model and the Editor turns them into the copy's units (`gizmoValueInContext`). It draws its arrows along the copy's axes, made square, and a mirrored frame by a scale of -1. A copy placed flattened can't be entered.
 - **Parts panel.** Categories are split into groups from LDraw's description conventions (`src/renderer/partCategories.ts`), and the search is `src/renderer/partSearch.ts`. Pictures are drawn when they first scroll into view and cached for as long as the window is open: a screenful takes about 0.3 s. The pictures and the Part panel's preview share one set of part models (`src/render/parts/`), from a second geometry worker. The colour filter keeps the parts Rebrickable lists in the chosen colour (`partsMadeIn` in `src/renderer/stores/library.ts`, worked out once for each colour), and draws their pictures in it; it isn't saved, so the panel opens with every part.
 - **Parts list** is a fold over the scene's flattened placements (`core/document/partsList.ts`), so it's always the model as drawn.
 - **Image export** draws a transparent picture twice, on black and on grey, and takes each pixel's alpha from how much the two differ (`render/imageAlpha.ts`).
@@ -248,16 +248,6 @@ Every preference, with its default, is in `src/renderer/settings.ts`: the render
 ### The app icon
 
 The icon is a 2×2 brick in isometric view, held in the teal selection corners the editor uses, on the app's dark panel colour. `build/icon/makeIcon.ts` draws it from LDraw sizes and writes `resources/icon.svg`, `icon.png` (1024 px), `icon.icns` (macOS, made with `iconutil`, so only on a Mac) and `icon.ico` (16 to 256 px), plus `src/renderer/public/icon.svg` for the page's favicon. To change it, edit the script and run `node build/icon/makeIcon.ts`.
-
-## Known gaps
-
-- Directions in a submodel assume it is placed with a rotation (no mirroring or scaling), as submodels are in practice.
-- Part pictures aren't saved between sessions.
-- Transparent parts are sorted rather than drawn with order-independent transparency.
-- Texmaps' glossmaps aren't drawn (no library part uses one). Studio's textures projected through a box (a `PE_TEX_INFO` with numbers before its image) aren't drawn, and saving as Studio doesn't carry texmaps across.
-- Motor speeds aren't saved with the model.
-- The unsaved-changes prompts in Electron (closing a tab or the window), and the native Open and Save dialogs, haven't been tested automatically. The Electron spec saves to a path it already knows.
-- TypeScript is 6.0, not 7: typescript-eslint and vue-tsc don't support 7 yet.
 
 ## Licence
 

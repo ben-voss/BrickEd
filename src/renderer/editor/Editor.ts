@@ -22,6 +22,7 @@ import {
   contextKey,
   contextName,
   directionInContext,
+  directionInModel,
   pointInContext,
   resolveContext,
   submodelOf,
@@ -69,7 +70,7 @@ import { addedIn, buildOrder, globalStep, shownAt, type BuildOrder } from "@core
 import { parseDocument, writeDocument } from "@core/document/io";
 import { partNumber, partsList, type PartsListEntry } from "@core/document/partsList";
 import type { ExportSource } from "@render/modelExport";
-import { compose, IDENTITY, inverse, toColumnMajor, transformPoint, translated } from "@core/ldraw/matrix";
+import { compose, det3, flattens, IDENTITY, inverse, toColumnMajor, transformPoint, translated } from "@core/ldraw/matrix";
 import { DUPLO_STUD, snapToStuds, snapUnder, socketsOf, type Placing } from "@core/ldraw/studSnap";
 import { Obstacles, type Solid } from "@core/ldraw/collision";
 import { clipboardText, filesUsedBy, planPaste, readClipboard, wouldContainItself } from "@core/document/clipboard";
@@ -757,6 +758,10 @@ export class Editor {
   enterSubmodel(id: number) {
     const ref = refsOf(this.resolved().file).find((r) => r.id === id);
     if (!ref || !submodelOf(this.doc, ref)) return false;
+    if (flattens(compose(this.resolved().m, ref.m))) {
+      this.onBlocked(`This copy of ${contextName(ref)} is placed flattened (squashed to no depth): edit it in another copy.`);
+      return false;
+    }
     this.setContext([...this.context, id], []);
     return true;
   }
@@ -1617,7 +1622,8 @@ export class Editor {
     const refs = this.selectedRefs();
     if (refs.length === 0) return;
     const axis = isolateLargestComponent(new Vector3(...directionInContext(this.resolved().m, [x, y, z])));
-    const angle = how.fine ? FINE.angle : this.grid.angle;
+    // In a submodel placed mirrored, a turn in its own space shows the other way round: turned back, so it shows as asked.
+    const angle = (how.fine ? FINE.angle : this.grid.angle) * this.contextHand();
     const picked = this.pickedPoint();
     if (picked) {
       // A path point: about itself.
@@ -1694,6 +1700,25 @@ export class Editor {
     this.transformSelection("Rotate", (m) => [...r, m[9], m[10], m[11]]);
   }
 
+  /** -1 when the context is placed mirrored (a turn in it shows the other way round in the model), else 1. */
+  private contextHand(): 1 | -1 {
+    return det3(this.resolved().m) < 0 ? -1 : 1;
+  }
+
+  /**
+   * A gizmo drag's value in the context's own terms. The gizmo measures in the
+   * model: a distance along the handle's axis (LDraw units), or an angle
+   * right-handed about it. `axis` is that axis in the context's space. A move
+   * is in the context's units (a submodel placed at twice the size moves half
+   * as far in its own); a turn in a mirrored context is the other way round.
+   */
+  private gizmoValueInContext(kind: GizmoHandle["kind"], axis: Vector3, value: number): number {
+    const m = this.resolved().m;
+    if (kind !== "move") return value * this.contextHand();
+    const shown = new Vector3(...directionInModel(m, axis.clone().normalize().toArray() as [number, number, number])).length();
+    return shown > 1e-9 ? value / shown : value;
+  }
+
   /** Turns the selection by `degrees` about an axis of the context, through its pivot (as R and T, by any angle). */
   turnSelection(axis: 0 | 1 | 2, degrees: number) {
     const refs = this.selectedRefs();
@@ -1744,10 +1769,11 @@ export class Editor {
     return { refs, blocked: this.movingBlocker(moving) };
   }
 
-  private dragGizmo(value: number, stack = false) {
-    if (this.pointEdit) return this.dragPointEdit(value);
+  private dragGizmo(shownValue: number, stack = false) {
+    if (this.pointEdit) return this.dragPointEdit(shownValue);
     const edit = this.gizmoEdit;
     if (!edit) return;
+    const value = this.gizmoValueInContext(edit.handle.kind, new Vector3().setComponent(edit.handle.axis, 1), shownValue);
     if (stack !== edit.stack) {
       // ⇧ went down or up: what is stacked on the selection comes too, or stays (shown again from the start).
       edit.stack = stack;
@@ -2991,12 +3017,13 @@ export class Editor {
     return true;
   }
 
-  private dragPointEdit(value: number) {
+  private dragPointEdit(shownValue: number) {
     const edit = this.pointEdit!;
     const g = this.grid;
     const placed = compose(edit.ref, edit.points[edit.index].m);
     const k = edit.handle.axis;
     const axis = new Vector3(placed[k], placed[3 + k], placed[6 + k]).normalize();
+    const value = this.gizmoValueInContext(edit.handle.kind, axis, shownValue);
     let step: number;
     if (edit.handle.kind === "move") {
       // Up and down (nearest the context's y) by the vertical step, across by the across step.

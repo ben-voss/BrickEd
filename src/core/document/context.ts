@@ -2,7 +2,7 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
-import { compose, IDENTITY } from "../ldraw/matrix";
+import { compose, flattens, IDENTITY, inverse } from "../ldraw/matrix";
 import { actsAsPart, findFile, mainFile, type LdrDocument, type Mat, type ModelFile, type PartRef } from "./Document";
 
 /**
@@ -30,7 +30,8 @@ export function submodelOf(doc: LdrDocument, ref: PartRef): ModelFile | null {
 
 /**
  * Follows a path as far as it still leads (references can be deleted, or
- * undone away). `refs.length` is how much of it is still valid.
+ * undone away, and a copy placed flattened can't be edited in: see
+ * flattens). `refs.length` is how much of it is still valid.
  */
 export function resolveContext(doc: LdrDocument, path: ContextPath): ResolvedContext {
   let file = mainFile(doc);
@@ -40,8 +41,10 @@ export function resolveContext(doc: LdrDocument, path: ContextPath): ResolvedCon
     const ref = file.lines.find((l): l is PartRef => l.kind === "ref" && l.id === id);
     const sub = ref && submodelOf(doc, ref);
     if (!ref || !sub || refs.length > 32) break;
+    const next = compose(m, ref.m);
+    if (flattens(next)) break;
     refs.push(ref);
-    m = compose(m, ref.m);
+    m = next;
     file = sub;
   }
   return { file, m, refs };
@@ -64,14 +67,22 @@ export function childInContext(key: string, path: ContextPath): number | null {
 export const contextKey = (path: ContextPath): string | null => (path.length ? path.join("/") : null);
 
 /**
- * A main-model (LDraw) direction in the context's own space: R^T v (the
- * inverse for a rotation; submodels are placed with rotations in practice).
+ * A main-model (LDraw) direction in the context's own space: by the inverse
+ * of the context's placement, so a submodel placed mirrored, scaled or
+ * skewed is right too. Lengths are the context's own units (in a submodel
+ * placed at twice the size, a stud's width in the model is 10 of its own).
  */
 export function directionInContext(m: Mat, v: readonly [number, number, number]): [number, number, number] {
-  return [m[0] * v[0] + m[3] * v[1] + m[6] * v[2], m[1] * v[0] + m[4] * v[1] + m[7] * v[2], m[2] * v[0] + m[5] * v[1] + m[8] * v[2]];
+  const r = inverse([...m.slice(0, 9), 0, 0, 0]);
+  return [r[0] * v[0] + r[1] * v[1] + r[2] * v[2], r[3] * v[0] + r[4] * v[1] + r[5] * v[2], r[6] * v[0] + r[7] * v[1] + r[8] * v[2]];
 }
 
-/** A main-model (LDraw) point in the context's own space: R^T (p - t). */
+/** A context's direction in the main model's (LDraw) space: the placement's 3x3 part applied. */
+export function directionInModel(m: Mat, v: readonly [number, number, number]): [number, number, number] {
+  return [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
+}
+
+/** A main-model (LDraw) point in the context's own space (by the inverse of its placement). */
 export function pointInContext(m: Mat, p: readonly [number, number, number]): [number, number, number] {
   return directionInContext(m, [p[0] - m[9], p[1] - m[10], p[2] - m[11]]);
 }
