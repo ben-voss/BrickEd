@@ -47,6 +47,14 @@ and [links](https://example.com) in them.
   page too.
 - Right-clicking a text field, or selected text, in the app opens the usual Cut, Copy and Paste menu.
 
+### Submodels
+
+- Editing in a submodel placed mirrored, as a left wing made from a right one is, moves and turns things the way the
+  keys and the gizmo say, as it does in the main model. It used to turn them the other way round.
+- In a submodel placed scaled or skewed, arrow keys, dragging, dropping and pasting go where the view shows. Moves are
+  in the submodel's own units: at twice the size, a stud's step looks two studs long.
+- A submodel placed flattened (squashed to no depth) can't be entered: BrickEd says so.
+
 ### Export
 
 - glTF and OBJ export keep the faces of older parts, whose sides aren't known, visible from both sides, as the app draws them.

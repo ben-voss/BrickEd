@@ -56,6 +56,14 @@ export function transformPoint(m: readonly number[], p: readonly number[]): [num
   ];
 }
 
+/** The determinant of the 3x3 part: negative for a mirror, 1 for a rotation, 0 for a placement that flattens. */
+export function det3(m: readonly number[]): number {
+  return m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+}
+
+/** Whether a placement flattens (its 3x3 part has no inverse): nothing in it can be placed by a point in the model. */
+export const flattens = (m: readonly number[]) => Math.abs(det3(m)) < 1e-9;
+
 /** The inverse transform (any invertible 3x3, not only rotations); the identity for a singular one. */
 export function inverse(m: readonly number[]): number[] {
   const [a, b, c, d, e, f, g, h, i] = m;
