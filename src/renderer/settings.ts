@@ -89,6 +89,15 @@ export interface Settings {
   partsView: "grid" | "list" | "text";
   /** Export Image's Transparent background. */
   imageTransparent: boolean;
+  /** Export Instructions' choices (the style is the view's at the time). */
+  instructions: {
+    format: "html" | "pdf";
+    size: "A4" | "Letter";
+    landscape: boolean;
+    fade: boolean;
+    cover: boolean;
+    partsList: boolean;
+  };
   /** The version whose release notes the Start page was told not to show ("" for none): a new version's show again. */
   releaseNotesHidden: string;
   calibration: CalibrationRecord;
@@ -136,6 +145,7 @@ export const DEFAULTS: Readonly<Settings> = {
   partsCategory: "Brick",
   partsView: "grid",
   imageTransparent: false,
+  instructions: { format: "pdf", size: "A4", landscape: true, fade: true, cover: true, partsList: true },
   releaseNotesHidden: "",
   calibration: { asked: false, gpu: "", at: "" },
 };
@@ -153,6 +163,7 @@ const STORAGE: Record<Key, string> = {
   partsCategory: "bricked.library.category",
   partsView: "bricked.library.view",
   imageTransparent: "bricked.image.transparent",
+  instructions: "bricked.instructions",
   releaseNotesHidden: "bricked.start.notesHidden",
   calibration: "bricked.render.calibration",
 };
@@ -210,6 +221,14 @@ const CHECKS: { [K in Key]: Settings[K] extends object ? Record<keyof Settings[K
   partsCategory: isText,
   partsView: oneOf("grid", "list", "text"),
   imageTransparent: isBool,
+  instructions: {
+    format: oneOf("html", "pdf"),
+    size: oneOf("A4", "Letter"),
+    landscape: isBool,
+    fade: isBool,
+    cover: isBool,
+    partsList: isBool,
+  },
   releaseNotesHidden: (v) => typeof v === "string",
   calibration: { asked: isBool, gpu: (v) => typeof v === "string", at: (v) => typeof v === "string" },
 };

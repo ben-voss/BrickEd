@@ -25,6 +25,7 @@ import { colorName } from "../colors";
 import { host, libraryHas, libraryTexts } from "../host";
 import { countByKind, findSubstitutes, substituteUses, type Substitute, type SubstituteUse } from "@core/document/substitutes";
 import { loadSetting, saveSetting } from "../settings";
+import type { InstructionOptions } from "../instructions";
 import type { ViewStart } from "@render/ModelView";
 import { fingerprint, treeKey } from "@core/document/viewState";
 import { viewStateKey, type ViewState } from "@shared/viewState";
@@ -128,6 +129,7 @@ const DOCUMENT_COMMANDS: MenuCommand[] = [
   "export-studio",
   "export-parts-csv",
   "export-bricklink",
+  "export-instructions",
   "submodel-new",
   "submodel-from-selection",
   "submodel-inline",
@@ -439,6 +441,7 @@ export const useEditorStore = defineStore("editor", () => {
       "export-studio": on(!empty),
       "export-parts-csv": on(!empty),
       "export-bricklink": on(!empty),
+      "export-instructions": on(!empty),
       "steps-all": on(true, step === null),
       "step-first": on(step !== 1),
       "step-previous": on(step !== 1),
@@ -889,6 +892,39 @@ export const useEditorStore = defineStore("editor", () => {
   }
 
   /**
+   * Draws the document in front's building instructions and saves them as
+   * HTML, or as a PDF (the app), or opens the print dialog on them (the
+   * browser, whose dialog can save a PDF). Resolves to where they went,
+   * "print" for the print dialog, or null if cancelled; rejects with a
+   * message the user can read, or an AbortError when `signal` aborts.
+   */
+  async function exportInstructions(
+    options: InstructionOptions,
+    progress: (done: number, total: number) => void,
+    signal: AbortSignal,
+  ): Promise<string | null> {
+    const e = editor.value;
+    if (!e) return null;
+    const library = useLibraryStore();
+    const { makeInstructions, printHtml } = await import("../instructions");
+    const html = await makeInstructions(
+      e,
+      options,
+      { colours: library.colors, describe: library.describe, colorOf: library.colorOf },
+      progress,
+      signal,
+    );
+    const base = `${e.name.replace(/\.(ldr|mpd|dat|io)$/i, "")} instructions`;
+    if (options.format === "html") return host.exportFile(`${base}.html`, html, { name: "Web Pages", extensions: ["html"] });
+    if (!host.htmlToPdf) {
+      await printHtml(html);
+      return "print";
+    }
+    const pdf = await host.htmlToPdf(html);
+    return host.exportFile(`${base}.pdf`, pdf, { name: "PDF Documents", extensions: ["pdf"] });
+  }
+
+  /**
    * Exports the document in front as a 3D model (see render/modelExport.ts):
    * glTF binary, or OBJ with its MTL beside it. Resolves to where it went,
    * or null if cancelled or there is nothing to export.
@@ -1116,6 +1152,8 @@ export const useEditorStore = defineStore("editor", () => {
         return void run(async () => void (await exportStudio()));
       case "export-image":
         return void window.dispatchEvent(new CustomEvent("bricked:export-image"));
+      case "export-instructions":
+        return void window.dispatchEvent(new CustomEvent("bricked:export-instructions"));
       case "export-parts-csv":
         return void exportPartsList("csv");
       case "export-bricklink":
@@ -1298,6 +1336,7 @@ export const useEditorStore = defineStore("editor", () => {
     selectedSubmodels,
     exportPartsList,
     exportImage,
+    exportInstructions,
     exportModel,
     exportStudio,
     contextFile,

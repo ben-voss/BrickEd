@@ -68,6 +68,7 @@ import {
   type Steps,
 } from "@core/document/steps";
 import { addedIn, buildOrder, globalStep, shownAt, type BuildOrder } from "@core/document/buildOrder";
+import { instructionSteps, type InstructionStep } from "@core/document/instructions";
 import { parseDocument, writeDocument } from "@core/document/io";
 import { partNumber, partsList, type PartsListEntry } from "@core/document/partsList";
 import type { ExportSource } from "@render/modelExport";
@@ -595,7 +596,10 @@ export class Editor {
     // Worker progress is shown while a model loads; parts fetched later (the ground, a new part) load quietly.
     this.geometry.onProgress = (m) => this.loading && this.onProgress(m);
     this.sync = new SceneSync(this.viewer, this.geometry, () => this.doc);
-    this.sync.hidden = (key) => this.isHidden(key) || this.pastStep(key);
+    this.sync.hidden = (key) =>
+      this.drawing
+        ? this.pastStep(key) || (this.drawing.model !== null && !key.startsWith(`${this.drawing.model}/`))
+        : this.isHidden(key) || this.pastStep(key);
     this.sync.onSynced = (r) => {
       this.lastSync = r;
       this.updateSelectionBox();
@@ -1068,22 +1072,28 @@ export class Editor {
     return { file, step: i === -1 ? numbers.length : i + 1 };
   }
 
+  /** The step drawn: the one shown, or while drawing instructions, theirs (see instructionPicture). */
+  private get drawnStep(): number | null {
+    return this.drawing ? this.drawing.step : this.currentStep;
+  }
+
   /** Whether a copy is in a step after the one shown. */
   pastStep(key: string): boolean {
-    const shown = this.currentStep;
+    const shown = this.drawnStep;
     return shown !== null && !shownAt(this.buildOrder(), key, shown);
   }
 
   /** Whether a copy was added before the step shown (it, or the submodel copy it is in). */
   private earlierStep(key: string): boolean {
-    const shown = this.currentStep;
+    const shown = this.drawnStep;
     return shown !== null && !addedIn(this.buildOrder(), key, shown);
   }
 
   private readonly fadeEarlier = (key: string) => this.earlierStep(key);
 
   private updateFaded() {
-    this.viewer.setFaded(this.currentStep !== null && this.fadeEarlierSteps ? this.fadeEarlier : null);
+    const fade = this.drawing ? this.drawing.fade : this.fadeEarlierSteps;
+    this.viewer.setFaded(this.drawnStep !== null && fade ? this.fadeEarlier : null);
   }
 
   /**
@@ -1109,6 +1119,71 @@ export class Editor {
       return;
     }
     this.hiddenChanged();
+  }
+
+  // ---- Building instructions ----------------------------------------------------------
+  // Drawn in the views, a step at a time, in place of the step shown: each
+  // submodel alone, in its built copy, and every part (hidden ones too).
+
+  /** While drawing instructions: the step drawn (null: all), the copy drawn alone (null: everything), and whether earlier steps fade. */
+  private drawing: { step: number | null; model: string | null; fade: boolean } | null = null;
+  /** While drawing instructions: what frames each model, its parts' corners (see Viewer.cornersOf) by part, by copy key path ("" for the main model). */
+  private drawingCorners = new Map<string, { key: string; corners: Vector3[] }[]>();
+
+  /** The steps of the instructions (see core/document/instructions.ts). */
+  instructionSteps(): InstructionStep[] {
+    return instructionSteps(this.doc, this.buildOrder(), this.sync.placements);
+  }
+
+  /** Starts drawing instructions: everything drawn, to measure each model built. */
+  async beginInstructions(): Promise<void> {
+    this.drawing = { step: null, model: null, fade: false };
+    await this.afterEdit();
+    this.drawingCorners.clear();
+    const keys = this.sync.placements.map((p) => p.key);
+    const cornersOf = (ks: string[]) => ks.map((key) => ({ key, corners: this.viewer.cornersOf([key]) }));
+    this.drawingCorners.set("", cornersOf(keys));
+    for (const s of this.instructionSteps()) {
+      if (s.model === null || this.drawingCorners.has(s.model)) continue;
+      const prefix = `${s.model}/`;
+      this.drawingCorners.set(s.model, cornersOf(keys.filter((k) => k.startsWith(prefix))));
+    }
+  }
+
+  /** What frames a model (null: the main one) as built by global step `step`: its parts' corners. */
+  private framing(model: string | null, step: number | null): Vector3[] {
+    const order = this.buildOrder();
+    const parts = this.drawingCorners.get(model ?? "") ?? [];
+    const built = parts.filter((p) => step === null || shownAt(order, p.key, step));
+    // (A model with nothing built yet is framed as it will be.)
+    return (built.length ? built : parts).flatMap((p) => p.corners);
+  }
+
+  /** How big a model (null: the main one) shows as built by global step `step`, framed (see Viewer.framedExtent), in LDraw units. */
+  instructionExtent(model: string | null, step: number): { width: number; height: number } {
+    return this.viewer.framedExtent(this.framing(model, step));
+  }
+
+  /**
+   * A picture of the instructions: the model up to global step `step`
+   * (null: all of it), copy `model` alone (null: everything), framed to
+   * fill the picture as that model is built by step `frame` (null: when
+   * finished), so the pictures framed alike match.
+   */
+  async instructionPicture(step: number | null, model: string | null, fade: boolean, width: number, height: number, frame = step) {
+    this.drawing = { step, model, fade };
+    await this.afterEdit();
+    this.viewer.setContext(null);
+    this.viewer.setSelection([]);
+    const corners = this.drawingCorners.size ? this.framing(model, frame) : this.viewer.cornersOf(this.sync.placements.map((p) => p.key));
+    return this.viewer.renderFramed(corners, width, height);
+  }
+
+  /** Back to the step shown, and the parts hidden, as before the instructions. */
+  async endInstructions() {
+    this.drawing = null;
+    this.drawingCorners.clear();
+    await this.afterEdit();
   }
 
   /** Moves the step shown by `d` (from all steps: to the last, then back from there). */

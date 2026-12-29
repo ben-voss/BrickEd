@@ -242,6 +242,11 @@ function skyRadiance(y: number): number {
   return lum(horizon) + (lum(top) - lum(horizon)) * Math.pow(y, 0.6);
 }
 
+/** The room renderFramed leaves around what it frames: 4% on each side. */
+const FRAME_MARGIN = 1.08;
+/** The widest (vertical) field of view renderFramed draws with, in degrees. */
+const FRAMED_FOV = 20;
+
 /**
  * The model's scene, drawn into any number of views (ModelView): one
  * WebGLRenderer, so every view shares the GPU's copy of the model, drawing
@@ -953,6 +958,158 @@ export class Viewer {
     unmix(onBlack.data, onGrey.data, space);
     ctx.putImageData(onBlack, 0, 0);
     return out;
+  }
+
+  /**
+   * The corners of these placements' boxes (LDraw space, as boundsOf): what
+   * renderFramed frames. Closer to a model's outline than its bounds, so a
+   * model that is mostly a baseplate, or a tower on it, fills its picture.
+   */
+  cornersOf(keys: readonly string[]): Vector3[] {
+    const out: Vector3[] = [];
+    const box = new Box3();
+    for (const k of keys) {
+      const at = this.placementByKey(k);
+      if (!at) continue;
+      at.batch.placementBox(at.index, box);
+      if (box.isEmpty()) continue;
+      for (let i = 0; i < 8; i++)
+        out.push(new Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z));
+    }
+    return out;
+  }
+
+  /**
+   * How big `points` (LDraw space, see cornersOf) show across the active
+   * view, in LDraw units, with the margin renderFramed leaves: the shape
+   * of their picture.
+   */
+  framedExtent(points: readonly Vector3[]): { width: number; height: number } {
+    const v = this.active;
+    if (!v || !points.length) return { width: 0, height: 0 };
+    const { x, y } = this.across(v, points);
+    return { width: (x.max - x.min) * FRAME_MARGIN, height: (y.max - y.min) * FRAME_MARGIN };
+  }
+
+  /**
+   * A picture `width` x `height` of `points` (LDraw space, see cornersOf),
+   * as the active view looks at them but framed to fill the picture, on
+   * white: for building instructions. The view's own camera doesn't move.
+   */
+  async renderFramed(points: readonly Vector3[], width: number, height: number): Promise<HTMLCanvasElement> {
+    const v = this.active;
+    if (!v) throw new Error("No view to draw.");
+    const max = this.maxImageSize;
+    width = Math.round(width);
+    height = Math.round(height);
+    if (!(width >= 1 && height >= 1 && width <= max && height <= max)) throw new Error(`Images can be 1 to ${max} pixels on a side.`);
+    let world = this.worldPoints(points);
+    if (!world.length) {
+      const b = this.modelBounds();
+      world = b.isEmpty() ? [new Vector3()] : [b.min, b.max];
+    }
+    const cam = this.framedCamera(v, world, width / height);
+    const out = document.createElement("canvas");
+    out.width = width;
+    out.height = height;
+    // On white, as a printed page is.
+    this.drawImageInto(out.getContext("2d")!, cam, width, height, new Color(1, 1, 1));
+    return out;
+  }
+
+  private worldPoints(points: readonly Vector3[]): Vector3[] {
+    this.modelRoot.updateMatrixWorld(true);
+    const m = this.modelRoot.matrixWorld;
+    return points.map((p) => p.clone().applyMatrix4(m));
+  }
+
+  /** The view's axes (right, up, and towards the camera), and where `points` (LDraw space) span along them. */
+  private across(v: ModelView, points: readonly Vector3[], world: readonly Vector3[] = this.worldPoints(points)) {
+    const back = v.direction().normalize();
+    const right = new Vector3().crossVectors(v.camera.up, back).normalize();
+    const up = new Vector3().crossVectors(back, right);
+    const span = () => ({ min: Infinity, max: -Infinity });
+    const x = span(),
+      y = span(),
+      z = span();
+    for (const p of world) {
+      const a = p.dot(right),
+        b = p.dot(up),
+        c = p.dot(back);
+      x.min = Math.min(x.min, a);
+      x.max = Math.max(x.max, a);
+      y.min = Math.min(y.min, b);
+      y.max = Math.max(y.max, b);
+      z.min = Math.min(z.min, c);
+      z.max = Math.max(z.max, c);
+    }
+    return { right, up, back, x, y, z, world };
+  }
+
+  /**
+   * A camera looking as view `v` does, at `world` (world space), as close as
+   * it can be with every point in a picture of shape `aspect`, and the
+   * margin around them.
+   */
+  private framedCamera(v: ModelView, world: readonly Vector3[], aspect: number): PerspectiveCamera | OrthographicCamera {
+    const { right, up, back, x, y, z } = this.across(v, [], world);
+    const depth = Math.max(z.max - z.min, 1);
+    if (v.orthographic) {
+      const o = v.orthographicCamera.clone();
+      const half = (Math.max(y.max - y.min, (x.max - x.min) / aspect, 1) / 2) * FRAME_MARGIN;
+      o.top = half;
+      o.bottom = -half;
+      o.left = -half * aspect;
+      o.right = half * aspect;
+      o.zoom = 1;
+      o.position
+        .set(0, 0, 0)
+        .addScaledVector(right, (x.min + x.max) / 2)
+        .addScaledVector(up, (y.min + y.max) / 2)
+        .addScaledVector(back, z.max + depth + 10);
+      o.near = 0.5;
+      o.far = 2 * depth + 20;
+      o.up.copy(up);
+      o.lookAt(o.position.clone().sub(back));
+      o.updateProjectionMatrix();
+      o.updateMatrixWorld();
+      return o;
+    }
+    // Each point must be inside the view's pyramid: |a - ox| <= t (d - c) across it, with d the camera's
+    // place along `back`. So d >= (max(a + t c) - min(a - t c)) / 2t, and ox is their middle; and the same up it.
+    const cam = v.perspectiveCamera.clone();
+    cam.aspect = aspect;
+    // Through a long lens, from further off, as printed instructions are: close up, a wide one stretches the near side.
+    cam.fov = Math.min(cam.fov, FRAMED_FOV);
+    const ty = Math.tan((cam.fov * Math.PI) / 360) / FRAME_MARGIN;
+    const tx = ty * aspect;
+    let ax = -Infinity,
+      bx = Infinity,
+      ay = -Infinity,
+      by = Infinity;
+    for (const p of world) {
+      const a = p.dot(right),
+        b = p.dot(up),
+        c = p.dot(back);
+      ax = Math.max(ax, a + tx * c);
+      bx = Math.min(bx, a - tx * c);
+      ay = Math.max(ay, b + ty * c);
+      by = Math.min(by, b - ty * c);
+    }
+    const d = Math.max((ax - bx) / (2 * tx), (ay - by) / (2 * ty), z.max + 1);
+    cam.position
+      .set(0, 0, 0)
+      .addScaledVector(right, (ax + bx) / 2)
+      .addScaledVector(up, (ay + by) / 2)
+      .addScaledVector(back, d);
+    cam.up.copy(up);
+    cam.lookAt(cam.position.clone().sub(back));
+    const near = d - z.max;
+    cam.near = Math.max(near * 0.5, 0.5);
+    cam.far = d - z.min + depth + 10;
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    return cam;
   }
 
   /** A copy of view `v`'s camera, shaped for a picture `width` x `height` (its vertical framing kept). */
@@ -1669,6 +1826,10 @@ export class Viewer {
   }
 
   /** Tilt-shift depth of field for the realistic renderer. Click a part to focus on it. */
+  get depthOfFieldOn(): boolean {
+    return this.depthOfField;
+  }
+
   setDepthOfField(on: boolean) {
     this.depthOfField = on;
     this.invalidate();

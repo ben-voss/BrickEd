@@ -27,6 +27,7 @@ import { startUpdates, type Updates } from "./updater";
 import type { ExampleEntry } from "@shared/examples";
 import type { ViewStateEntry } from "@shared/viewState";
 import { ViewStates } from "./viewStates";
+import { htmlToPdf } from "./pdf";
 import { RecentFiles, type RecentNote } from "./recentFiles";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -317,6 +318,8 @@ ipcMain.handle(
     return r.filePath;
   },
 );
+
+ipcMain.handle(IPC.htmlToPdf, (_e, html: string) => htmlToPdf(html));
 
 // Closing one document's tab. Test windows are hidden and nobody can answer: they discard.
 ipcMain.handle(IPC.askSave, async (e, name: string): Promise<SaveAnswer> => {

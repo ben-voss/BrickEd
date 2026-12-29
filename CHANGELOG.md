@@ -12,6 +12,15 @@ and [links](https://example.com) in them.
 
 ## Unreleased
 
+### Building instructions
+
+- **File › Export Instructions…** makes building instructions from the model's steps, as a PDF or a single HTML
+  page: a picture of each step with the parts it adds, framed from the view's direction.
+- Earlier steps can be faded, and submodels are built where they are first used, with the number to build.
+- Each picture is as large as its page has room for: a big model gets a page a step, a small one shares, and each page
+  is framed on the model as built so far.
+- A4 or Letter, landscape or portrait, with a cover and the parts list at the end.
+
 ### Manual
 
 - **The BrickEd Manual** (MANUAL.md) shows how to build a model in simple steps, with pictures of the example model,

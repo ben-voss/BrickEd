@@ -74,6 +74,7 @@ const menus = computed<{ label: string; items: Entry[] }[]>(() => {
         c("Export Parts List as CSV…", "export-parts-csv"),
         c("Export BrickLink Wanted List…", "export-bricklink"),
         c("Export Studio Model (.io)…", "export-studio"),
+        c("Export Instructions…", "export-instructions"),
         "-",
         c("Settings…", "settings", key(",")),
       ],

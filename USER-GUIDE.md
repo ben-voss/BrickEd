@@ -420,6 +420,19 @@ The **Parts List** panel counts the parts of the document in front by part and c
 
 Both are the right way up and in metres (1 LDU = 0.4 mm). Edge lines and submodels aren't exported.
 
+### Building instructions
+
+**File › Export Instructions…** makes building instructions from the model's [steps](#steps), as a PDF or a single HTML page. Each step is a picture with the parts it adds, counted by part and colour, in a box above it.
+
+- **Pictures** look at each model from the active view's direction, through a long lens (20°), framed to fit the model as built by the last step on their page: the pictures on a page match, and grow as the model does. They are drawn on white in the chosen style, without depth of field, at 200 dpi. Hidden parts are drawn: the instructions are of the whole model.
+- **Layout** is worked out for each model, so pictures are as large as they can be. A model takes the fewest pages that keep it readable (a stud at least 6 mm across, where a page has room for that), its steps shared out evenly, and then each page's pictures grow to fill it (up to a stud 12 mm across). A big model, such as a baseplate scene, gets a page a step; a small submodel shares its pages.
+- **Fade the parts of earlier steps** draws them as the view's fade does.
+- **Submodels** are built where they are first used, under "Build the …" and the number of copies, and each starts a new page. The steps after it show the submodel placed.
+- **Page:** A4 or Letter, landscape or portrait.
+- **A cover** has the model's title and author (its first comment and `0 Author:`) and a picture of the whole model. **The parts list** at the end is the whole model's.
+
+The HTML page has its pictures in it, so it works on its own; it prints as the PDF does. In the browser, PDF opens the print dialog: choose Save as PDF. The lighthouse's 26 steps take about 5 seconds. **Stop** ends it, and the view is left as it was.
+
 ### Studio files
 
 BrickLink Studio's `.io` files open with **File › Open**, and **File › Export Studio Model (.io)…** writes one.
