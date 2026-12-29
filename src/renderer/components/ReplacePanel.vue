@@ -10,13 +10,12 @@ import { useEditorStore } from "../stores/editor";
 import PartThumb from "./PartThumb.vue";
 
 /**
- * Replace with Fewer Parts: the ways fewer bricks, plates and tiles fill the
- * space the selected parts do, the one picked shown in the model in their
+ * Replace with Fewer Parts: the ways fewer bricks, plates, tiles and slopes
+ * fill the space the selected parts do, the one picked shown in the model in their
  * place. ↑ and ↓ pick another, Return keeps it, Esc puts the parts back.
  */
 const store = useEditorStore();
 const offer = computed(() => store.replaceOffer);
-const replaces = computed(() => offer.value?.options[0]?.replaces ?? 0);
 const list = ref<HTMLElement>();
 // The way picked stays in sight as ↑ and ↓ go down a long list.
 watch(
@@ -63,7 +62,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 
 <template>
   <div v-if="offer" class="replace" role="dialog" aria-label="Replace with fewer parts" data-testid="replace-panel">
-    <header>Replace {{ replaces }} parts with</header>
+    <header>Replace with fewer parts</header>
     <ul ref="list" role="listbox" aria-label="Ways to replace them">
       <li
         v-for="(o, i) in offer.options"
@@ -76,7 +75,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
       >
         <span class="what">
           <span class="label">{{ o.label }}</span>
-          <span class="count">{{ o.parts.length }} part{{ o.parts.length === 1 ? "" : "s" }}</span>
+          <span class="count">{{ o.parts.length }} part{{ o.parts.length === 1 ? "" : "s" }} for {{ o.replaces }}</span>
           <span v-for="n in o.notes" :key="n" class="note">{{ n }}</span>
         </span>
         <span class="thumbs" data-testid="replace-thumbs">

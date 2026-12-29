@@ -157,6 +157,12 @@ export class FakeViewer {
     const p = this.positions[part];
     return p ? new Float32Array(p) : null;
   }
+  /** Parts' solids' fine cell centres (see partGrid.ts), by part: none unless a test gives some. */
+  solids: Record<string, number[]> = {};
+  partSolid(part: string) {
+    const c = this.solids[part];
+    return c ? { centres: new Float32Array(c), count: c.length / 3 } : null;
+  }
   partShape(part: string) {
     return new Float32Array(boxOf(part));
   }
