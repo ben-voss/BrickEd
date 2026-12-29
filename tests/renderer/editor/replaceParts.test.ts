@@ -25,6 +25,11 @@ const PARTS: Record<string, { description: string; box: [number, number, number,
   "3040b.dat": { description: "Slope Brick 45  2 x  1", box: [-10, -4, -30, 10, 24, 10] },
   "3039.dat": { description: "Slope Brick 45  2 x  2", box: [-20, -4, -30, 20, 24, 10] },
   "3038.dat": { description: "Slope Brick 45  2 x  3", box: [-30, -4, -30, 30, 24, 10] },
+  "3024.dat": { description: "Plate  1 x  1", box: [-10, -4, -10, 10, 8, 10] },
+  // A corner plate as the library's: its origin in the corner cell, the cell at +x +z missing.
+  "2420.dat": { description: "Plate  2 x  2 Corner", box: [-10, -4, -10, 30, 8, 30] },
+  "3867.dat": { description: "Baseplate 16 x 16", box: [-160, -4, -160, 160, 4, 160] },
+  "3811.dat": { description: "Baseplate 32 x 32", box: [-320, -4, -320, 320, 4, 320] },
 };
 beforeAll(() => {
   for (const [part, p] of Object.entries(PARTS)) BOXES[part] = p.box;
@@ -33,6 +38,15 @@ beforeAll(() => {
 async function model(...lines: string[]): Promise<Harness> {
   const h = await open(ldr("0 FILE main.ldr", ...lines, "0 NOFILE"));
   for (const [part, p] of Object.entries(PARTS)) h.viewer.descriptions[part] = p.description;
+  // The corner plate's solid: fine 2-LDU cells in three of its four cells.
+  const corner: number[] = [];
+  for (const [x0, z0] of [
+    [-10, -10],
+    [10, -10],
+    [-10, 10],
+  ])
+    for (let x = x0 + 1; x < x0 + 20; x += 2) for (let y = 1; y < 8; y += 2) for (let z = z0 + 1; z < z0 + 20; z += 2) corner.push(x, y, z);
+  h.viewer.solids["2420.dat"] = corner;
   h.ed.basicParts = () =>
     Object.entries(PARTS)
       .filter(([, p]) => !/round/i.test(p.description))
@@ -145,6 +159,30 @@ describe("Replace with Fewer Parts", () => {
     expect(h.parts()).toHaveLength(5);
   });
 
+  it("makes three 1 × 1 plates in an L a corner plate, turned to fit", async () => {
+    const h = await model(at(4, 0, 0, 0, "3024.dat"), at(4, 20, 0, 0, "3024.dat"), at(4, 0, 0, 20, "3024.dat"));
+    h.ed.select(h.refs().map((r) => r.id));
+    const [best] = await options(h);
+    expect(best.label).toBe("Plate 2 x 2 Corner");
+    expect(best.parts).toEqual([{ file: "2420.dat", color: 4, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0] }]);
+    // The gap at the other corner: the corner plate turned half round.
+    const g = await model(at(4, 20, 0, 0, "3024.dat"), at(4, 0, 0, 20, "3024.dat"), at(4, 20, 0, 20, "3024.dat"));
+    g.ed.select(g.refs().map((r) => r.id));
+    expect((await options(g))[0].parts).toEqual([{ file: "2420.dat", color: 4, m: [-1, 0, 0, 0, 1, 0, 0, 0, -1, 20, 0, 20] }]);
+  });
+
+  it("reads a corner plate's cells: with a plate in its gap, a 2 × 2", async () => {
+    const h = await model(at(4, 0, 0, 0, "2420.dat"), at(4, 20, 0, 20, "3024.dat"));
+    h.ed.select(h.refs().map((r) => r.id));
+    expect((await options(h))[0].parts).toEqual([{ file: "3022.dat", color: 4, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 0, 10] }]);
+  });
+
+  it("makes four baseplates one", async () => {
+    const h = await model(...[-160, 160].flatMap((x) => [-160, 160].map((z) => at(2, x, 0, z, "3867.dat"))));
+    h.ed.select(h.refs().map((r) => r.id));
+    expect((await options(h))[0].parts).toEqual([{ file: "3811.dat", color: 2, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0] }]);
+  });
+
   it("says why when it can't", async () => {
     const h = await model(...STACK);
     h.ed.select([h.id(0)]);
@@ -152,7 +190,7 @@ describe("Replace with Fewer Parts", () => {
     // A round plate isn't one to replace, nor is a plate on its side.
     const g = await model(at(4, 0, 0, 0, "3022.dat"), at(4, 0, 0, 0, "2654.dat"));
     g.ed.select([g.id(0), g.id(1)]);
-    expect(await g.ed.replacementOptions()).toMatch(/Plate 2 x 2 Round isn't a plain brick, plate, tile or slope/);
+    expect(await g.ed.replacementOptions()).toMatch(/Plate 2 x 2 Round isn't a plain brick, plate, tile, baseplate or slope/);
     const t = await model(at(4, 0, 0, 0, "3020.dat"), "1 4 0 -8 0 1 0 0 0 0 -1 0 1 0 3020.dat");
     t.ed.select([t.id(0), t.id(1)]);
     expect(await t.ed.replacementOptions()).toMatch(/isn't upright/);

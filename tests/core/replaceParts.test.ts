@@ -5,7 +5,14 @@
 import { describe, expect, it } from "vitest";
 import {
   basicShape,
+  boxForm,
   boxSizes,
+  formKey,
+  formOf,
+  formSizes,
+  quarterTurn,
+  solidCells,
+  turnsOf,
   pieceBounds,
   replacements,
   spaceOf,
@@ -66,10 +73,18 @@ describe("basicShape", () => {
   });
   it("leaves out other shapes", () => {
     expect(basicShape("Plate 1x1x0.667")).toBeNull();
-    expect(basicShape("Plate 2x2 Corner")).toBeNull();
+    expect(basicShape("Plate 2x2 without Corner")).toBeNull();
+    expect(basicShape("Plate 2x2 Corner Round")).toBeNull();
+    expect(basicShape("Baseplate 16x24 with Rounded Corners")).toBeNull();
     expect(basicShape("Brick 1x2 with 2 Pins")).toBeNull();
     expect(basicShape("Plate 2x3x2")).toBeNull();
     expect(basicShape("Slope Brick 45 2x2")).toBeNull();
+  });
+  it("reads corners and baseplates", () => {
+    expect(basicShape("Plate  2 x  2 Corner")).toEqual({ kind: "plate", a: 2, b: 2, plates: 1, corner: true });
+    expect(basicShape("Brick 4x4 Corner")).toEqual({ kind: "brick", a: 4, b: 4, plates: 3, corner: true });
+    expect(basicShape("Baseplate 16 x 16")).toEqual({ kind: "baseplate", a: 16, b: 16, plates: 1 });
+    expect(basicShape("Baseplate 16x32 with Square Corners")).toEqual({ kind: "baseplate", a: 16, b: 32, plates: 1 });
   });
   it("counts prints only when reading the model", () => {
     expect(basicShape("Brick 1x2 with Black Smile Pattern")).toEqual({ kind: "brick", a: 1, b: 2, plates: 3 });
@@ -144,5 +159,86 @@ describe("replacements", () => {
     // A 1 × 2 plate and a 1 × 1 brick side by side: they can't be fewer.
     const t = space(body("plate", 4, 0, 0, 0, 1, 2), body("brick", 4, 1, 0, 0, 1, 1));
     expect(replacements(t, SIZES)).toEqual([]);
+  });
+});
+
+describe("forms", () => {
+  // A 2 × 2 corner: the cell at x 1, z 1 missing.
+  const L = formOf(2, 1, 2, [
+    [0, 0, 0],
+    [1, 0, 0],
+    [0, 0, 1],
+  ]);
+  it("turns an L four ways, each the same form", () => {
+    const turns = turnsOf(L);
+    expect(turns).toHaveLength(4);
+    expect(new Set(turns.map(formKey)).size).toBe(1);
+    // A quarter turn: x becomes z, z becomes -x, so the missing corner goes to x 1, z 0.
+    expect(quarterTurn(L).cells).toEqual([
+      [0, 0, 0],
+      [0, 0, 1],
+      [1, 0, 1],
+    ]);
+    expect(turnsOf(boxForm(2, 1, 2))).toHaveLength(1);
+  });
+
+  it("makes three 1 × 1 plates in an L a corner plate", () => {
+    const sizes = formSizes([
+      { kind: "plate", form: boxForm(1, 1, 1) },
+      { kind: "plate", form: boxForm(1, 1, 2) },
+      { kind: "plate", form: L },
+      { kind: "tile", form: L },
+    ]);
+    // The L turned: the missing corner at x 0, z 0.
+    const s = space(body("plate", 4, 1, 0, 0, 1, 1), body("plate", 4, 0, 1, 0, 1, 1), body("plate", 4, 1, 1, 0, 1, 1));
+    const [best] = replacements(s, sizes);
+    expect(best.pieces).toHaveLength(1);
+    expect(best.pieces[0]).toMatchObject({ kind: "plate", i: 0, k: 0, w: 2, d: 2 });
+    expect(best.pieces[0].form.cells).toHaveLength(3);
+    // Smooth on top: the corner tile.
+    const t = space(body("tile", 4, 1, 0, 0, 1, 1), body("tile", 4, 0, 1, 0, 1, 1), body("tile", 4, 1, 1, 0, 1, 1));
+    expect(replacements(t, sizes)[0].pieces.map((p) => p.kind)).toEqual(["tile"]);
+  });
+
+  it("reads a corner's cells into the grid", () => {
+    // A corner plate (its own cells) beside a 1 × 1 plate filling its gap: a 2 × 2 plate.
+    const corner: Body = { ...body("plate", 4, 0, 0, 0, 2, 2), cells: L.cells };
+    const s = space(corner, body("plate", 4, 1, 1, 0, 1, 1));
+    expect(names(s)).toEqual(["plate 2x2x1"]);
+    expect(spaceOf([corner, body("plate", 4, 0, 0, 0, 1, 1)])).toMatch(/overlap/);
+  });
+
+  it("reads which cells a solid fills", () => {
+    // Fine 2-LDU cells filling x 0..20 and 20..40 at z 0..20 only: two of a 2 × 2's four cells.
+    const centres: number[] = [];
+    for (let x = 1; x < 40; x += 2) for (let y = 1; y < 8; y += 2) for (let z = 1; z < 20; z += 2) centres.push(x, y, z);
+    expect(solidCells(centres, 2, [0, 0, 0], 2, 1, 2, 8)).toEqual([
+      [0, 0, 0],
+      [1, 0, 0],
+    ]);
+  });
+});
+
+describe("baseplates", () => {
+  it("makes four 16 × 16 baseplates a 32 × 32, on a grid of their own thickness", () => {
+    const sizes = boxSizes([
+      { kind: "baseplate", a: 16, b: 16, plates: 1 },
+      { kind: "baseplate", a: 16, b: 32, plates: 1 },
+      { kind: "baseplate", a: 32, b: 32, plates: 1 },
+    ]);
+    const plate = (i: number, k: number): Body => ({
+      id: nextId++,
+      color: 2,
+      kind: "baseplate",
+      min: [i * 320, -4, k * 320],
+      max: [(i + 1) * 320, 0, (k + 1) * 320],
+    });
+    const s = spaceOf([plate(0, 0), plate(1, 0), plate(0, 1), plate(1, 1)], 4);
+    if (typeof s === "string") throw new Error(s);
+    const ways = replacements(s, sizes);
+    expect(ways[0].pieces).toMatchObject([{ kind: "baseplate", w: 32, d: 32, h: 1 }]);
+    expect(pieceBounds(s, ways[0].pieces[0])).toEqual({ min: [0, -4, 0], max: [640, 0, 640] });
+    // Or two 16 × 32s.
+    expect(ways.some((w) => w.pieces.length === 2)).toBe(true);
   });
 });

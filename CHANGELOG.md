@@ -60,6 +60,9 @@ and [links](https://example.com) in them.
 - Slopes side by side become wider slopes of the same kind: two 45° 2 × 1 slopes a 2 × 2, three 1 × 1 cheese slopes a
   1 × 3, a 2 × 1 and a 2 × 2 a 2 × 3. Curved, double and inverted slopes merge the same way. Bricks, plates and slopes
   selected together are replaced together, and a way that leaves some parts as they are says how many it keeps.
+- Corner bricks, plates and tiles count too: three 1 × 1 plates in an L become a 2 × 2 corner plate, turned to fit, and a
+  corner plate with a plate in its gap becomes a 2 × 2 plate. Which cells a corner fills is read from its shape.
+- Baseplates side by side become bigger baseplates: four 16 × 16s a 32 × 32.
 
 ### Submodels
 

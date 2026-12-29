@@ -108,3 +108,34 @@ test("slopes side by side become a wider slope", async ({ page }) => {
   await expect(panel).toBeHidden();
   expect(errors).toEqual([]);
 });
+
+test("plates in an L become a corner plate, and baseplates one baseplate", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const one = (x: number, z: number) => `1 4 ${x} 0 ${z} 1 0 0 0 1 0 0 0 1 3024.dat`;
+  await open(page, [one(20, 0), one(0, 20), one(20, 20)]);
+  await command(page, "select-all");
+  await command(page, "replace-parts");
+  const panel = page.getByTestId("replace-panel");
+  await expect(panel.getByRole("option").first()).toContainText("Plate 2 x 2 Corner");
+  // The corner plate turned so its gap is where the plates' was (at x 0, z 0): every cell it fills is one they did.
+  await expect.poll(() => parts(page)).toEqual(["4 2420.dat 20 0 20"]);
+  const turn = await page.evaluate(() =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ((window as any).brickedStore.editor.doc.files[0].lines as { kind: string; m: number[] }[])
+      .find((l) => l.kind === "ref")!
+      .m.slice(0, 9),
+  );
+  expect(turn).toEqual([-1, 0, 0, 0, 1, 0, 0, 0, -1]);
+  await page.keyboard.press("Escape");
+
+  await open(
+    page,
+    [-160, 160].flatMap((x) => [-160, 160].map((z) => `1 2 ${x} 0 ${z} 1 0 0 0 1 0 0 0 1 3867.dat`)),
+  );
+  await command(page, "select-all");
+  await command(page, "replace-parts");
+  await expect(panel.getByRole("option").first()).toContainText("Baseplate 32 x 32");
+  await expect.poll(() => parts(page)).toEqual(["2 3811.dat 0 0 0"]);
+  await page.keyboard.press("Enter");
+  expect(errors).toEqual([]);
+});

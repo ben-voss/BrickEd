@@ -1858,6 +1858,12 @@ export class Viewer {
     return this.partData.get(part)?.positions ?? null;
   }
 
+  /** A part's solid as fine cells, studs included (see partGrid.ts), or null if its geometry isn't loaded. */
+  partSolid(part: string): PartGrid | null {
+    const data = this.partData.get(part);
+    return data ? this.partGrid(data) : null;
+  }
+
   /** A part's collision shape (PartGeometryData.collision), or null if its geometry isn't loaded. */
   partShape(part: string): Float32Array | null {
     return this.partData.get(part)?.collision ?? null;
