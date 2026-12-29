@@ -1,0 +1,126 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+import { beforeAll, describe, expect, it, vi } from "vitest";
+
+vi.mock("@render/Viewer", () => import("./fakeRender"));
+vi.mock("@render/GeometryClient", () => import("./fakeRender"));
+import { BOXES } from "./fakeRender";
+import { at, ldr, open, type Harness } from "./harness";
+
+// Replacing selected parts with fewer: the options, shown in their place,
+// kept as one undo step or put back.
+
+// The library this test has (bounds with studs above, as the library's parts draw them).
+const PARTS: Record<string, { description: string; box: [number, number, number, number, number, number] }> = {
+  "3020.dat": { description: "Plate  2 x  4", box: [-40, -4, -20, 40, 8, 20] },
+  "3001.dat": { description: "Brick  2 x  4", box: [-40, -4, -20, 40, 24, 20] },
+  "3710.dat": { description: "Plate  1 x  4", box: [-40, -4, -10, 40, 8, 10] },
+  "3010.dat": { description: "Brick  1 x  4", box: [-40, -4, -10, 40, 24, 10] },
+  "87079.dat": { description: "Tile  2 x  4", box: [-40, 0, -20, 40, 8, 20] },
+  "3022.dat": { description: "Plate  2 x  2", box: [-20, -4, -20, 20, 8, 20] },
+  "2654.dat": { description: "Plate  2 x  2 Round", box: [-20, -4, -20, 20, 8, 20] },
+};
+beforeAll(() => {
+  for (const [part, p] of Object.entries(PARTS)) BOXES[part] = p.box;
+});
+
+async function model(...lines: string[]): Promise<Harness> {
+  const h = await open(ldr("0 FILE main.ldr", ...lines, "0 NOFILE"));
+  for (const [part, p] of Object.entries(PARTS)) h.viewer.descriptions[part] = p.description;
+  h.ed.basicParts = () =>
+    Object.entries(PARTS)
+      .filter(([, p]) => !/round/i.test(p.description))
+      .map(([file, p]) => ({ file, description: p.description.replace(/\s+/g, " ") }));
+  return h;
+}
+
+const options = async (h: Harness) => {
+  const got = await h.ed.replacementOptions();
+  if (typeof got === "string") throw new Error(got);
+  return got;
+};
+
+/** Three 2 × 4 plates stacked (each 8 LDU above the last: LDraw's -Y up), and a 2 × 2 plate beside them. */
+const STACK = [at(4, 0, 0, 0, "3020.dat"), at(4, 0, -8, 0, "3020.dat"), at(1, 0, -16, 0, "3020.dat"), at(14, 100, 0, 0, "3022.dat")];
+
+describe("Replace with Fewer Parts", () => {
+  it("offers a brick for three plates, and shows it in their place", async () => {
+    const h = await model(...STACK);
+    h.ed.select([h.id(0), h.id(1), h.id(2)]);
+    const got = await options(h);
+    expect(got[0]).toMatchObject({ label: "Brick 2 x 4", replaces: 3, notes: ["One colour where there were several"] });
+    expect(got[0].parts).toEqual([{ file: "3001.dat", color: 4, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -16, 0] }]);
+    h.ed.previewReplacement(got[0]);
+    await h.settle();
+    expect(h.parts()).toEqual(["4 3001.dat @ 0 -16 0", "14 3022.dat @ 100 0 0"]);
+    expect(h.ed.replacing).toBe(true);
+    expect([...h.ed.selection]).toEqual([h.id(0)]);
+  });
+
+  it("keeps it as one undo step", async () => {
+    const h = await model(...STACK);
+    h.ed.select([h.id(0), h.id(1), h.id(2)]);
+    const ended = vi.fn();
+    h.ed.onReplacementEnded = ended;
+    h.ed.previewReplacement((await options(h))[0]);
+    h.ed.endReplacement(true);
+    await h.settle();
+    expect(ended).toHaveBeenCalledOnce();
+    expect(h.parts()).toEqual(["4 3001.dat @ 0 -16 0", "14 3022.dat @ 100 0 0"]);
+    h.ed.undo();
+    await h.settle();
+    expect(h.parts()).toEqual(["4 3020.dat @ 0 0 0", "4 3020.dat @ 0 -8 0", "1 3020.dat @ 0 -16 0", "14 3022.dat @ 100 0 0"]);
+  });
+
+  it("puts the parts back, selected, when not kept", async () => {
+    const h = await model(...STACK);
+    const ids = [h.id(0), h.id(1), h.id(2)];
+    h.ed.select(ids);
+    const got = await options(h);
+    h.ed.previewReplacement(got[0]);
+    h.ed.previewReplacement(null);
+    h.ed.previewReplacement(got[0]);
+    h.ed.endReplacement(false);
+    await h.settle();
+    expect(h.parts()).toHaveLength(4);
+    expect([...h.ed.selection].sort()).toEqual(ids.sort());
+    expect(h.ed.replacing).toBe(false);
+    // Nothing to undo: it never happened.
+    expect(h.ed.history.canUndo).toBe(false);
+  });
+
+  it("is put back by any other edit", async () => {
+    const h = await model(...STACK);
+    h.ed.select([h.id(0), h.id(1), h.id(2)]);
+    h.ed.previewReplacement((await options(h))[0]);
+    h.ed.undo();
+    await h.settle();
+    expect(h.ed.replacing).toBe(false);
+    expect(h.parts()).toHaveLength(4);
+  });
+
+  it("turns the new part as the parts it replaces", async () => {
+    // Two 1 × 4 bricks side by side along X, each turned a quarter (so 4 studs along Z): a 2 × 4 brick, turned too.
+    const turned = (x: number) => `1 4 ${x} 0 0 0 0 1 0 1 0 -1 0 0 3010.dat`;
+    const h = await model(turned(0), turned(20));
+    h.ed.select([h.id(0), h.id(1)]);
+    const [best] = await options(h);
+    expect(best.label).toBe("Brick 2 x 4");
+    expect(best.parts[0].m).toEqual([0, 0, 1, 0, 1, 0, -1, 0, 0, 10, 0, 0]);
+  });
+
+  it("says why when it can't", async () => {
+    const h = await model(...STACK);
+    h.ed.select([h.id(0)]);
+    expect(await h.ed.replacementOptions()).toMatch(/two or more/);
+    // A round plate isn't one to replace, nor is a plate on its side.
+    const g = await model(at(4, 0, 0, 0, "3022.dat"), at(4, 0, 0, 0, "2654.dat"));
+    g.ed.select([g.id(0), g.id(1)]);
+    expect(await g.ed.replacementOptions()).toMatch(/Plate 2 x 2 Round isn't a plain brick, plate or tile/);
+    const t = await model(at(4, 0, 0, 0, "3020.dat"), "1 4 0 -8 0 1 0 0 0 0 -1 0 1 0 3020.dat");
+    t.ed.select([t.id(0), t.id(1)]);
+    expect(await t.ed.replacementOptions()).toMatch(/isn't upright/);
+  });
+});

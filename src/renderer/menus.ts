@@ -52,6 +52,7 @@ export function selectionItems(
       ? { label: "Select All", shortcut: cmdKey("A"), run: cmd("select-all") }
       : { label: "Select None", shortcut: cmdKey("A", true), run: cmd("select-none") },
     "-",
+    ...(n > 1 ? [{ label: "Replace with Fewer Parts…", run: cmd("replace-parts") }, "-" as const] : []),
     { label: "Move to New Submodel", shortcut: cmdKey("G"), run: cmd("submodel-from-selection"), disabled: none },
     ...(store.selectedSubmodels > 0
       ? [

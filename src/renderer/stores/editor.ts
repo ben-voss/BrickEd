@@ -7,7 +7,16 @@ import { computed, markRaw, reactive, ref, shallowRef, watch } from "vue";
 import type { GridviewApi, SerializedGridviewComponent } from "dockview-vue";
 import type { MenuCommand, MenuState, OpenedFile } from "@shared/ipc";
 import { mainFile, refsOf } from "@core/document/Document";
-import { Editor, GRID_PRESETS, gridPreset, type GridSettings, type GridSize, type PartsListScope, type PivotMode } from "../editor/Editor";
+import {
+  Editor,
+  GRID_PRESETS,
+  gridPreset,
+  type GridSettings,
+  type GridSize,
+  type PartsListScope,
+  type PivotMode,
+  type ReplacementOption,
+} from "../editor/Editor";
 import { brickLinkNumbers, brickLinkXml, partsListCsv } from "@core/document/partsList";
 import { NAME_TOKEN } from "@shared/exportName";
 import { TOOL_PANELS, panelCommand, panelOf, type ToolPanelId } from "@shared/panels";
@@ -123,6 +132,7 @@ const DOCUMENT_COMMANDS: MenuCommand[] = [
   "submodel-from-selection",
   "submodel-inline",
   "replace-substitutes",
+  "replace-parts",
   "steps-all",
   "step-first",
   "step-previous",
@@ -232,6 +242,39 @@ export const useEditorStore = defineStore("editor", () => {
     if (!e) return;
     const n = e.replaceSubstitutes(r.subs, new Set(keys));
     if (n) showNotice(`Replaced ${n} moved or alias part${n === 1 ? "" : "s"} with the part${n === 1 ? "" : "s"} they stand for.`);
+  }
+
+  // ---- Replacing parts with fewer (see Editor.replacementOptions) ----
+
+  /** The ways to replace a document's selected parts, while one of them is shown in it; `index` is the one shown. */
+  const replaceOffer = ref<{ docId: string; options: ReplacementOption[]; index: number } | null>(null);
+
+  /** Edit > Replace with Fewer Parts: shows the best way, and offers the others; or says why there are none. */
+  const offerReplacements = () =>
+    run(async () => {
+      const d = activeDoc.value;
+      if (!d) return;
+      const got = await d.editor.replacementOptions();
+      if (typeof got === "string") return showNotice(got, 6000);
+      if (activeDoc.value !== d || got.length === 0) return;
+      replaceOffer.value = { docId: d.id, options: got, index: 0 };
+      d.editor.previewReplacement(got[0]);
+    });
+
+  /** Shows another of the ways offered. */
+  function showReplacement(index: number) {
+    const o = replaceOffer.value;
+    const e = o && docById(o.docId)?.editor;
+    if (!e || index < 0 || index >= o.options.length) return;
+    o.index = index;
+    e.previewReplacement(o.options[index]);
+  }
+
+  /** Keeps the way shown (`commit`), or puts the parts back. */
+  function endReplacement(commit: boolean) {
+    const o = replaceOffer.value;
+    replaceOffer.value = null;
+    if (o) docById(o.docId)?.editor.endReplacement(commit);
   }
 
   // (Stable: the same data keeps its value, so a selection the motors move along every frame is no new selection.)
@@ -381,6 +424,7 @@ export const useEditorStore = defineStore("editor", () => {
       "clear-pivot": on(pivotPicked.value),
       "submodel-from-selection": on(!none),
       "submodel-inline": on(selectedSubmodels.value > 0),
+      "replace-parts": on(selection.value.length > 1),
       frame: on(!empty),
       "frame-selection": on(!none),
       "toggle-orthographic": on(true, activeOrthographic.value),
@@ -460,6 +504,11 @@ export const useEditorStore = defineStore("editor", () => {
     e.onBlocked = (m) => showNotice(m);
     const library = useLibraryStore();
     e.flexCandidates = () => library.flexCandidates;
+    e.basicParts = () => library.basicParts;
+    e.madeIn = (file) => library.madeIn(file);
+    e.onReplacementEnded = () => {
+      if (replaceOffer.value?.docId === id) replaceOffer.value = null;
+    };
     e.partTexts = libraryTexts;
     docs.value = [...docs.value, d];
     // A document opened or made from the Start page takes its place.
@@ -1004,6 +1053,8 @@ export const useEditorStore = defineStore("editor", () => {
   function command(c: MenuCommand) {
     const panel = panelOf(c);
     if (panel) return void window.dispatchEvent(new CustomEvent("bricked:toggle-panel", { detail: panel }));
+    // A replacement shown: put back before anything else acts.
+    if (replaceOffer.value) endReplacement(false);
     const e = editor.value;
     const typing = (() => {
       const a = window.document.activeElement;
@@ -1077,6 +1128,8 @@ export const useEditorStore = defineStore("editor", () => {
         return void e?.inlineSelection();
       case "replace-substitutes":
         return void reviewSubstitutes();
+      case "replace-parts":
+        return void offerReplacements();
       case "steps-all":
         return e?.setStep(e.currentStep === null ? e.stepCount : null);
       case "step-first":
@@ -1210,6 +1263,10 @@ export const useEditorStore = defineStore("editor", () => {
     notice,
     substituteOffer,
     substituteReview,
+    replaceOffer,
+    offerReplacements,
+    showReplacement,
+    endReplacement,
     reviewSubstitutes,
     replaceSubstitutes,
     currentColor,

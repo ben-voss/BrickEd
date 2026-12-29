@@ -37,6 +37,7 @@ import {
   ReorderLines,
   ReplaceFileLines,
   UpdateRefs,
+  type NewRef,
   type Operation,
 } from "@core/document/history";
 import {
@@ -120,6 +121,18 @@ import { boxesOf, groundBox, pushedOut, type FreeEnds, type Obb } from "@core/fl
 import { flipped, quickShape, type QuickShape } from "@core/flex/shapes";
 import { getParam, matrixParam, readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
+import {
+  basicShape,
+  boxSizes,
+  cellIndex,
+  pieceBounds,
+  PLATE,
+  replacements,
+  spaceOf,
+  STUD,
+  type BasicShape,
+  type Body,
+} from "@core/document/replaceParts";
 import { posed, type Movement, type ShapePieces, type YExtent } from "@core/move/joints";
 import { HINGES, hingeMechanism, turn } from "@core/move/hinges";
 import { assemblyMechanism } from "@core/connect/assembly";
@@ -460,6 +473,14 @@ export class Editor {
    * tubing cut to length counts as (see pathFile.countedTube). Set by the app.
    */
   flexCandidates: () => readonly Candidate[] = () => [];
+  /** The library's plain bricks, plates and tiles (see core/document/replaceParts), the one to use of each size first. Set by the app. */
+  basicParts: () => readonly { file: string; description: string }[] = () => [];
+  /** The colours a part was made in (LDraw codes), or null if that isn't known. Set by the app. */
+  madeIn: (file: string) => ReadonlySet<number> | null = () => null;
+  /** Called when a replacement shown (see previewReplacement) ends, kept or not. */
+  onReplacementEnded: () => void = () => {};
+  /** A replacement being shown: the parts it replaces (selected again if it isn't kept), and the edit showing it. */
+  private replaceEdit: { ids: number[]; op: Operation | null } | null = null;
   /** Library files' text, by normalised name (null for those it hasn't): to read a part made of links. Set by the app. */
   partTexts: (names: string[]) => Promise<Map<string, string | null>> = async (names) => new Map(names.map((n) => [n, null]));
   /** Parts read for a layout of links (see core/flex/layout.ts): null for those that aren't. */
@@ -571,16 +592,19 @@ export class Editor {
     this.viewer.onPick = (hit, e) => this.handlePick(hit, e);
     this.viewer.onContextPick = (hit, e) => {
       // On a part of the context that isn't selected: it alone is selected. Elsewhere the selection stays.
+      this.endReplacement(false);
       const child = hit ? childInContext(hit.key, this.context) : null;
       if (child !== null && !this.selection.has(child)) this.select([child]);
       this.onContextMenu(e);
     };
     // ⇧-drag a box: add what it takes to the selection (⌥, ⌃ or ⌘: take it away). A submodel counts as one thing.
-    this.viewer.onBoxSelect = (box) =>
+    this.viewer.onBoxSelect = (box) => {
+      this.endReplacement(false);
       this.select(
         this.viewer.groupsInBox(box, (key) => childInContext(key, this.context)),
         box.remove ? "remove" : "add",
       );
+    };
     this.viewer.gizmoListener = {
       start: (h) => this.startGizmo(h),
       drag: (_handle, value, stack) => this.dragGizmo(value, stack),
@@ -734,11 +758,13 @@ export class Editor {
   }
 
   undo() {
+    this.endReplacement(false);
     this.stopMotors(false);
     if (this.history.undo()) void this.afterEdit();
   }
 
   redo() {
+    this.endReplacement(false);
     this.stopMotors(false);
     if (this.history.redo()) void this.afterEdit();
   }
@@ -813,6 +839,8 @@ export class Editor {
 
   /** The transform gizmo on the selection, with the context's axes; hidden with nothing selected. */
   private updateGizmo() {
+    // (Showing a replacement: nothing to drag.)
+    if (this.replaceEdit) return this.viewer.setGizmo(null);
     const point = this.editedPoint();
     if (point) return this.viewer.setGizmo(point);
     const refs = this.selectedRefs();
@@ -1355,6 +1383,7 @@ export class Editor {
    * flexible part: a point on its path there (see addPathPoint).
    */
   private handlePick(hit: PickHit | null, e: MouseEvent) {
+    this.endReplacement(false);
     const additive = e.shiftKey || e.metaKey || e.ctrlKey;
     const double = e.detail === 2;
     const child = hit ? childInContext(hit.key, this.context) : null;
@@ -3374,6 +3403,7 @@ export class Editor {
 
   /** Whether placement `key` is (in) a selected reference of the file being edited. */
   private inSelection(key: string): boolean {
+    if (this.replaceEdit) return false;
     const child = childInContext(key, this.context);
     return child !== null && this.selection.has(child);
   }
@@ -5001,6 +5031,147 @@ export class Editor {
     this.apply(new UpdateRefs("Change Colour", this.doc, new Map(refs.map((r) => [r.id, { color }]))));
   }
 
+  // ---- Replacing parts with fewer (see core/document/replaceParts) ----------------
+
+  /**
+   * The ways to replace the selected bricks, plates and tiles with fewer that
+   * fill the same space, best first, or why there are none.
+   */
+  async replacementOptions(): Promise<ReplacementOption[] | string> {
+    this.endReplacement(false);
+    const refs = this.selectedRefs();
+    if (refs.length < 2) return "Select two or more bricks, plates or tiles to replace with fewer.";
+    const sub = refs.find((r) => findFile(this.doc, r.file));
+    if (sub) return `${contextName(sub)} is a submodel: only bricks, plates and tiles can be replaced.`;
+    const parts = [...new Set(refs.map((r) => normaliseName(r.file)))];
+    await Promise.all([this.sync.prepare(parts), this.readPartInfos(parts)]);
+    // A moved part ("~Moved to 3023b") is the shape of the part it stands for (and draws); an alias ("=…") its own.
+    const said = (part: string) => (this.viewer.partDescription(part) ?? part).replace(/\s+/g, " ").trim();
+    const movedTo = (part: string) => /^~moved to (\S+)/i.exec(said(part))?.[1];
+    const targets = parts.flatMap((p) => movedTo(p) ?? []).map((t) => normaliseName(`${t.replace(/\.dat$/i, "")}.dat`));
+    if (targets.length) await Promise.all([this.sync.prepare(targets), this.readPartInfos(targets)]);
+    const describe = (part: string) => {
+      const to = movedTo(part);
+      return (to ? said(normaliseName(`${to.replace(/\.dat$/i, "")}.dat`)) : said(part)).replace(/^=\s*/, "");
+    };
+    const bodies: Body[] = [];
+    for (const r of refs) {
+      const part = normaliseName(r.file);
+      const description = describe(part);
+      const shape = basicShape(description);
+      const body = shape && bodyOf(r, shape, this.viewer.partBounds(part));
+      if (!body)
+        return shape
+          ? `${description} isn't upright and square to the grid: only those can be replaced.`
+          : `${description} isn't a plain brick, plate or tile: only those can be replaced.`;
+      bodies.push(body);
+    }
+    const space = spaceOf(bodies);
+    if (typeof space === "string") return space;
+
+    // The library's parts of each shape, the one to use first.
+    const catalogue = new Map<string, string[]>();
+    const shapes: BasicShape[] = [];
+    for (const p of this.basicParts()) {
+      const s = basicShape(p.description, false);
+      if (!s) continue;
+      const key = shapeKey(s.kind, s.a, s.b, s.plates);
+      const list = catalogue.get(key);
+      if (list) list.push(p.file);
+      else {
+        catalogue.set(key, [p.file]);
+        shapes.push(s);
+      }
+    }
+    const fills = replacements(space, boxSizes(shapes));
+    if (fills.length === 0) return "No fewer bricks, plates or tiles fill the space these parts do.";
+
+    // Each piece's parts, made in its colour first.
+    const choices = (p: (typeof fills)[number]["pieces"][number]) => {
+      const files = catalogue.get(shapeKey(p.kind, p.w, p.d, p.h)) ?? [];
+      const made = files.filter((f) => this.madeIn(f)?.has(p.color));
+      return [...made, ...files.filter((f) => !made.includes(f))];
+    };
+    const wanted = [...new Set(fills.flatMap((f) => f.pieces.flatMap(choices)).map(normaliseName))];
+    await Promise.all([this.sync.prepare(wanted), this.readPartInfos(wanted)]);
+
+    const turnOf = new Map(refs.map((r) => [r.id, r.m.slice(0, 9)]));
+    const out: ReplacementOption[] = [];
+    for (const fill of fills) {
+      const notes = new Set(fill.notes);
+      const placed: NewRef[] = [];
+      const names: string[] = [];
+      for (const p of fill.pieces) {
+        const owner = space.bodies[space.owner[cellIndex(space, p.i, p.j, p.k)]];
+        const target = pieceBounds(space, p);
+        const turns = [turnOf.get(owner.id)!, IDENTITY.slice(0, 9), [0, 0, 1, 0, 1, 0, -1, 0, 0]];
+        let found: NewRef | null = null;
+        for (const file of choices(p)) {
+          const m = placedIn(this.viewer.partBounds(normaliseName(file)), turns, target);
+          if (m) {
+            found = { file, color: p.color, m };
+            break;
+          }
+        }
+        if (!found) break;
+        const made = this.madeIn(found.file);
+        if (made && !made.has(found.color)) notes.add("Not made in this colour");
+        placed.push(found);
+        names.push((this.viewer.partDescription(normaliseName(found.file)) ?? found.file).replace(/\s+/g, " "));
+      }
+      if (placed.length !== fill.pieces.length) continue;
+      const counts = new Map<string, number>();
+      for (const n of names) counts.set(n, (counts.get(n) ?? 0) + 1);
+      const named = [...counts].map(([n, k]) => (k > 1 ? `${k} × ${n}` : n));
+      const label = named.length > 4 ? `${named.slice(0, 3).join(", ")} and ${named.length - 3} more kinds` : named.join(", ");
+      out.push({ label, parts: placed, notes: [...notes], replaces: refs.length });
+    }
+    return out.length ? out : "No fewer bricks, plates or tiles fill the space these parts do.";
+  }
+
+  /** Whether a replacement is being shown (see previewReplacement). */
+  get replacing(): boolean {
+    return this.replaceEdit !== null;
+  }
+
+  /**
+   * Shows the selected parts replaced by `option` (null: as they are), until
+   * endReplacement. The new parts are selected while it shows.
+   */
+  previewReplacement(option: ReplacementOption | null) {
+    const edit = (this.replaceEdit ??= { ids: [...this.selection], op: null });
+    edit.op?.revert(this.doc);
+    edit.op = null;
+    this.selection.clear();
+    if (option) {
+      // In the place of the first part replaced: in its step.
+      const file = this.resolved().file;
+      const ids = new Set(edit.ids);
+      const at = file.lines.findIndex((l) => l.kind === "ref" && ids.has(l.id));
+      const label = option.replaces === 1 ? "Replace Part" : "Replace Parts";
+      const insert = new InsertRefs(label, file.key, option.parts, at < 0 ? undefined : at);
+      edit.op = new Compound(label, [insert, new RemoveRefs(label, edit.ids)]);
+      edit.op.apply(this.doc);
+      for (const r of insert.refs) this.selection.add(r.id);
+    } else for (const id of edit.ids) this.selection.add(id);
+    void this.afterEdit();
+  }
+
+  /** Ends showing a replacement: kept as one undo step (`commit`), or put back as it was, selected. */
+  endReplacement(commit: boolean) {
+    const edit = this.replaceEdit;
+    if (!edit) return;
+    this.replaceEdit = null;
+    if (edit.op && commit) this.history.record(edit.op);
+    else {
+      edit.op?.revert(this.doc);
+      this.selection.clear();
+      for (const id of edit.ids) this.selection.add(id);
+    }
+    void this.afterEdit();
+    this.onReplacementEnded();
+  }
+
   /**
    * Adds a part where a screen point is: on the studs of the part under it
    * (stud snapping on), else standing on that part or on the ground plane
@@ -5501,6 +5672,76 @@ function fileDescription(f: ModelFile): string {
 
 /** What a parts list counts (see Editor.partsList). */
 export type PartsListScope = "model" | "submodel" | "selection" | "step";
+
+/** A way to replace the selected parts with fewer (see Editor.replacementOptions). */
+export interface ReplacementOption {
+  /** The parts, by description ("2 × Brick 1 x 4, Plate 2 x 4"). */
+  label: string;
+  /** The new parts, in the file being edited. */
+  parts: NewRef[];
+  /** What it changes besides the parts ("Studs where the top was smooth"). */
+  notes: string[];
+  /** How many parts it replaces. */
+  replaces: number;
+}
+
+const shapeKey = (kind: string, a: number, b: number, plates: number) => `${kind} ${Math.min(a, b)} ${Math.max(a, b)} ${plates}`;
+
+/** Whether a placement only turns a part about its vertical by quarter turns (or mirrors it): it stands upright, square to the grid. */
+function uprightTurn(m: readonly number[]): boolean {
+  const near = (v: number, t: number) => Math.abs(v - t) < 1e-6;
+  if (!near(m[4], 1) || [m[1], m[3], m[5], m[7]].some((v) => !near(v, 0))) return false;
+  return [m[0], m[2], m[6], m[8]].every((v) => near(v, 0) || near(Math.abs(v), 1));
+}
+
+/** A box's corners placed by a 3×3 turn (and a translation, if given): their least and greatest. */
+function turnedBox(box: Box3, m: readonly number[]): { lo: number[]; hi: number[] } {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (const x of [box.min.x, box.max.x])
+    for (const y of [box.min.y, box.max.y])
+      for (const z of [box.min.z, box.max.z]) {
+        const p = transformPoint(m.length >= 12 ? m : [...m, 0, 0, 0], [x, y, z]);
+        for (let c = 0; c < 3; c++) {
+          lo[c] = Math.min(lo[c], p[c]);
+          hi[c] = Math.max(hi[c], p[c]);
+        }
+      }
+  return { lo, hi };
+}
+
+/** Whether a part's bounds are as tall as `plates` plates: with its studs or without (a tile, or bounds left without them). */
+const tallAs = (tall: number, plates: number) => Math.abs(tall - plates * PLATE) < 1 || Math.abs(tall - plates * PLATE - 4) < 1;
+
+/** A selected part as replaceParts reads it: its body, if it is the shape its description says, upright and square. */
+function bodyOf(r: PartRef, shape: BasicShape, box: Box3): Body | null {
+  if (box.isEmpty() || !uprightTurn(r.m)) return null;
+  const { lo, hi } = turnedBox(box, r.m);
+  const [w, d] = [hi[0] - lo[0], hi[2] - lo[2]];
+  const near = (v: number, t: number) => Math.abs(v - t) < 1;
+  const across = (near(w, shape.a * STUD) && near(d, shape.b * STUD)) || (near(w, shape.b * STUD) && near(d, shape.a * STUD));
+  if (!across || !tallAs(hi[1] - lo[1], shape.plates)) return null;
+  return { id: r.id, color: r.color, kind: shape.kind, min: [lo[0], hi[1] - shape.plates * PLATE, lo[2]], max: [hi[0], hi[1], hi[2]] };
+}
+
+/**
+ * A placement filling `target` (a body's box, as pieceBounds gives it) with
+ * a part whose bounds are `box`, turned by the first of `turns` it fits, or
+ * null if it fits none.
+ */
+function placedIn(box: Box3, turns: readonly (readonly number[])[], target: { min: number[]; max: number[] }): Mat | null {
+  if (box.isEmpty()) return null;
+  const near = (v: number, t: number) => Math.abs(v - t) < 1;
+  for (const t of turns) {
+    const { lo, hi } = turnedBox(box, t);
+    if (!near(hi[0] - lo[0], target.max[0] - target.min[0]) || !near(hi[2] - lo[2], target.max[2] - target.min[2])) continue;
+    if (!tallAs(hi[1] - lo[1], (target.max[1] - target.min[1]) / PLATE)) continue;
+    const x = (target.min[0] + target.max[0]) / 2 - (lo[0] + hi[0]) / 2;
+    const z = (target.min[2] + target.max[2]) / 2 - (lo[2] + hi[2]) / 2;
+    return [...t, x, target.max[1] - hi[1], z].map(clean);
+  }
+  return null;
+}
 
 export interface SelectionProperties {
   count: number;
