@@ -52,7 +52,8 @@ and [links](https://example.com) in them.
 - **Replace with Fewer Parts…** (Model menu, and the right-click menu with two or more parts selected) finds fewer
   bricks, plates and tiles that fill the space the selected ones do: three plates become a brick, six 1 × 2 plates side
   by side a 2 × 6 plate. The best way shows in the model at once, in their place. The others are listed beside it, to
-  pick with ↑ and ↓. Return keeps it as one undo step, and Esc puts the parts back.
+  pick with ↑ and ↓, each with pictures of all its parts (a part used more than once shown once, with how many). Return
+  keeps it as one undo step, and Esc puts the parts back.
 - Each way says what it changes: studs where the top was smooth (or a smooth top where it had studs), one colour where
   there were several, or a part not made in that colour. Smooth tops stay smooth where a tile fits.
 - New parts keep the selected parts' turn, and go in their step. BrickEd says why when the parts can't be fewer.

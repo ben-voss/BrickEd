@@ -5,7 +5,7 @@
 -->
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useEditorStore } from "../stores/editor";
 import PartThumb from "./PartThumb.vue";
 
@@ -17,9 +17,24 @@ import PartThumb from "./PartThumb.vue";
 const store = useEditorStore();
 const offer = computed(() => store.replaceOffer);
 const replaces = computed(() => offer.value?.options[0]?.replaces ?? 0);
+const list = ref<HTMLElement>();
+// The way picked stays in sight as ↑ and ↓ go down a long list.
+watch(
+  () => offer.value?.index,
+  () => void nextTick(() => list.value?.querySelector("[aria-selected='true']")?.scrollIntoView({ block: "nearest" })),
+);
 
-/** Up to three pictures of an option's parts, the rest counted. */
-const thumbs = (parts: { file: string; color: number }[]) => parts.slice(0, 3);
+/** An option's parts, one picture for each part and colour, with how many there are of it. */
+function thumbs(parts: { file: string; color: number }[]) {
+  const out = new Map<string, { file: string; color: number; count: number }>();
+  for (const p of parts) {
+    const key = `${p.file.toLowerCase()} ${p.color}`;
+    const t = out.get(key);
+    if (t) t.count++;
+    else out.set(key, { file: p.file, color: p.color, count: 1 });
+  }
+  return [...out.values()];
+}
 
 function onKey(e: KeyboardEvent) {
   const o = offer.value;
@@ -49,7 +64,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 <template>
   <div v-if="offer" class="replace" role="dialog" aria-label="Replace with fewer parts" data-testid="replace-panel">
     <header>Replace {{ replaces }} parts with</header>
-    <ul role="listbox" aria-label="Ways to replace them">
+    <ul ref="list" role="listbox" aria-label="Ways to replace them">
       <li
         v-for="(o, i) in offer.options"
         :key="i"
@@ -59,13 +74,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
         @click="store.showReplacement(i)"
         @dblclick="store.endReplacement(true)"
       >
-        <span class="thumbs">
-          <PartThumb v-for="(p, k) in thumbs(o.parts)" :key="k" :file="p.file" :colour="p.color" />
-        </span>
         <span class="what">
           <span class="label">{{ o.label }}</span>
           <span class="count">{{ o.parts.length }} part{{ o.parts.length === 1 ? "" : "s" }}</span>
           <span v-for="n in o.notes" :key="n" class="note">{{ n }}</span>
+        </span>
+        <span class="thumbs" data-testid="replace-thumbs">
+          <span v-for="t in thumbs(o.parts)" :key="`${t.file} ${t.color}`" class="cell" :title="t.file.replace(/\.dat$/i, '')">
+            <PartThumb :file="t.file" :colour="t.color" />
+            <span v-if="t.count > 1" class="times">× {{ t.count }}</span>
+          </span>
         </span>
       </li>
     </ul>
@@ -82,7 +100,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
   position: absolute;
   top: 38px;
   right: 8px;
-  width: 300px;
+  width: min(400px, calc(100% - 16px));
   max-height: calc(100% - 50px);
   display: flex;
   flex-direction: column;
@@ -105,9 +123,10 @@ ul {
 }
 li {
   display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 4px 6px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 2px;
   border-radius: 4px;
   cursor: pointer;
 }
@@ -118,21 +137,32 @@ li.chosen {
   background: var(--accent-dim);
   outline: 1px solid var(--accent);
 }
+/* Every part, a picture each, wrapping: past two rows they scroll. */
 .thumbs {
-  flex: none;
-  display: flex;
-  width: 48px;
-  height: 48px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 4px;
+  max-height: 148px;
+  overflow-y: auto;
 }
-.thumbs :deep(*) {
-  flex: 1 1 24px;
-  min-width: 24px;
-  min-height: 24px;
+.cell {
+  position: relative;
+  height: 64px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
 }
-.thumbs :deep(*:only-child) {
-  flex-basis: 48px;
-  height: 48px;
+.cell > :first-child {
+  width: 100%;
+  height: 100%;
+}
+.times {
+  position: absolute;
+  right: 3px;
+  bottom: 2px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(25, 29, 40, 0.85);
+  font-size: 11px;
 }
 .what {
   display: flex;
