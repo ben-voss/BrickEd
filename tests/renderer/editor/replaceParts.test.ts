@@ -30,6 +30,8 @@ const PARTS: Record<string, { description: string; box: [number, number, number,
   "2420.dat": { description: "Plate  2 x  2 Corner", box: [-10, -4, -10, 30, 8, 30] },
   "3867.dat": { description: "Baseplate 16 x 16", box: [-160, -4, -160, 160, 4, 160] },
   "3811.dat": { description: "Baseplate 32 x 32", box: [-320, -4, -320, 320, 4, 320] },
+  "3700.dat": { description: "Technic Brick  1 x  2 with Hole", box: [-20, -4, -10, 20, 24, 10] },
+  "3701.dat": { description: "Technic Brick  1 x  4 with Holes", box: [-40, -4, -10, 40, 24, 10] },
 };
 beforeAll(() => {
   for (const [part, p] of Object.entries(PARTS)) BOXES[part] = p.box;
@@ -181,6 +183,14 @@ describe("Replace with Fewer Parts", () => {
     const h = await model(...[-160, 160].flatMap((x) => [-160, 160].map((z) => at(2, x, 0, z, "3867.dat"))));
     h.ed.select(h.refs().map((r) => r.id));
     expect((await options(h))[0].parts).toEqual([{ file: "3811.dat", color: 2, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0] }]);
+  });
+
+  it("makes Technic bricks end to end a longer one", async () => {
+    const h = await model(at(4, 0, 0, 0, "3700.dat"), at(4, 40, 0, 0, "3700.dat"));
+    h.ed.select(h.refs().map((r) => r.id));
+    const [best] = await options(h);
+    expect(best).toMatchObject({ label: "Technic Brick 1 x 4 with Holes", notes: ["Holes where the parts met"] });
+    expect(best.parts).toEqual([{ file: "3701.dat", color: 4, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 20, 0, 0] }]);
   });
 
   it("says why when it can't", async () => {

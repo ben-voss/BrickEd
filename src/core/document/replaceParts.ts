@@ -19,7 +19,10 @@
  * say what changes.
  */
 
-export type BasicKind = "brick" | "plate" | "tile" | "baseplate";
+export type BasicKind = "brick" | "plate" | "tile" | "baseplate" | "technic-brick" | "technic-plate";
+
+/** Technic bricks and plates: a brick or plate with holes through it. */
+export const isTechnic = (kind: BasicKind) => kind === "technic-brick" || kind === "technic-plate";
 
 /**
  * A plain part: its kind, its sides in studs (as its description gives
@@ -37,7 +40,9 @@ export interface BasicShape {
 export const STUD = 20;
 export const PLATE = 8;
 
-const SHAPE = /^(brick|plate|tile|baseplate)\s+(\d+)\s*x\s*(\d+)(?:\s*x\s*(\d+))?(?:\s+(.*))?$/i;
+const SHAPE = /^(technic\s+)?(brick|plate|tile|baseplate)\s+(\d+)\s*x\s*(\d+)(?:\s*x\s*(\d+))?(?:\s+(.*))?$/i;
+/** What follows a Technic brick's or plate's sizes. */
+const HOLES = /^with holes?$/i;
 /** What may follow a plain part's sizes: a tile's groove, or a print. */
 const PLAIN_REST = /^(?:with(?:out)? groove)?$/i;
 const PRINTED_REST = /^(?:with(?:out)? groove\s+)?with\b.*\b(?:pattern|sticker)(?:s)?(?:\s+on\s+(?:both|\d+)\s+sides?)?$/i;
@@ -45,24 +50,34 @@ const PRINTED_REST = /^(?:with(?:out)? groove\s+)?with\b.*\b(?:pattern|sticker)(
 /**
  * A full description's plain shape ("Brick 2 x 4", "Brick 1 x 2 x 5 with
  * Groove", "Tile 2 x 2 with Groove", "Plate 2 x 2 Corner", "Baseplate 16 x
- * 16"), or null for anything else (a round corner, a part with a hole).
+ * 16", "Technic Brick 1 x 4 with Holes"), or null for anything else (a
+ * round corner, a part with an axle hole).
  * Prints and stickers count (`printed`) when reading what is in a model, not
  * when choosing what to put in.
  */
 export function basicShape(description: string, printed = true): BasicShape | null {
   const m = SHAPE.exec(description.trim().replace(/\s+/g, " "));
   if (!m) return null;
-  const kind = m[1].toLowerCase() as BasicKind;
-  let rest = (m[5] ?? "").trim();
+  const base = m[2].toLowerCase();
+  let rest = (m[6] ?? "").trim();
+  if (m[1]) {
+    // Technic: a brick or plate with holes, nothing else.
+    if ((base !== "brick" && base !== "plate") || m[5] !== undefined || !HOLES.test(rest)) return null;
+    const a = Number(m[3]);
+    const b = Number(m[4]);
+    if (a < 1 || b < 1) return null;
+    return base === "brick" ? { kind: "technic-brick", a, b, plates: 3 } : { kind: "technic-plate", a, b, plates: 1 };
+  }
+  const kind = base as BasicKind;
   if (kind === "baseplate") rest = rest.replace(/^with square corners$/i, "");
   const corner = kind !== "baseplate" && /^corner$/i.test(rest);
   if (!corner && !PLAIN_REST.test(rest) && !(printed && PRINTED_REST.test(rest))) return null;
   if (kind === "baseplate" && rest !== "" && !(printed && PRINTED_REST.test(rest))) return null;
-  const a = Number(m[2]);
-  const b = Number(m[3]);
-  const tall = m[4] === undefined ? 1 : Number(m[4]);
+  const a = Number(m[3]);
+  const b = Number(m[4]);
+  const tall = m[5] === undefined ? 1 : Number(m[5]);
   if (a < 1 || b < 1 || tall < 1) return null;
-  if (kind !== "brick" && m[4] !== undefined) return null;
+  if (kind !== "brick" && m[5] !== undefined) return null;
   return { kind, a, b, plates: kind === "brick" ? 3 * tall : 1, ...(corner && { corner }) };
 }
 
@@ -322,20 +337,22 @@ export interface Fill {
 
 /**
  * Makes each form of a fill a part: a tile where its top is all smooth and
- * open, else a plate or brick (or baseplate); coloured as most of what it
- * covers.
+ * open, else a plate or brick (or baseplate); a Technic brick or plate where
+ * it covers one; coloured as most of what it covers.
  */
 export function pieces(space: Space, boxes: readonly Box[]): Fill {
   const notes = new Set<string>();
   const out: Piece[] = [];
   for (const b of boxes) {
     const colours = new Map<number, number>();
+    const covered = new Set<number>();
     const cells = new Set(b.form.cells.map((c) => c.join(",")));
     let studs = 0;
     let smooth = 0;
     let open = 0;
     for (const [x, y, z] of b.form.cells) {
       const at = cellIndex(space, b.i + x, b.j + y, b.k + z);
+      covered.add(space.owner[at]);
       const c = space.bodies[space.owner[at]].color;
       colours.set(c, (colours.get(c) ?? 0) + 1);
       // Its top: cells with none of its own above.
@@ -346,7 +363,29 @@ export function pieces(space: Space, boxes: readonly Box[]): Fill {
     }
     const can = (k: BasicKind) => b.form.kinds.includes(k);
     const wantSmooth = smooth > 0 && studs === 0 && smooth === open;
-    const kind = wantSmooth && can("tile") ? "tile" : can("plate") ? "plate" : can("brick") ? "brick" : b.form.kinds[0];
+    const had = [...covered].map((n) => space.bodies[n]);
+    // Holes where it covers a part with holes (a Technic brick or plate of that height).
+    const holed = had.some((h) => isTechnic(h.kind));
+    const kind: BasicKind =
+      wantSmooth && can("tile")
+        ? "tile"
+        : holed && can("technic-plate")
+          ? "technic-plate"
+          : holed && can("technic-brick")
+            ? "technic-brick"
+            : can("plate")
+              ? "plate"
+              : can("brick")
+                ? "brick"
+                : b.form.kinds[0];
+    if (isTechnic(kind)) {
+      if (had.some((h) => !isTechnic(h.kind))) notes.add("Holes where there were none");
+      else if (had.length > 1) {
+        // A 1 × 1's hole is through its stud; longer ones' are between their studs, where it has them all along.
+        const across = (h: Body) => Math.round(Math.max(h.max[0] - h.min[0], h.max[2] - h.min[2]) / STUD);
+        notes.add(had.some((h) => across(h) === 1) ? "The holes move" : "Holes where the parts met");
+      }
+    } else if (holed) notes.add("No holes where there were");
     if (studded(kind) && smooth > 0) notes.add("Studs where the top was smooth");
     if (!studded(kind) && studs > 0) notes.add("Smooth where the top had studs");
     if (!studded(kind) && smooth + studs < open) notes.add("A tile under other parts");

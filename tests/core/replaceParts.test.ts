@@ -50,7 +50,7 @@ function body(
   level: number,
   w: number,
   d: number,
-  h = kind === "brick" ? 3 : 1,
+  h = kind === "brick" || kind === "technic-brick" ? 3 : 1,
 ): Body {
   const bottom = -level * 8;
   return { id: nextId++, color, kind, min: [i * 20, bottom - h * 8, k * 20], max: [(i + w) * 20, bottom, (k + d) * 20] };
@@ -240,5 +240,40 @@ describe("baseplates", () => {
     expect(pieceBounds(s, ways[0].pieces[0])).toEqual({ min: [0, -4, 0], max: [640, 0, 640] });
     // Or two 16 × 32s.
     expect(ways.some((w) => w.pieces.length === 2)).toBe(true);
+  });
+});
+
+describe("Technic bricks and plates", () => {
+  const sizes = boxSizes([
+    { kind: "brick", a: 1, b: 2, plates: 3 },
+    { kind: "brick", a: 1, b: 4, plates: 3 },
+    { kind: "technic-brick", a: 1, b: 1, plates: 3 },
+    { kind: "technic-brick", a: 1, b: 2, plates: 3 },
+    { kind: "technic-brick", a: 1, b: 4, plates: 3 },
+  ]);
+  it("reads them", () => {
+    expect(basicShape("Technic Brick  1 x  4 with Holes")).toEqual({ kind: "technic-brick", a: 1, b: 4, plates: 3 });
+    expect(basicShape("Technic Brick 1x2 with Hole")).toEqual({ kind: "technic-brick", a: 1, b: 2, plates: 3 });
+    expect(basicShape("Technic Plate 2x4 with Holes")).toEqual({ kind: "technic-plate", a: 2, b: 4, plates: 1 });
+    expect(basicShape("Technic Brick 1x2 with Axlehole")).toBeNull();
+    expect(basicShape("Technic Brick 1x4 with Holes and Bumper Holder")).toBeNull();
+  });
+  it("makes Technic bricks end to end a longer one, with holes where they met", () => {
+    const s = space(body("technic-brick", 4, 0, 0, 0, 1, 2), body("technic-brick", 4, 0, 2, 0, 1, 2));
+    const [best] = replacements(s, sizes);
+    expect(best.pieces.map((p) => p.kind)).toEqual(["technic-brick"]);
+    expect(best.notes).toEqual(["Holes where the parts met"]);
+    // 1 × 1s: their holes are through their studs, so they move.
+    const t = space(...[0, 1, 2, 3].map((k) => body("technic-brick", 4, 0, k, 0, 1, 1)));
+    expect(replacements(t, sizes)[0].notes).toContain("The holes move");
+  });
+  it("gives holes to plain bricks only beside Technic ones, and says so", () => {
+    const s = space(body("brick", 4, 0, 0, 0, 1, 2), body("technic-brick", 4, 0, 2, 0, 1, 2));
+    const [best] = replacements(s, sizes);
+    expect(best.pieces.map((p) => p.kind)).toEqual(["technic-brick"]);
+    expect(best.notes).toContain("Holes where there were none");
+    // Plain bricks alone stay plain.
+    const t = space(body("brick", 4, 0, 0, 0, 1, 2), body("brick", 4, 0, 2, 0, 1, 2));
+    expect(replacements(t, sizes)[0].pieces.map((p) => p.kind)).toEqual(["brick"]);
   });
 });

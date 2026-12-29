@@ -63,6 +63,8 @@ and [links](https://example.com) in them.
 - Corner bricks, plates and tiles count too: three 1 × 1 plates in an L become a 2 × 2 corner plate, turned to fit, and a
   corner plate with a plate in its gap becomes a 2 × 2 plate. Which cells a corner fills is read from its shape.
 - Baseplates side by side become bigger baseplates: four 16 × 16s a 32 × 32.
+- Technic bricks and plates with holes count too: two Technic bricks 1 × 2 end to end become a 1 × 4, which says it has
+  holes where the parts met. A Technic part covering plain ones as well says where it adds holes.
 
 ### Submodels
 

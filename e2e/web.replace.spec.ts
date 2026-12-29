@@ -85,7 +85,7 @@ test("says why when the parts can't be fewer", async ({ page }) => {
   await open(page, ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3023.dat", "1 4 10 0 20 1 0 0 0 1 0 0 0 1 3005.dat"]);
   await command(page, "select-all");
   await command(page, "replace-parts");
-  await expect(page.locator(".notice")).toContainText("No fewer bricks, plates, tiles or slopes");
+  await expect(page.locator(".notice")).toContainText("No fewer parts fill the space these parts do");
   await expect(page.getByTestId("replace-panel")).toBeHidden();
   expect(errors).toEqual([]);
 });
@@ -136,6 +136,19 @@ test("plates in an L become a corner plate, and baseplates one baseplate", async
   await command(page, "replace-parts");
   await expect(panel.getByRole("option").first()).toContainText("Baseplate 32 x 32");
   await expect.poll(() => parts(page)).toEqual(["2 3811.dat 0 0 0"]);
+  await page.keyboard.press("Enter");
+  expect(errors).toEqual([]);
+});
+
+test("Technic bricks end to end become a longer one", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await open(page, ["1 4 -20 0 0 1 0 0 0 1 0 0 0 1 3700.dat", "1 4 20 0 0 1 0 0 0 1 0 0 0 1 3700.dat"]);
+  await command(page, "select-all");
+  await command(page, "replace-parts");
+  const panel = page.getByTestId("replace-panel");
+  await expect(panel.getByRole("option").first()).toContainText("Technic Brick 1 x 4 with Holes");
+  await expect(panel.getByRole("option").first()).toContainText("Holes where the parts met");
+  await expect.poll(() => parts(page)).toEqual(["4 3701.dat 0 0 0"]);
   await page.keyboard.press("Enter");
   expect(errors).toEqual([]);
 });

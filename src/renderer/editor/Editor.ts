@@ -5110,8 +5110,7 @@ export class Editor {
     for (const list of levels.values()) await fill(list, list[0].max[1] - list[0].min[1]);
     groups.push(await this.slopeWays(slopeRuns(slopes), catalogue));
     const live = groups.filter((g) => g.length > 0);
-    if (live.length === 0)
-      return problem && slopes.length === 0 ? problem : "No fewer bricks, plates, tiles or slopes fill the space these parts do.";
+    if (live.length === 0) return problem && slopes.length === 0 ? problem : "No fewer parts fill the space these parts do.";
 
     // Each way of each group (or none of it) with each of the others'.
     let combos: (ReplacementWay | null)[][] = [[]];
