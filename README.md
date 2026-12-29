@@ -12,7 +12,7 @@ BrickEd is a free, open-source editor for building LEGO® models on your compute
 
 BrickEd runs as a desktop app on Mac, Linux and Windows. Download it from the [releases page](https://github.com/ben-voss/BrickEd/releases), and it tells you when a new version is out.
 
-**[Using BrickEd](USER-GUIDE.md)** explains how to build and edit models. This README covers installing, building and how BrickEd works inside.
+**[The BrickEd Manual](MANUAL.md)** shows how to build a model, step by step, with pictures. **[Using BrickEd](USER-GUIDE.md)** explains every feature in full. This README covers installing, building and how BrickEd works inside.
 
 BrickEd is MIT licensed (see [LICENCE](LICENCE)). It needs an [LDraw parts library](https://library.ldraw.org/), which is not included (see [The LDraw library](#the-ldraw-library)).
 
@@ -27,6 +27,7 @@ npm run build:web  # static web build in dist/ (needs a server for /api/)
 npm run dist       # desktop packages for this platform, in release/ (see Packaging)
 npm test           # unit tests (Vitest)
 npm run test:render  # Playwright: editing, rendering and an Electron save test
+npm run manual-images  # retake the README screenshot and the manual's pictures, in images/
 npm run lint
 npm run format
 ```
