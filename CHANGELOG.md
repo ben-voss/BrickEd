@@ -12,6 +12,10 @@ and [links](https://example.com) in them.
 
 ## Unreleased
 
+### Manual
+
+- **The BrickEd Manual** (MANUAL.md) shows how to build a model in simple steps, with pictures of the example model,
+
 ### Printed parts
 
 - Parts printed with LDraw texmaps show their prints: minifig faces and torsos, printed tiles, stickers and the rest,

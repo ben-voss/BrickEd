@@ -24,7 +24,8 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "test:render": "playwright test",
-    "reference": "playwright test -c playwright.reference.config.ts"
+    "reference": "playwright test -c playwright.reference.config.ts",
+    "manual-images": "playwright test -c playwright.manual.config.ts"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
