@@ -171,6 +171,7 @@ function render(): void {
         item("Move Selection to New Submodel", "submodel-from-selection", "CommandOrControl+G"),
         item("Inline Submodel", "submodel-inline", "Shift+CommandOrControl+G"),
         { type: "separator" },
+        item("Replace with Fewer Parts…", "replace-parts"),
         item("Replace Substitute Parts…", "replace-substitutes"),
       ],
     },

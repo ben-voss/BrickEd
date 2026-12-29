@@ -11,6 +11,7 @@ import { useEditorStore } from "../stores/editor";
 import { PART_DRAG_TYPE } from "../dnd";
 import { openContextMenu } from "../contextMenu";
 import { selectionItems, stepEdgeItems } from "../menus";
+import ReplacePanel from "../components/ReplacePanel.vue";
 
 /** One 3D view of document `docId`. Its views share the document's Editor; `viewId` names this one's camera. */
 const props = defineProps<{ docId: string; viewId: string; start: ViewStart; ortho: boolean }>();
@@ -55,6 +56,8 @@ function onKey(e: KeyboardEvent) {
   if (!active.value) return;
   // A modal dialog (Settings) is open: its keys are its own (Esc closes it).
   if (window.document.querySelector("dialog[open]")) return;
+  // A replacement shown: its panel has the keys (editing would act on parts it may put back).
+  if (store.replaceOffer) return;
   // Modifiers mean what they mean for the pointer: ⇧ more (everything connected to the selection comes too; frame the whole
   // model; hide the rest), ⌥ less or fine (an LDU or a degree at a time; clear the pivot; show all).
   const how = { stack: e.shiftKey, fine: e.altKey };
@@ -183,6 +186,7 @@ async function onDrop(e: DragEvent) {
       <button class="primary" @click="store.reviewSubstitutes()">Review…</button>
       <button @click="store.substituteOffer = null">Not Now</button>
     </div>
+    <ReplacePanel v-if="docShown && viewId === 'viewport' && store.replaceOffer?.docId === docId" />
     <div v-if="docShown && store.notice && !store.error" class="notice" @click="store.notice = null">{{ store.notice }}</div>
     <div v-if="docShown && store.error" class="error" @click="store.error = null">{{ store.error }}</div>
     <div v-if="docShown && store.hiddenCount" class="hidden-note">

@@ -1,0 +1,148 @@
+// Copyright (c) 2021-2026 Ben Voß
+// Licensed under the MIT License. See LICENCE in the project root.
+// SPDX-License-Identifier: MIT
+
+import { describe, expect, it } from "vitest";
+import {
+  basicShape,
+  boxSizes,
+  pieceBounds,
+  replacements,
+  spaceOf,
+  type BasicKind,
+  type BasicShape,
+  type Body,
+  type Space,
+} from "@core/document/replaceParts";
+
+// The sizes a small library has: enough to show the choices.
+const LIBRARY: BasicShape[] = [
+  ...[
+    [1, 1],
+    [1, 2],
+    [1, 4],
+    [2, 2],
+    [2, 4],
+    [2, 6],
+  ].flatMap(([a, b]) => [
+    { kind: "brick" as const, a, b, plates: 3 },
+    { kind: "plate" as const, a, b, plates: 1 },
+  ]),
+  { kind: "tile", a: 1, b: 2, plates: 1 },
+  { kind: "tile", a: 2, b: 4, plates: 1 },
+];
+const SIZES = boxSizes(LIBRARY);
+
+let nextId = 1;
+/** A body `w` studs along x, `d` along z and `h` plates high, its corner `i`, `k` studs and `level` plates above the ground. */
+function body(
+  kind: BasicKind,
+  color: number,
+  i: number,
+  k: number,
+  level: number,
+  w: number,
+  d: number,
+  h = kind === "brick" ? 3 : 1,
+): Body {
+  const bottom = -level * 8;
+  return { id: nextId++, color, kind, min: [i * 20, bottom - h * 8, k * 20], max: [(i + w) * 20, bottom, (k + d) * 20] };
+}
+
+const space = (...bodies: Body[]) => {
+  const s = spaceOf(bodies);
+  if (typeof s === "string") throw new Error(s);
+  return s;
+};
+/** A fill's pieces, as "kind w×d×h" in order. */
+const names = (s: Space, n = 0) => replacements(s, SIZES)[n].pieces.map((p) => `${p.kind} ${p.w}x${p.d}x${p.h}`);
+
+describe("basicShape", () => {
+  it("reads plain bricks, plates and tiles", () => {
+    expect(basicShape("Brick  2 x  4")).toEqual({ kind: "brick", a: 2, b: 4, plates: 3 });
+    expect(basicShape("Brick 1x2x5 with Groove")).toEqual({ kind: "brick", a: 1, b: 2, plates: 15 });
+    expect(basicShape("Plate 1x6")).toEqual({ kind: "plate", a: 1, b: 6, plates: 1 });
+    expect(basicShape("Tile  2 x  2 with Groove")).toEqual({ kind: "tile", a: 2, b: 2, plates: 1 });
+  });
+  it("leaves out other shapes", () => {
+    expect(basicShape("Plate 1x1x0.667")).toBeNull();
+    expect(basicShape("Plate 2x2 Corner")).toBeNull();
+    expect(basicShape("Brick 1x2 with 2 Pins")).toBeNull();
+    expect(basicShape("Plate 2x3x2")).toBeNull();
+    expect(basicShape("Slope Brick 45 2x2")).toBeNull();
+  });
+  it("counts prints only when reading the model", () => {
+    expect(basicShape("Brick 1x2 with Black Smile Pattern")).toEqual({ kind: "brick", a: 1, b: 2, plates: 3 });
+    expect(basicShape("Brick 1x2 with Black Smile Pattern", false)).toBeNull();
+  });
+});
+
+describe("spaceOf", () => {
+  it("says when parts are off the grid or overlap", () => {
+    const a = body("plate", 4, 0, 0, 0, 2, 4);
+    expect(spaceOf([a, { ...body("plate", 4, 0, 0, 1, 2, 4), min: [5, -16, 0], max: [45, -8, 80] }])).toMatch(/one grid/);
+    expect(spaceOf([a, body("plate", 4, 1, 0, 0, 2, 4)])).toMatch(/overlap/);
+  });
+  it("knows which tops are smooth", () => {
+    const s = space(body("plate", 4, 0, 0, 0, 1, 1), body("tile", 4, 0, 0, 1, 1, 1));
+    // The tile's top cell is open and smooth; the plate's is under it.
+    expect([...s.top]).toEqual([0, -1]);
+  });
+});
+
+describe("replacements", () => {
+  it("makes three plates a brick", () => {
+    const t = space(body("plate", 4, 0, 0, 0, 2, 4), body("plate", 4, 0, 0, 1, 2, 4), body("plate", 4, 0, 0, 2, 2, 4));
+    const [best] = replacements(t, SIZES);
+    expect(best.pieces).toHaveLength(1);
+    expect(best.pieces[0]).toMatchObject({ kind: "brick", w: 2, d: 4, h: 3, color: 4 });
+    expect(best.notes).toEqual([]);
+    expect(pieceBounds(t, best.pieces[0])).toEqual({ min: [0, -24, 0], max: [40, 0, 80] });
+  });
+
+  it("makes plates side by side one plate", () => {
+    const s = space(...[0, 1, 2].flatMap((k) => [body("plate", 1, 0, 2 * k, 0, 1, 2), body("plate", 1, 1, 2 * k, 0, 1, 2)]));
+    expect(names(s)).toEqual(["plate 2x6x1"]);
+  });
+
+  it("makes a smooth top a tile, and says when it can't", () => {
+    // Two plates and a tile on top: a brick, with studs where the top was smooth.
+    const s = space(body("plate", 4, 0, 0, 0, 2, 4), body("plate", 4, 0, 0, 1, 2, 4), body("tile", 4, 0, 0, 2, 2, 4));
+    const [best] = replacements(s, SIZES);
+    expect(names(s)).toEqual(["brick 2x4x3"]);
+    expect(best.notes).toContain("Studs where the top was smooth");
+    // Two 1 × 2 tiles side by side: a 2 × 2 plate (there is no 2 × 2 tile here), with studs.
+    const t = space(body("tile", 4, 0, 0, 0, 1, 2), body("tile", 4, 1, 0, 0, 1, 2));
+    expect(names(t)).toEqual(["plate 2x2x1"]);
+    // Two 2 × 2 tiles: a 2 × 4 tile, still smooth.
+    const u = space(body("tile", 4, 0, 0, 0, 2, 2), body("tile", 4, 0, 2, 0, 2, 2));
+    const [smooth] = replacements(u, SIZES);
+    expect(smooth.pieces.map((p) => p.kind)).toEqual(["tile"]);
+    expect(smooth.notes).toEqual([]);
+  });
+
+  it("colours a piece as most of what it covers", () => {
+    const s = space(body("plate", 1, 0, 0, 0, 2, 4), body("plate", 4, 0, 0, 1, 2, 4), body("plate", 4, 0, 0, 2, 2, 4));
+    const [best] = replacements(s, SIZES);
+    expect(best.pieces[0].color).toBe(4);
+    expect(best.notes).toContain("One colour where there were several");
+  });
+
+  it("offers more than the fewest", () => {
+    // Six 1 × 4 plates, two wide and three high: a 2 × 4 brick, or two 1 × 4 bricks.
+    const s = space(...[0, 1, 2].flatMap((l) => [body("plate", 4, 0, 0, l, 1, 4), body("plate", 4, 1, 0, l, 1, 4)]));
+    const all = replacements(s, SIZES).map((f) => f.pieces.map((p) => `${p.kind} ${Math.min(p.w, p.d)}x${Math.max(p.w, p.d)}`).join(" + "));
+    expect(all[0]).toBe("brick 2x4");
+    expect(all).toContain("brick 1x4 + brick 1x4");
+    expect(all.every((a) => a.split(" + ").length < 6)).toBe(true);
+  });
+
+  it("finds nothing when fewer won't do", () => {
+    // An L of three 1 × 1 plates: no part is that shape, but a 1 × 2 and a 1 × 1 are fewer.
+    const s = space(body("plate", 4, 0, 0, 0, 1, 1), body("plate", 4, 1, 0, 0, 1, 1), body("plate", 4, 0, 1, 0, 1, 1));
+    expect(replacements(s, SIZES)[0].pieces).toHaveLength(2);
+    // A 1 × 2 plate and a 1 × 1 brick side by side: they can't be fewer.
+    const t = space(body("plate", 4, 0, 0, 0, 1, 2), body("brick", 4, 1, 0, 0, 1, 1));
+    expect(replacements(t, SIZES)).toEqual([]);
+  });
+});

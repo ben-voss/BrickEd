@@ -49,6 +49,7 @@ export type MenuCommand =
   | "submodel-from-selection"
   | "submodel-inline"
   | "replace-substitutes"
+  | "replace-parts"
   | "steps-all"
   | "step-first"
   | "step-previous"

@@ -22,6 +22,7 @@ import { partNumber } from "@core/document/partsList";
 import type { Candidate } from "@core/flex/pathFile";
 import { resetPartGraphics } from "../thumbnails";
 import { useEditorStore } from "./editor";
+import { basicShape } from "@core/document/replaceParts";
 
 /** One entry of part-index.json (see buildPartIndex): description, file, flags. */
 export interface PartInfo {
@@ -123,6 +124,25 @@ export const useLibraryStore = defineStore("library", () => {
         out.push({ part: p.f.toLowerCase().endsWith(".dat") ? p.f : `${p.f}.dat`, description });
       }
     return out;
+  });
+
+  /**
+   * The plain bricks, plates and tiles (see core/document/replaceParts), as
+   * file names with full descriptions: official ones, neither obsolete nor
+   * substitutes. Of each size the one to use comes first: a plain brick or
+   * plate before one with a groove, a tile with a groove before one without.
+   */
+  const basicParts = computed(() => {
+    const out: { file: string; description: string; rank: number }[] = [];
+    for (const category of ["Brick", "Plate", "Tile"])
+      for (const p of index.value[category] ?? []) {
+        if (p.iU || p.iO || p.iA || p.iP || p.iT) continue;
+        const description = p.d.toLowerCase().startsWith(category.toLowerCase()) ? p.d : `${category} ${p.d}`;
+        if (!basicShape(description, false)) continue;
+        const rank = /without groove/i.test(description) ? 2 : /with groove/i.test(description) === (category === "Tile") ? 0 : 1;
+        out.push({ file: p.f.toLowerCase().endsWith(".dat") ? p.f : `${p.f}.dat`, description, rank });
+      }
+    return out.sort((a, b) => a.rank - b.rank).map(({ file, description }) => ({ file, description }));
   });
 
   /**
@@ -250,6 +270,7 @@ export const useLibraryStore = defineStore("library", () => {
   return {
     index,
     flexCandidates,
+    basicParts,
     colors,
     examples,
     loaded,
