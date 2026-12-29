@@ -130,6 +130,7 @@ function render(): void {
           submenu: [item("CSV…", "export-parts-csv"), item("BrickLink Wanted List…", "export-bricklink")],
         },
         item("Export Studio Model (.io)…", "export-studio"),
+        item("Export Instructions…", "export-instructions"),
         { type: "separator" },
         ...(isMac
           ? []

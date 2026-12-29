@@ -29,8 +29,9 @@ This manual shows you how. The pictures use **Lighthouse Point**, the example mo
 13. [Using fewer parts](#using-fewer-parts)
 14. [The parts list](#the-parts-list)
 15. [Pictures and 3D files](#pictures-and-3d-files)
-16. [How it looks](#how-it-looks)
-17. [Keys to remember](#keys-to-remember)
+16. [Building instructions](#building-instructions)
+17. [How it looks](#how-it-looks)
+18. [Keys to remember](#keys-to-remember)
 
 ## Getting started
 
@@ -232,6 +233,25 @@ The **Parts List** tab counts every part in your model, with its colour. Click a
 **File › Export Image…** saves a picture of your model. Pick a size, then click **Export…**. Tick **Transparent background** for a picture with no background.
 
 **File › Export 3D Model** saves your model for other 3D programs, such as Blender. **File › Export Studio Model** saves it for BrickLink Studio.
+
+## Building instructions
+
+<img src="images/manual/export-instructions.png" alt="The Export Instructions box: format, page and style" width="440">
+
+**File › Export Instructions…** makes building instructions, like the booklet in a LEGO set. Each step gets a picture, with the parts it needs in a box above it. The model is drawn from the way the 3D view looks at it, so turn the view first to pick the best side.
+
+- **Format:** a **PDF** to print, or an **HTML** page to open in a web browser.
+- **Page:** the paper size, and which way round it goes.
+- **Fade the parts of earlier steps** makes the new parts stand out.
+- **A cover** shows the whole model on the first page, and **the parts list** counts every part on the last.
+
+BrickEd makes each picture as big as it can. A big model gets a page for each step. A small one shares a page between a few steps. Each picture zooms in on what is built so far, so early steps aren't tiny.
+
+Click **Export…** to choose where to save it. Drawing every step takes a few seconds: click **Stop** to give up.
+
+<img src="images/manual/instructions-page.jpg" alt="A page of instructions: the step number, the parts it needs, and the picture" width="600">
+
+A submodel is built first, where it is first used, under a blue heading such as **Build the cottage**. If it is used more than once, the heading says how many to build.
 
 ## How it looks
 

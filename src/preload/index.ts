@@ -20,6 +20,7 @@ import type { ViewStateEntry } from "@shared/viewState";
 const api: BrickedApi = {
   openDialog: () => ipcRenderer.invoke(IPC.openDialog),
   readFile: (path: string) => ipcRenderer.invoke(IPC.readFile, path),
+  htmlToPdf: (html: string) => ipcRenderer.invoke(IPC.htmlToPdf, html),
   save: (path: string | null, suggestedName: string, text: string) => ipcRenderer.invoke(IPC.save, path, suggestedName, text),
   exportFile: (suggestedName: string, data: string | Uint8Array, filter: ExportFilter, companions?: ExportCompanion[]) =>
     ipcRenderer.invoke(IPC.exportFile, suggestedName, data, filter, companions ?? []),

@@ -40,6 +40,8 @@ export interface Host {
     filter: ExportFilter,
     companions?: ExportCompanion[],
   ): Promise<string | null>;
+  /** A PDF of an HTML document (Electron), or null where there is none: the browser prints it instead (see printHtml). */
+  readonly htmlToPdf: ((html: string) => Promise<Uint8Array>) | null;
   setWindowState(state: WindowState): void;
   /** Enables the native menu's items to match (Electron; the browser's menu bar reads the store itself). */
   setMenuState(state: MenuState): void;
@@ -173,6 +175,7 @@ function electronHost(api: NonNullable<Window["bricked"]>): Host {
     open: () => api.openDialog(),
     save: (path, name, text) => api.save(path, name, text),
     exportFile: (name, data, filter, companions) => api.exportFile(name, data, filter, companions),
+    htmlToPdf: (html) => api.htmlToPdf(html),
     setWindowState: (s) => api.setWindowState(s),
     setMenuState: (s) => api.setMenuState(s),
     askSave: (name) => api.askSave(name),
@@ -373,6 +376,7 @@ function webHost(): Host {
       for (const c of companions) download(`${base}${c.suffix ?? ""}.${c.extension}`, fillName(c.data, base));
       return name;
     },
+    htmlToPdf: null,
     setWindowState: (s) => {
       document.title = `${s.dirty ? "● " : ""}${s.title} — BrickEd`;
       unsaved = s.unsaved.length;

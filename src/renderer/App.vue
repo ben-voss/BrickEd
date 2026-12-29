@@ -11,6 +11,7 @@ import Toolbar from "./components/Toolbar.vue";
 import SettingsDialog, { type SettingsTab } from "./components/SettingsDialog.vue";
 import HelpDialog, { type HelpTab } from "./components/HelpDialog.vue";
 import ExportImageDialog from "./components/ExportImageDialog.vue";
+import ExportInstructionsDialog from "./components/ExportInstructionsDialog.vue";
 import SubstitutesDialog from "./components/SubstitutesDialog.vue";
 import CalibrationDialog from "./components/CalibrationDialog.vue";
 import ContextMenu from "./components/ContextMenu.vue";
@@ -56,6 +57,10 @@ function openHelp(e: Event) {
   helpTab.value = (e as CustomEvent<HelpTab | undefined>).detail ?? "start";
   helpOpen.value = true;
 }
+const exportInstructionsOpen = ref(false);
+const openExportInstructions = () => {
+  if (store.editor) exportInstructionsOpen.value = true;
+};
 const exportImageOpen = ref(false);
 const openExportImage = () => {
   if (store.editor) exportImageOpen.value = true;
@@ -194,6 +199,7 @@ onMounted(async () => {
   window.addEventListener("bricked:settings", openSettings);
   window.addEventListener("bricked:help", openHelp);
   window.addEventListener("bricked:export-image", openExportImage);
+  window.addEventListener("bricked:export-instructions", openExportInstructions);
   window.addEventListener("keydown", onKey);
   window.addEventListener("contextmenu", onTextContextMenu, true);
   window.addEventListener("keydown", onNavKey, true);
@@ -223,6 +229,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("bricked:settings", openSettings);
   window.removeEventListener("bricked:help", openHelp);
   window.removeEventListener("bricked:export-image", openExportImage);
+  window.removeEventListener("bricked:export-instructions", openExportInstructions);
   window.removeEventListener("keydown", onKey);
   window.removeEventListener("contextmenu", onTextContextMenu, true);
   window.removeEventListener("keydown", onNavKey, true);
@@ -240,6 +247,7 @@ onBeforeUnmount(() => {
     <SettingsDialog v-model:tab="settingsTab" :open="settingsOpen" @close="settingsOpen = false" />
     <HelpDialog v-model:tab="helpTab" :open="helpOpen" @close="helpOpen = false" />
     <ExportImageDialog :open="exportImageOpen" @close="exportImageOpen = false" />
+    <ExportInstructionsDialog :open="exportInstructionsOpen" @close="exportInstructionsOpen = false" />
     <SubstitutesDialog />
     <CalibrationDialog />
     <ContextMenu />

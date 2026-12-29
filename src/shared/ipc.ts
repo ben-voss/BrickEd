@@ -45,6 +45,7 @@ export type MenuCommand =
   | "export-studio"
   | "export-parts-csv"
   | "export-bricklink"
+  | "export-instructions"
   | "submodel-new"
   | "submodel-from-selection"
   | "submodel-inline"
@@ -125,6 +126,8 @@ export interface ExportCompanion {
 
 export interface BrickedApi {
   openDialog(): Promise<OpenedFile | null>;
+  /** A PDF of an HTML document, at the page size its CSS asks for (see main/pdf.ts). */
+  htmlToPdf(html: string): Promise<Uint8Array>;
   readFile(path: string): Promise<OpenedFile>;
   /** Writes to `path`, or asks for one when it is null. Resolves to the path written, or null if cancelled. */
   save(path: string | null, suggestedName: string, text: string): Promise<string | null>;
@@ -190,6 +193,7 @@ export const IPC = {
   readFile: "file:read",
   save: "file:save",
   exportFile: "file:export",
+  htmlToPdf: "file:html-to-pdf",
   windowState: "window:state",
   menuState: "window:menu-state",
   closeRequest: "window:close-request",

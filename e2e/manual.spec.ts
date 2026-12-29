@@ -284,3 +284,28 @@ test("parts lists and pictures", async ({ page }) => {
   await settle(page, 1000);
   await save(page, "settings", page.locator(".settings"));
 });
+
+test("instructions", async ({ page, context }) => {
+  await lighthouse(page);
+  await zoom(page, 0.8);
+  await command(page, "export-instructions");
+  const dialog = page.locator(".instructions");
+  await dialog.waitFor();
+  await dialog.getByRole("radio", { name: "HTML" }).click();
+  await settle(page, 500);
+  await save(page, "export-instructions", dialog);
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Export…" }).click();
+  const html = fs.readFileSync(await (await download).path(), "utf8");
+  // A page of them, as it prints (its sheets are A4 landscape).
+  const book = await context.newPage();
+  await book.setViewportSize({ width: 1240, height: 900 });
+  await book.setContent(html);
+  await book.emulateMedia({ media: "print" });
+  await book.waitForTimeout(500);
+  await book
+    .locator(".sheet")
+    .nth(7)
+    .screenshot({ path: `${OUT}/instructions-page.jpg`, type: "jpeg", quality: 85 });
+  await book.close();
+});
