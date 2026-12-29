@@ -85,7 +85,26 @@ test("says why when the parts can't be fewer", async ({ page }) => {
   await open(page, ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3023.dat", "1 4 10 0 20 1 0 0 0 1 0 0 0 1 3005.dat"]);
   await command(page, "select-all");
   await command(page, "replace-parts");
-  await expect(page.locator(".notice")).toContainText("No fewer bricks, plates or tiles");
+  await expect(page.locator(".notice")).toContainText("No fewer bricks, plates, tiles or slopes");
   await expect(page.getByTestId("replace-panel")).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test("slopes side by side become a wider slope", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  // Three 1 × 1 cheese slopes in a row, and a 45° 2 × 1 beside a 2 × 2.
+  await open(page, [
+    ...[0, 20, 40].map((x) => `1 4 ${x} 0 100 1 0 0 0 1 0 0 0 1 54200.dat`),
+    "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3040b.dat",
+    "1 1 30 0 0 1 0 0 0 1 0 0 0 1 3039.dat",
+  ]);
+  await command(page, "select-all");
+  await command(page, "replace-parts");
+  const panel = page.getByTestId("replace-panel");
+  await expect(panel.getByRole("option").first()).toContainText("Slope 31 1 x 3 x 0.667, Slope 45 2 x 3");
+  await expect(panel.getByRole("option").first()).toContainText("2 parts for 5");
+  await expect.poll(async () => (await parts(page)).sort()).toEqual(["1 3038.dat 20 0 0", "4 7825.dat 20 0 100"]);
+  await page.keyboard.press("Enter");
+  await expect(panel).toBeHidden();
   expect(errors).toEqual([]);
 });

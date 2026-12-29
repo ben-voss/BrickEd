@@ -21,6 +21,10 @@ const PARTS: Record<string, { description: string; box: [number, number, number,
   "87079.dat": { description: "Tile  2 x  4", box: [-40, 0, -20, 40, 8, 20] },
   "3022.dat": { description: "Plate  2 x  2", box: [-20, -4, -20, 20, 8, 20] },
   "2654.dat": { description: "Plate  2 x  2 Round", box: [-20, -4, -20, 20, 8, 20] },
+  // 45° slopes two deep, as the library's are: their width along x, high side at -z.
+  "3040b.dat": { description: "Slope Brick 45  2 x  1", box: [-10, -4, -30, 10, 24, 10] },
+  "3039.dat": { description: "Slope Brick 45  2 x  2", box: [-20, -4, -30, 20, 24, 10] },
+  "3038.dat": { description: "Slope Brick 45  2 x  3", box: [-30, -4, -30, 30, 24, 10] },
 };
 beforeAll(() => {
   for (const [part, p] of Object.entries(PARTS)) BOXES[part] = p.box;
@@ -111,6 +115,36 @@ describe("Replace with Fewer Parts", () => {
     expect(best.parts[0].m).toEqual([0, 0, 1, 0, 1, 0, -1, 0, 0, 10, 0, 0]);
   });
 
+  it("makes slopes side by side a wider slope", async () => {
+    const h = await model(at(4, 0, 0, 0, "3040b.dat"), at(4, 20, 0, 0, "3040b.dat"), at(4, 60, 0, 0, "3039.dat"));
+    h.ed.select([h.id(0), h.id(1)]);
+    const [best] = await options(h);
+    expect(best).toMatchObject({ label: "Slope 45 2 x 2", replaces: 2, notes: [] });
+    expect(best.parts).toEqual([{ file: "3039.dat", color: 4, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 0, 0] }]);
+    // A 2 × 1 and a 2 × 2 beside it: a 2 × 3.
+    const g = await model(at(4, 0, 0, 0, "3040b.dat"), at(4, 30, 0, 0, "3039.dat"));
+    g.ed.select([g.id(0), g.id(1)]);
+    expect((await options(g))[0].parts).toEqual([{ file: "3038.dat", color: 4, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 20, 0, 0] }]);
+  });
+
+  it("replaces plates and slopes together, and keeps what it can't make fewer", async () => {
+    const h = await model(...STACK.slice(0, 3), at(4, 0, -24, 100, "3040b.dat"), at(4, 20, -24, 100, "3040b.dat"));
+    h.ed.select(h.refs().map((r) => r.id));
+    const got = await options(h);
+    expect(got[0]).toMatchObject({ label: "Brick 2 x 4, Slope 45 2 x 2", replaces: 5 });
+    // The slopes alone, the plates kept: still fewer.
+    const slopesOnly = got.find((o) => o.replaces === 2)!;
+    expect(slopesOnly.notes).toContain("Keeps 3 of the parts as they are");
+    h.ed.previewReplacement(slopesOnly);
+    await h.settle();
+    expect(h.parts()).toEqual(["4 3020.dat @ 0 0 0", "4 3020.dat @ 0 -8 0", "1 3020.dat @ 0 -16 0", "4 3039.dat @ 10 -24 100"]);
+    // Selected while it shows: the new slope and the plates kept.
+    expect(h.ed.selection.size).toBe(4);
+    h.ed.endReplacement(false);
+    await h.settle();
+    expect(h.parts()).toHaveLength(5);
+  });
+
   it("says why when it can't", async () => {
     const h = await model(...STACK);
     h.ed.select([h.id(0)]);
@@ -118,7 +152,7 @@ describe("Replace with Fewer Parts", () => {
     // A round plate isn't one to replace, nor is a plate on its side.
     const g = await model(at(4, 0, 0, 0, "3022.dat"), at(4, 0, 0, 0, "2654.dat"));
     g.ed.select([g.id(0), g.id(1)]);
-    expect(await g.ed.replacementOptions()).toMatch(/Plate 2 x 2 Round isn't a plain brick, plate or tile/);
+    expect(await g.ed.replacementOptions()).toMatch(/Plate 2 x 2 Round isn't a plain brick, plate, tile or slope/);
     const t = await model(at(4, 0, 0, 0, "3020.dat"), "1 4 0 -8 0 1 0 0 0 0 -1 0 1 0 3020.dat");
     t.ed.select([t.id(0), t.id(1)]);
     expect(await t.ed.replacementOptions()).toMatch(/isn't upright/);

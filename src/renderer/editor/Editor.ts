@@ -132,7 +132,10 @@ import {
   STUD,
   type BasicShape,
   type Body,
+  type Piece,
+  type Space,
 } from "@core/document/replaceParts";
+import { partitions, runPieces, slopeRuns, slopeShape, type SlopeBody, type SlopeRun, type SlopeShape } from "@core/document/replaceSlopes";
 import { posed, type Movement, type ShapePieces, type YExtent } from "@core/move/joints";
 import { HINGES, hingeMechanism, turn } from "@core/move/hinges";
 import { assemblyMechanism } from "@core/connect/assembly";
@@ -5031,18 +5034,20 @@ export class Editor {
     this.apply(new UpdateRefs("Change Colour", this.doc, new Map(refs.map((r) => [r.id, { color }]))));
   }
 
-  // ---- Replacing parts with fewer (see core/document/replaceParts) ----------------
+  // ---- Replacing parts with fewer (see core/document/replaceParts and replaceSlopes) ----
 
   /**
-   * The ways to replace the selected bricks, plates and tiles with fewer that
-   * fill the same space, best first, or why there are none.
+   * The ways to replace the selected bricks, plates, tiles and slopes with
+   * fewer that fill the same space, best first, or why there are none.
+   * Bricks, plates and tiles are filled again together; slopes side by side
+   * become wider ones. Parts neither changes are kept.
    */
   async replacementOptions(): Promise<ReplacementOption[] | string> {
     this.endReplacement(false);
     const refs = this.selectedRefs();
-    if (refs.length < 2) return "Select two or more bricks, plates or tiles to replace with fewer.";
+    if (refs.length < 2) return "Select two or more bricks, plates, tiles or slopes to replace with fewer.";
     const sub = refs.find((r) => findFile(this.doc, r.file));
-    if (sub) return `${contextName(sub)} is a submodel: only bricks, plates and tiles can be replaced.`;
+    if (sub) return `${contextName(sub)} is a submodel: only bricks, plates, tiles and slopes can be replaced.`;
     const parts = [...new Set(refs.map((r) => normaliseName(r.file)))];
     await Promise.all([this.sync.prepare(parts), this.readPartInfos(parts)]);
     // A moved part ("~Moved to 3023b") is the shape of the part it stands for (and draws); an alias ("=…") its own.
@@ -5055,52 +5060,111 @@ export class Editor {
       return (to ? said(normaliseName(`${to.replace(/\.dat$/i, "")}.dat`)) : said(part)).replace(/^=\s*/, "");
     };
     const bodies: Body[] = [];
+    const slopes: SlopeBody[] = [];
     for (const r of refs) {
       const part = normaliseName(r.file);
       const description = describe(part);
+      const box = this.viewer.partBounds(part);
       const shape = basicShape(description);
-      const body = shape && bodyOf(r, shape, this.viewer.partBounds(part));
-      if (!body)
-        return shape
+      const slope = shape ? null : slopeShape(description);
+      const body = shape ? bodyOf(r, shape, box) : slope ? slopeBodyOf(r, slope, box) : null;
+      if (!body) {
+        const known = shape || (slope && slopeFits(slope, box));
+        return known
           ? `${description} isn't upright and square to the grid: only those can be replaced.`
-          : `${description} isn't a plain brick, plate or tile: only those can be replaced.`;
-      bodies.push(body);
+          : `${description} isn't a plain brick, plate, tile or slope: only those can be replaced.`;
+      }
+      if (shape) bodies.push(body as Body);
+      else slopes.push(body as SlopeBody);
     }
-    const space = spaceOf(bodies);
-    if (typeof space === "string") return space;
 
-    // The library's parts of each shape, the one to use first.
-    const catalogue = new Map<string, string[]>();
+    const catalogue = this.replacementCatalogue();
+    let plainProblem: string | null = null;
+    let plainWays: ReplacementWay[] = [];
+    if (bodies.length >= 2) {
+      const space = spaceOf(bodies);
+      if (typeof space === "string") plainProblem = space;
+      else plainWays = await this.plainWays(space, refs, catalogue);
+    }
+    const slopeWays = await this.slopeWays(slopeRuns(slopes), catalogue);
+    if (!plainWays.length && !slopeWays.length)
+      return plainProblem && slopes.length === 0 ? plainProblem : "No fewer bricks, plates, tiles or slopes fill the space these parts do.";
+
+    // Each way of the bricks and plates (or none) with each of the slopes (or none).
+    const out: (ReplacementOption & { total: number })[] = [];
+    for (const p of [null, ...plainWays])
+      for (const q of [null, ...slopeWays]) {
+        if (!p && !q) continue;
+        const ways = [p, q].filter((w) => w !== null);
+        const removes = ways.flatMap((w) => w.removes);
+        const kept = refs.length - removes.length;
+        const notes = new Set(ways.flatMap((w) => w.notes));
+        if (kept > 0) notes.add(`Keeps ${kept} of the parts as they are`);
+        const counts = new Map<string, number>();
+        for (const n of ways.flatMap((w) => w.names)) counts.set(n, (counts.get(n) ?? 0) + 1);
+        const named = [...counts].map(([n, k]) => (k > 1 ? `${k} × ${n}` : n));
+        const label = named.length > 4 ? `${named.slice(0, 3).join(", ")} and ${named.length - 3} more kinds` : named.join(", ");
+        const placed = ways.flatMap((w) => w.parts);
+        out.push({ label, parts: placed, notes: [...notes], replaces: removes.length, removes, total: placed.length + kept });
+      }
+    out.sort((a, b) => a.total - b.total || a.notes.length - b.notes.length);
+    return out.slice(0, 8).map(({ total: _, ...o }) => o);
+  }
+
+  /** The library's plain bricks, plates and tiles by shape, and its slopes by family, depth and width: the one to use first. */
+  private replacementCatalogue() {
+    const plain = new Map<string, string[]>();
     const shapes: BasicShape[] = [];
+    const slopes = new Map<string, Map<number, string[]>>();
     for (const p of this.basicParts()) {
       const s = basicShape(p.description, false);
-      if (!s) continue;
-      const key = shapeKey(s.kind, s.a, s.b, s.plates);
-      const list = catalogue.get(key);
-      if (list) list.push(p.file);
-      else {
-        catalogue.set(key, [p.file]);
-        shapes.push(s);
+      if (s) {
+        const key = shapeKey(s.kind, s.a, s.b, s.plates);
+        const list = plain.get(key);
+        if (list) list.push(p.file);
+        else {
+          plain.set(key, [p.file]);
+          shapes.push(s);
+        }
+        continue;
       }
+      const t = slopeShape(p.description, false);
+      if (!t) continue;
+      const key = `${t.family}|${t.depth}`;
+      let widths = slopes.get(key);
+      if (!widths) slopes.set(key, (widths = new Map()));
+      widths.set(t.width, [...(widths.get(t.width) ?? []), p.file]);
     }
-    const fills = replacements(space, boxSizes(shapes));
-    if (fills.length === 0) return "No fewer bricks, plates or tiles fill the space these parts do.";
+    return { plain, sizes: boxSizes(shapes), slopes };
+  }
 
-    // Each piece's parts, made in its colour first.
-    const choices = (p: (typeof fills)[number]["pieces"][number]) => {
-      const files = catalogue.get(shapeKey(p.kind, p.w, p.d, p.h)) ?? [];
-      const made = files.filter((f) => this.madeIn(f)?.has(p.color));
-      return [...made, ...files.filter((f) => !made.includes(f))];
-    };
+  /** A piece's parts, made in its colour first. */
+  private madeFirst(files: readonly string[], color: number): string[] {
+    const made = files.filter((f) => this.madeIn(f)?.has(color));
+    return [...made, ...files.filter((f) => !made.includes(f))];
+  }
+
+  /** A part's description as a label gives it ("Brick 2 x 4"). */
+  private partName(file: string): string {
+    return (this.viewer.partDescription(normaliseName(file)) ?? file).replace(/\s+/g, " ").replace(/^Slope Brick /, "Slope ");
+  }
+
+  /** The ways fewer bricks, plates and tiles fill the cells of the selected ones (see replaceParts). */
+  private async plainWays(
+    space: Space,
+    refs: readonly PartRef[],
+    catalogue: ReturnType<Editor["replacementCatalogue"]>,
+  ): Promise<ReplacementWay[]> {
+    const fills = replacements(space, catalogue.sizes);
+    const choices = (p: Piece) => this.madeFirst(catalogue.plain.get(shapeKey(p.kind, p.w, p.d, p.h)) ?? [], p.color);
     const wanted = [...new Set(fills.flatMap((f) => f.pieces.flatMap(choices)).map(normaliseName))];
     await Promise.all([this.sync.prepare(wanted), this.readPartInfos(wanted)]);
-
     const turnOf = new Map(refs.map((r) => [r.id, r.m.slice(0, 9)]));
-    const out: ReplacementOption[] = [];
+    const removes = space.bodies.map((b) => b.id);
+    const out: ReplacementWay[] = [];
     for (const fill of fills) {
       const notes = new Set(fill.notes);
       const placed: NewRef[] = [];
-      const names: string[] = [];
       for (const p of fill.pieces) {
         const owner = space.bodies[space.owner[cellIndex(space, p.i, p.j, p.k)]];
         const target = pieceBounds(space, p);
@@ -5117,16 +5181,71 @@ export class Editor {
         const made = this.madeIn(found.file);
         if (made && !made.has(found.color)) notes.add("Not made in this colour");
         placed.push(found);
-        names.push((this.viewer.partDescription(normaliseName(found.file)) ?? found.file).replace(/\s+/g, " "));
       }
       if (placed.length !== fill.pieces.length) continue;
-      const counts = new Map<string, number>();
-      for (const n of names) counts.set(n, (counts.get(n) ?? 0) + 1);
-      const named = [...counts].map(([n, k]) => (k > 1 ? `${k} × ${n}` : n));
-      const label = named.length > 4 ? `${named.slice(0, 3).join(", ")} and ${named.length - 3} more kinds` : named.join(", ");
-      out.push({ label, parts: placed, notes: [...notes], replaces: refs.length });
+      out.push({ parts: placed, removes, notes: [...notes], names: placed.map((p) => this.partName(p.file)) });
     }
-    return out.length ? out : "No fewer bricks, plates or tiles fill the space these parts do.";
+    return out;
+  }
+
+  /**
+   * The ways wider slopes replace the runs of slopes side by side (see
+   * replaceSlopes): the first with each run in the fewest, the next with
+   * each in its next way, as long as a run has one.
+   */
+  private async slopeWays(runs: readonly SlopeRun[], catalogue: ReturnType<Editor["replacementCatalogue"]>): Promise<ReplacementWay[]> {
+    const live = runs
+      .map((run) => {
+        const widths = catalogue.slopes.get(`${run.family}|${run.depth}`);
+        const ways = widths ? partitions(run.width, [...widths.keys()]).filter((w) => w.length < run.bodies.length) : [];
+        return { run, widths, ways };
+      })
+      .filter((r) => r.ways.length > 0);
+    if (live.length === 0) return [];
+    const wanted = [...new Set(live.flatMap((r) => [...r.widths!.values()].flat()).map(normaliseName))];
+    await Promise.all([this.sync.prepare(wanted), this.readPartInfos(wanted)]);
+    const out: ReplacementWay[] = [];
+    const seen = new Set<string>();
+    for (let k = 0; k < Math.max(...live.map((r) => r.ways.length)); k++) {
+      const way: ReplacementWay = { parts: [], removes: [], notes: [], names: [] };
+      const notes = new Set<string>();
+      let whole = true;
+      for (const { run, widths, ways } of live) {
+        const { pieces, mixed } = runPieces(run, ways[Math.min(k, ways.length - 1)]);
+        if (mixed) notes.add("One colour where there were several");
+        for (const p of pieces) {
+          const min: [number, number, number] = [...run.min];
+          const max: [number, number, number] = [...run.max];
+          min[run.axis] = run.min[run.axis] + p.from * STUD;
+          max[run.axis] = min[run.axis] + p.width * STUD;
+          let found: NewRef | null = null;
+          for (const file of this.madeFirst(widths!.get(p.width) ?? [], p.color)) {
+            const m = fittedTo(this.viewer.partBounds(normaliseName(file)), run.turn, { min, max });
+            if (m) {
+              found = { file, color: p.color, m };
+              break;
+            }
+          }
+          if (!found) {
+            whole = false;
+            break;
+          }
+          const made = this.madeIn(found.file);
+          if (made && !made.has(found.color)) notes.add("Not made in this colour");
+          way.parts.push(found);
+          way.names.push(this.partName(found.file));
+        }
+        if (!whole) break;
+        way.removes.push(...run.bodies.map((b) => b.id));
+      }
+      if (!whole) continue;
+      const key = way.parts.map((p) => `${p.file} ${p.color} ${p.m.join(",")}`).join(";");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      way.notes = [...notes];
+      out.push(way);
+    }
+    return out;
   }
 
   /** Whether a replacement is being shown (see previewReplacement). */
@@ -5147,12 +5266,15 @@ export class Editor {
       // In the place of the first part replaced: in its step.
       const file = this.resolved().file;
       const ids = new Set(edit.ids);
-      const at = file.lines.findIndex((l) => l.kind === "ref" && ids.has(l.id));
+      const gone = new Set(option.removes);
+      const at = file.lines.findIndex((l) => l.kind === "ref" && gone.has(l.id));
       const label = option.replaces === 1 ? "Replace Part" : "Replace Parts";
       const insert = new InsertRefs(label, file.key, option.parts, at < 0 ? undefined : at);
-      edit.op = new Compound(label, [insert, new RemoveRefs(label, edit.ids)]);
+      edit.op = new Compound(label, [insert, new RemoveRefs(label, option.removes)]);
       edit.op.apply(this.doc);
+      // The new parts, and those it keeps.
       for (const r of insert.refs) this.selection.add(r.id);
+      for (const id of ids) if (!gone.has(id)) this.selection.add(id);
     } else for (const id of edit.ids) this.selection.add(id);
     void this.afterEdit();
   }
@@ -5683,6 +5805,47 @@ export interface ReplacementOption {
   notes: string[];
   /** How many parts it replaces. */
   replaces: number;
+  /** The parts it replaces (by id): the others selected are kept. */
+  removes: number[];
+}
+
+/** Part of a replacement: the parts it puts in, those they replace, what it changes, and the new parts' names. */
+interface ReplacementWay {
+  parts: NewRef[];
+  removes: number[];
+  notes: string[];
+  names: string[];
+}
+
+/** Whether a slope's bounds are as its description says: its width along x, its depth along z. */
+function slopeFits(slope: SlopeShape, box: Box3): boolean {
+  const near = (v: number, t: number) => Math.abs(v - t) < 1;
+  return !box.isEmpty() && near(box.max.x - box.min.x, slope.width * STUD) && near(box.max.z - box.min.z, slope.depth * STUD);
+}
+
+/** A selected slope as replaceSlopes reads it: upright and square, and its bounds as its description says. */
+function slopeBodyOf(r: PartRef, slope: SlopeShape, box: Box3): SlopeBody | null {
+  if (!slopeFits(slope, box) || !uprightTurn(r.m)) return null;
+  const { lo, hi } = turnedBox(box, r.m);
+  return {
+    id: r.id,
+    color: r.color,
+    family: slope.family,
+    depth: slope.depth,
+    width: slope.width,
+    turn: r.m.slice(0, 9),
+    min: [lo[0], lo[1], lo[2]],
+    max: [hi[0], hi[1], hi[2]],
+  };
+}
+
+/** A placement putting a part whose bounds are `box`, turned by `turn`, exactly in `target` (its bounds there), or null if it isn't that size. */
+function fittedTo(box: Box3, turn: readonly number[], target: { min: readonly number[]; max: readonly number[] }): Mat | null {
+  if (box.isEmpty()) return null;
+  const { lo, hi } = turnedBox(box, turn);
+  for (let c = 0; c < 3; c++) if (Math.abs(hi[c] - lo[c] - (target.max[c] - target.min[c])) > 1) return null;
+  const at = [0, 1, 2].map((c) => (target.min[c] + target.max[c]) / 2 - (lo[c] + hi[c]) / 2);
+  return [...turn, ...at].map(clean);
 }
 
 const shapeKey = (kind: string, a: number, b: number, plates: number) => `${kind} ${Math.min(a, b)} ${Math.max(a, b)} ${plates}`;
