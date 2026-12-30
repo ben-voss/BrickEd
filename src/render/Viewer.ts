@@ -36,7 +36,7 @@ import { EDITOR_SUN, REALISTIC_LOOK, REALISTIC_SUN } from "./StudioEnvironment";
 import { SkyOcclusion } from "./SkyOcclusion";
 import { renderHub } from "./RenderHub";
 import { finishOf, resolveColor } from "@core/ldraw/colors";
-import type { StepTurn } from "@core/document/rotstep";
+import { absoluteTurn, type StepTurn } from "@core/document/rotstep";
 import { depthLevels, type Bounds } from "./depthLevels";
 import { BrickVolume } from "./volume/BrickVolume";
 import { voxelizePart, type PartGrid } from "./volume/partGrid";
@@ -1044,12 +1044,21 @@ export class Viewer {
    * turned the other way about the model.
    */
   private framedAxes(v: ModelView, turn: StepTurn | null): { back: Vector3; up: Vector3 } {
+    return this.turnedAxes({ back: v.direction(), up: v.camera.up.clone() }, turn);
+  }
+
+  /**
+   * Which way the model is seen (world space: `back` towards the camera,
+   * and `up`) turned by `turn`, from `base` (world space), or, absolute, from
+   * the front.
+   */
+  private turnedAxes(base: { back: Vector3; up: Vector3 }, turn: StepTurn | null): { back: Vector3; up: Vector3 } {
     this.modelRoot.updateMatrixWorld(true);
     const toWorld = new Matrix3().setFromMatrix4(this.modelRoot.matrixWorld);
     const toModel = toWorld.clone().invert();
     // LDraw's front view: from -Z, with -Y up.
-    const back = turn?.absolute ? new Vector3(0, 0, -1) : v.direction().applyMatrix3(toModel);
-    const up = turn?.absolute ? new Vector3(0, -1, 0) : v.camera.up.clone().applyMatrix3(toModel);
+    const back = turn?.absolute ? new Vector3(0, 0, -1) : base.back.clone().applyMatrix3(toModel);
+    const up = turn?.absolute ? new Vector3(0, -1, 0) : base.up.clone().applyMatrix3(toModel);
     if (turn) {
       const undo = new Matrix3()
         .set(...(turn.matrix as [number, number, number, number, number, number, number, number, number]))
@@ -2479,6 +2488,35 @@ export class Viewer {
     this.applyGround();
     this.placeSun();
     this.resetHistory();
+    this.invalidate();
+  }
+
+  /**
+   * The turn (an ABS ROTSTEP's matrix, LDraw space: see core/document/rotstep.ts)
+   * that shows the model as the active view sees it now; null before there is one.
+   */
+  activeViewTurn(): number[] | null {
+    const v = this.active;
+    if (!v) return null;
+    this.modelRoot.updateMatrixWorld(true);
+    const toModel = new Matrix3().setFromMatrix4(this.modelRoot.matrixWorld).invert();
+    const back = v.direction().applyMatrix3(toModel);
+    // The way up on the screen (the camera's own, whatever its up says).
+    const up = new Vector3(0, 1, 0).applyQuaternion(v.camera.quaternion).applyMatrix3(toModel);
+    return absoluteTurn(back.toArray(), up.toArray());
+  }
+
+  /**
+   * Turns the active view (smoothly, about its orbit centre, keeping its
+   * distance) to see the model as a step turned by `turn` is seen: turned
+   * from the default view (as the Default button shows it), or, absolute,
+   * from the front; with no turn, the default view.
+   */
+  lookFromTurn(turn: StepTurn | null) {
+    const v = this.active;
+    if (!v) return;
+    const { back, up } = this.turnedAxes({ back: START_DIRECTIONS.default.clone(), up: new Vector3(0, 1, 0) }, turn);
+    v.turnTo(back, up);
     this.invalidate();
   }
 

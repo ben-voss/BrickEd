@@ -176,6 +176,9 @@ Steps split your model up like an instruction book, so someone else can build it
 - Use the arrows or the slider in the bar under the view to go through the steps. The **[** and **]** keys do the same.
 - **All** shows the whole model again.
 - **+** adds a new step. New parts go into the step you are looking at.
+- **Step view:** the Properties panel says how the step you are looking at is shown in the [instructions](#building-instructions). Turn the view to show the step the way you like, then press **Use This View**. You can still move the view around after: the step keeps its view. **Look From It** turns the view back to it.
+
+<img src="images/manual/step-view.png" alt="Step 21's view in the Properties panel: turned, with X, Y and Z angles, and the Use This View and Look From It buttons" width="300">
 
 ## Minifigures and moving parts
 
@@ -256,7 +259,7 @@ Click **Export…** to choose where to save it. Drawing every step takes a few s
 
 A bigger submodel is built first, where it is first used, under a blue heading such as **Build the cottage**. If it is used more than once, the heading (or the box) says how many to build.
 
-To show a step from another side, end it with a **ROTSTEP** line instead of **STEP**, such as `0 ROTSTEP 0 180 0` to see the back. Following steps are seen that way too, until `0 ROTSTEP END`. A turned step has a blue ↻ by its number.
+To show a step from another side, give it a [step view](#building-steps). It is kept in the file as a **ROTSTEP** line, such as `0 ROTSTEP 0 180 0` to see the back. Following steps are seen that way too, until a step that is **Not turned**. A turned step has a blue ↻ by its number.
 
 ## How it looks
 

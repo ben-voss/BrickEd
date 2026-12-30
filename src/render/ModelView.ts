@@ -306,13 +306,13 @@ export class ModelView {
 
   /**
    * Turns smoothly to look at the orbit centre from `from` (a direction in
-   * world space), keeping the distance, and the right way up (+Y up).
+   * world space), keeping the distance, and the right way up (+Y up, or `up`).
    */
-  turnTo(from: Vector3) {
+  turnTo(from: Vector3, up: Vector3 = WORLD_UP) {
     const b = from.clone().normalize();
     // Straight up or down: lean a hair towards the front, as the top view does, so the front is at the bottom.
-    if (Math.abs(b.y) > 0.9999) b.set(0, Math.sign(b.y), 0.01).normalize();
-    const to = new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(b, new Vector3(), WORLD_UP));
+    if (up === WORLD_UP && Math.abs(b.y) > 0.9999) b.set(0, Math.sign(b.y), 0.01).normalize();
+    const to = new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(b, new Vector3(), up));
     const distance = this.camera.position.distanceTo(this.controls.target);
     this.spin.x = this.spin.y = 0;
     this.turn = { from: this.camera.quaternion.clone(), to, distance, start: performance.now() };

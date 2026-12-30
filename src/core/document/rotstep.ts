@@ -84,3 +84,101 @@ export function sameTurn(a: StepTurn | null, b: StepTurn | null): boolean {
   if (!a || !b) return a === b;
   return a.absolute === b.absolute && a.matrix.every((v, i) => Math.abs(v - b.matrix[i]) < 1e-9);
 }
+
+// ---- Editing a step's ROTSTEP ------------------------------------------------------
+
+/** How a ROTSTEP line turns from: the front (ABS), the default view (REL), or the turn before (ADD). */
+export type RotstepMode = "ABS" | "REL" | "ADD";
+
+/** A ROTSTEP's angles (degrees, about X then Y then Z) and how it turns. */
+export interface Rotstep {
+  x: number;
+  y: number;
+  z: number;
+  mode: RotstepMode;
+}
+
+/**
+ * What a step's own ending line says about its view: a turn, `"end"` (back
+ * to the plain view: `0 ROTSTEP END`), or null (a plain STEP line, or none:
+ * seen as the step before it is).
+ */
+export type StepView = Rotstep | "end" | null;
+
+/** What one line says (see StepView); null for a plain STEP, or a ROTSTEP that can't be read. */
+export function readRotstep(text: string): StepView {
+  const m = ROTSTEP.exec(text.trim());
+  if (!m) return null;
+  const w = m[1].trim().split(/\s+/).filter(Boolean);
+  if (w[0]?.toUpperCase() === "END") return "end";
+  const [x, y, z] = w.slice(0, 3).map(Number);
+  if (w.length < 3 || ![x, y, z].every(Number.isFinite)) return null;
+  const word = (w[3] ?? "REL").toUpperCase();
+  const mode: RotstepMode = word === "ABS" || word === "ADD" ? word : "REL";
+  return { x, y, z, mode };
+}
+
+/** A number as a ROTSTEP writes it: up to two decimals, no -0. */
+const angle = (v: number) => String(Math.round(v * 100) / 100 + 0);
+
+/** The line that ends a step seen so. */
+export function rotstepLine(view: StepView): string {
+  if (view === null) return "0 STEP";
+  if (view === "end") return "0 ROTSTEP END";
+  return `0 ROTSTEP ${angle(view.x)} ${angle(view.y)} ${angle(view.z)} ${view.mode}`;
+}
+
+/** The view step `n` (from 1) of a file sets with its own ending line. */
+export function stepViewOf(lines: readonly DocLine[], n: number): StepView {
+  const ends = lines.filter(isStepLine);
+  const end = ends[n - 1];
+  return end && end.kind === "raw" ? readRotstep(end.text) : null;
+}
+
+/**
+ * The file's lines with step `n` ending so: its STEP (or ROTSTEP) line
+ * rewritten, or, for a last step with none, one added at the end. Other
+ * lines are the same objects. Unchanged (a copy) if it already ends so.
+ */
+export function withStepView(lines: readonly DocLine[], n: number, view: StepView): DocLine[] {
+  const ends: number[] = [];
+  lines.forEach((l, i) => isStepLine(l) && ends.push(i));
+  const text = rotstepLine(view);
+  const at = ends[n - 1];
+  if (at === undefined) return view === null ? lines.slice() : [...lines, { kind: "raw", text }];
+  const old = lines[at];
+  if (old.kind === "raw" && old.text.trim() === text) return lines.slice();
+  const out = lines.slice();
+  out[at] = { kind: "raw", text };
+  return out;
+}
+
+/** The angles (degrees, as a ROTSTEP gives them: about X, then Y, then Z) of a turn matrix (see rotation). */
+export function anglesOf(m: readonly number[]): [number, number, number] {
+  const deg = 180 / Math.PI;
+  const sy = Math.max(-1, Math.min(1, m[2]));
+  const y = Math.asin(sy);
+  // Turned a quarter about Y: X and Z turn about the same axis, so Z is taken as 0.
+  if (Math.abs(sy) > 0.9999999) return [Math.atan2(m[7], m[4]) * deg + 0, y * deg + 0, 0];
+  return [Math.atan2(-m[5], m[8]) * deg + 0, y * deg + 0, Math.atan2(-m[1], m[0]) * deg + 0];
+}
+
+/**
+ * The turn (an ABS ROTSTEP's matrix) that shows the model as a camera sees
+ * it, looking from `back` (the way to the camera) with `up` up, both in
+ * LDraw space: the front view, from -Z with -Y up, turned to look so.
+ */
+export function absoluteTurn(back: readonly number[], up: readonly number[]): number[] {
+  const norm = (v: number[]) => {
+    const l = Math.hypot(...v) || 1;
+    return v.map((c) => c / l);
+  };
+  const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const b = norm([...back]);
+  // Up across the line of sight.
+  const d = dot([...up], b);
+  const u = norm(up.map((c, i) => c - d * b[i]));
+  const r = [u[1] * b[2] - u[2] * b[1], u[2] * b[0] - u[0] * b[2], u[0] * b[1] - u[1] * b[0]];
+  // The camera turned the other way about the model (Rᵀ) takes the front's back (0, 0, -1) to `back` and its up (0, -1, 0) to `up`.
+  return [...r, ...u.map((c) => -c), ...b.map((c) => -c)];
+}

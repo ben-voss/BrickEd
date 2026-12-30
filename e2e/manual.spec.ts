@@ -202,6 +202,9 @@ test("submodels and steps", async ({ page }) => {
   await pan(page, 0, -0.06);
   await settle(page);
   await save(page, "steps.jpg", views(page), page.locator(".steps"));
+  // The step's view, in the Properties panel.
+  await page.getByTestId("step-view-use").click();
+  await save(page, "step-view", page.getByTestId("step-view"));
 });
 
 test("joints and flexible parts", async ({ page }) => {

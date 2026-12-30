@@ -24,6 +24,8 @@ and [links](https://example.com) in them.
 - Small submodels can be built in callouts, boxes beside the step that places them; LPub's `!LPUB CALLOUT` markers are
   followed.
 - `ROTSTEP` turns the pictures of its step and the ones after it (REL, ABS, ADD and END), marked with ↻.
+- The Properties panel sets the view of the step shown (its ROTSTEP): **Use This View** takes the active view's, the view
+  can then move freely, and **Look From It** turns the view back to the step's.
 
 ### Manual
 

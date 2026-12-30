@@ -12,6 +12,7 @@ import { colorLabel, cssColor } from "../colors";
 import NumberField from "../components/NumberField.vue";
 import type { Candidate } from "@core/flex/pathFile";
 import { QUICK_SHAPES } from "@core/flex/shapes";
+import { anglesOf, type Rotstep, type RotstepMode } from "@core/document/rotstep";
 
 /** The radius the quick shapes bend on, LDU (kept while the panel is open). */
 const shapeRadius = ref(40);
@@ -87,6 +88,41 @@ function onColour(e: Event) {
   if (Number.isFinite(code)) store.editor?.recolourSelection(code);
 }
 
+/** The step shown's view (its ROTSTEP), or null when all steps are shown. */
+const stepView = computed(() => {
+  void store.rev;
+  return store.editor?.stepView() ?? null;
+});
+/** The step's own turn, if its line is a ROTSTEP with angles. */
+const ownTurn = computed(() => {
+  const own = stepView.value?.own;
+  return own && own !== "end" ? own : null;
+});
+/** How the step is seen, for the menu: as the step before, its own turn, or not turned. */
+const viewKind = computed(() => (stepView.value?.own === "end" ? "end" : ownTurn.value ? "turn" : "before"));
+const MODES: { mode: RotstepMode; label: string; title: string }[] = [
+  { mode: "ABS", label: "From the front", title: "The model turned from the front view (ABS)" },
+  { mode: "REL", label: "From the default view", title: "The model turned from the default view (REL)" },
+  { mode: "ADD", label: "From the turn before", title: "Turned again, from the turn of the step before (ADD)" },
+];
+
+function onViewKind(e: Event) {
+  const kind = (e.target as HTMLSelectElement).value;
+  if (kind === "before") store.editor?.setStepView(null);
+  else if (kind === "end") store.editor?.setStepView("end");
+  else {
+    // Turned as it is seen now (from what it keeps), else as the view sees it.
+    const turn = stepView.value?.turn;
+    if (!turn) return store.editor?.useViewForStep();
+    const [x, y, z] = anglesOf(turn.matrix).map((a) => Math.round(a * 100) / 100 + 0);
+    store.editor?.setStepView({ x, y, z, mode: turn.absolute ? "ABS" : "REL" });
+  }
+}
+
+function setStepTurn(change: Partial<Rotstep>) {
+  if (ownTurn.value) store.editor?.setStepView({ ...ownTurn.value, ...change });
+}
+
 function setAngle(axis: 0 | 1 | 2, value: number) {
   const a = sel.value?.angles;
   if (!a) return;
@@ -103,6 +139,64 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
       <div v-if="running && !sel?.motor" class="running" data-testid="motors-running">
         <span>Motors running</span>
         <button data-testid="motors-stop" @click="store.editor?.stopMotors()">Stop</button>
+      </div>
+      <div v-if="stepView" class="step-view" data-testid="step-view">
+        <h3 title="How this step shows the model in the building instructions (a ROTSTEP): moving the view doesn't change it">
+          Step {{ stepView.label }} view
+        </h3>
+        <div class="row">
+          <select class="grow" aria-label="Step view" data-testid="step-view-kind" :value="viewKind" @change="onViewKind">
+            <option value="before">{{ stepView.label === "1" ? "Not turned" : "As the step before" }}</option>
+            <option value="turn">Turned</option>
+            <option value="end">Not turned (ends a turn)</option>
+          </select>
+        </div>
+        <p v-if="viewKind === 'before'" class="muted kept" data-testid="step-view-kept">
+          {{
+            stepView.turn ? `Turned, as step ${stepView.from ?? "before"} sets it.` : "Seen from the view the instructions are drawn from."
+          }}
+        </p>
+        <template v-if="ownTurn">
+          <div class="xyz">
+            <label v-for="a in AXES" :key="a.axis" :class="a.cls">
+              <span>{{ a.name }}</span>
+              <NumberField
+                :value="[ownTurn.x, ownTurn.y, ownTurn.z][a.axis]"
+                :step="steps.angle"
+                :label="`Step turn ${a.name}`"
+                :data-testid="`step-turn-${a.name.toLowerCase()}`"
+                @commit="(v) => setStepTurn({ [a.name.toLowerCase()]: v })"
+              />
+            </label>
+          </div>
+          <div class="row">
+            <select
+              class="grow"
+              aria-label="Turned from"
+              data-testid="step-turn-mode"
+              :value="ownTurn.mode"
+              @change="setStepTurn({ mode: ($event.target as HTMLSelectElement).value as RotstepMode })"
+            >
+              <option v-for="m in MODES" :key="m.mode" :value="m.mode" :title="m.title">{{ m.label }}</option>
+            </select>
+          </div>
+        </template>
+        <div class="shapes buttons">
+          <button
+            data-testid="step-view-use"
+            title="Show this step as the view shows the model now (moving the view afterwards doesn't change it)"
+            @click="store.editor?.useViewForStep()"
+          >
+            Use This View
+          </button>
+          <button
+            data-testid="step-view-look"
+            title="Turn the view to see the model as this step shows it"
+            @click="store.editor?.lookFromStepView()"
+          >
+            Look From It
+          </button>
+        </div>
       </div>
       <p v-if="!sel" class="muted">Select parts to see and change their position, rotation and colour.</p>
       <template v-else>
@@ -631,6 +725,31 @@ function setAngle(axis: 0 | 1 | 2, value: number) {
 }
 .z > span {
   color: #3e7bfa;
+}
+.step-view {
+  margin: 0 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.step-view h3 {
+  margin-top: 0;
+}
+.step-view .row {
+  margin: 0 0 6px;
+}
+.step-view .xyz {
+  margin: 0 0 6px;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.kept {
+  margin: 0 0 6px;
+  font-size: 12px;
+}
+.buttons {
+  margin: 0;
 }
 .hint {
   margin-top: 10px;
