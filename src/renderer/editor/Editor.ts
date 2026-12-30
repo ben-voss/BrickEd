@@ -68,6 +68,7 @@ import {
   type Steps,
 } from "@core/document/steps";
 import { addedIn, buildOrder, globalStep, shownAt, type BuildOrder } from "@core/document/buildOrder";
+import { anglesOf as turnAngles, stepTurns, stepViewOf, withStepView, type StepTurn, type StepView } from "@core/document/rotstep";
 import { instructionSteps, type InstructionStep } from "@core/document/instructions";
 import { parseDocument, writeDocument } from "@core/document/io";
 import { partNumber, partsList, type PartsListEntry } from "@core/document/partsList";
@@ -1159,24 +1160,37 @@ export class Editor {
     return (built.length ? built : parts).flatMap((p) => p.corners);
   }
 
-  /** How big a model (null: the main one) shows as built by global step `step`, framed (see Viewer.framedExtent), in LDraw units. */
-  instructionExtent(model: string | null, step: number): { width: number; height: number } {
-    return this.viewer.framedExtent(this.framing(model, step));
+  /**
+   * How big a model (null: the main one) shows as built by global step
+   * `step`, framed (see Viewer.framedExtent), in LDraw units: as the view
+   * sees it, or turned by `turn`.
+   */
+  instructionExtent(model: string | null, step: number, turn: StepTurn | null = null): { width: number; height: number } {
+    return this.viewer.framedExtent(this.framing(model, step), turn);
   }
 
   /**
    * A picture of the instructions: the model up to global step `step`
    * (null: all of it), copy `model` alone (null: everything), framed to
    * fill the picture as that model is built by step `frame` (null: when
-   * finished), so the pictures framed alike match.
+   * finished), so the pictures framed alike match; as the view sees it, or
+   * turned by `turn` (the step's ROTSTEP).
    */
-  async instructionPicture(step: number | null, model: string | null, fade: boolean, width: number, height: number, frame = step) {
+  async instructionPicture(
+    step: number | null,
+    model: string | null,
+    fade: boolean,
+    width: number,
+    height: number,
+    frame = step,
+    turn: StepTurn | null = null,
+  ) {
     this.drawing = { step, model, fade };
     await this.afterEdit();
     this.viewer.setContext(null);
     this.viewer.setSelection([]);
     const corners = this.drawingCorners.size ? this.framing(model, frame) : this.viewer.cornersOf(this.sync.placements.map((p) => p.key));
-    return this.viewer.renderFramed(corners, width, height);
+    return this.viewer.renderFramed(corners, width, height, turn);
   }
 
   /** Back to the step shown, and the parts hidden, as before the instructions. */
@@ -1228,6 +1242,66 @@ export class Editor {
     const n = this.localStep ?? this.steps().count;
     if (this.shownStep !== null) this.shownStep = { file: this.resolved().file.key, step: Math.max(1, n - 1) };
     this.reorder("Remove Step", withoutStep(this.resolved().file.lines, n));
+  }
+
+  // ---- A step's view (ROTSTEP) ------------------------------------------------------
+  // A step can be seen with the model turned (core/document/rotstep.ts): in
+  // the instructions, and in a view when asked to look from it. Moving the
+  // view doesn't change it; only Use This View (or typing angles) does.
+
+  /** The file and local step of the step shown, or null when all are shown. */
+  private shownStepFile(): { file: ModelFile; step: number; k: number } | null {
+    const k = this.currentStep;
+    const info = k === null ? null : this.stepInfo(k);
+    const file = info && this.doc.files.find((f) => f.key === info.file);
+    return info && file && k !== null ? { file, step: info.step, k } : null;
+  }
+
+  /**
+   * The view of the step shown: what its own ending line says (`own`: a
+   * ROTSTEP, END, or null for a plain STEP), how it is seen (`turn`: that, or
+   * the turn of an earlier step it keeps, which `from` numbers), and its
+   * number. Null when all steps are shown.
+   */
+  stepView(): { label: string; own: StepView; turn: StepTurn | null; from: string | null } | null {
+    const shown = this.shownStepFile();
+    if (!shown) return null;
+    const { file, step, k } = shown;
+    const own = stepViewOf(file.lines, step);
+    const turn = stepTurns(file.lines)[step - 1] ?? null;
+    let from: string | null = null;
+    if (own === null && turn) {
+      for (let j = step - 1; j >= 1 && from === null; j--) {
+        if (stepViewOf(file.lines, j) === null) continue;
+        const global = this.buildOrder().ofFile.get(file.key)?.[j - 1];
+        from = global === undefined ? String(j) : this.stepLabel(global);
+      }
+    }
+    return { label: this.stepLabel(k), own, turn, from };
+  }
+
+  /** Sets how the step shown is seen (see StepView): one undo step. */
+  setStepView(view: StepView) {
+    const shown = this.shownStepFile();
+    if (!shown) return;
+    const { file, step } = shown;
+    const after = withStepView(file.lines, step, view);
+    if (after.length === file.lines.length && after.every((l, i) => l === file.lines[i])) return;
+    this.apply(new ReplaceFileLines("Step View", file.key, after));
+  }
+
+  /** The step shown is seen as the active view sees the model now (an ABS ROTSTEP, to the degree). */
+  useViewForStep() {
+    const m = this.viewer.activeViewTurn();
+    if (!m) return;
+    const [x, y, z] = turnAngles(m).map((a) => Math.round(a) + 0);
+    this.setStepView({ x, y, z, mode: "ABS" });
+  }
+
+  /** Turns the active view to see the model as the step shown is seen (with no turn, the default view). */
+  lookFromStepView() {
+    const view = this.stepView();
+    if (view) this.viewer.lookFromTurn(view.turn);
   }
 
   /**

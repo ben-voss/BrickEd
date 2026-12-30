@@ -6,8 +6,8 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import { command, openModel } from "./helpers.ts";
 
-// Export Instructions, in the browser: the dialog draws each step and the
-// HTML downloads, its steps on pages, a submodel built in line, and
+// Export Instructions, in the browser: the dialog previews the pages and the
+// HTML downloads as previewed, a submodel in a callout or built in line, and
 // the thumbnails in it once each. The model is shown as before afterwards.
 
 const at = (color: number, x: number, file: string) => `1 ${color} ${x} 0 0 1 0 0 0 1 0 0 0 1 ${file}`;
@@ -51,16 +51,22 @@ const shown = (page: Page) =>
     return { step: e.currentStep as number | null, hidden: e.hiddenCount as number, selected: e.selection.size as number };
   });
 
-test("exports the steps as HTML pages, and leaves the model as it was", async ({ page }) => {
+test("previews the pages, and exports what the preview shows", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
   await open(page);
   await command(page, "select-all");
+  const before = await shown(page);
   await command(page, "export-instructions");
   const dialog = page.getByRole("dialog", { name: "Export Instructions" });
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText("4 steps, laid out to fill the pages");
+  // The preview draws as the dialog opens: a cover, the main model's two steps (the wall in a
+  // callout, its step on a page of its own), and the parts list.
+  await expect(dialog.getByTestId("instructions-count")).toHaveText("4 steps on 4 pages", { timeout: 30_000 });
+  const preview = dialog.getByTestId("instructions-preview");
+  await expect(preview).toBeVisible();
+  const shownHtml = await preview.getAttribute("srcdoc");
+  expect(shownHtml).toContain('<div class="callout"');
   await dialog.getByRole("radio", { name: "HTML" }).click();
-  const before = await shown(page);
 
   const download = page.waitForEvent("download");
   await dialog.getByRole("button", { name: "Export…" }).click();
@@ -68,20 +74,49 @@ test("exports the steps as HTML pages, and leaves the model as it was", async ({
   expect(d.suggestedFilename()).toBe("house instructions.html");
   const html = fs.readFileSync(await d.path(), "utf8");
   await expect(dialog).toBeHidden();
+  // What the preview showed, not drawn again.
+  expect(html).toBe(shownHtml);
 
-  // A cover, the four steps (the wall's two first, under a heading, on a page of their own), and the parts list.
-  expect(html.match(/<section class="sheet /g)).toHaveLength(5);
-  expect(html.match(/<div class="step">/g)).toHaveLength(4);
+  expect(html.match(/<section class="sheet /g)).toHaveLength(4);
   expect(html).toContain("<h1>A Little House</h1>");
   expect(html).toContain('<p class="by">Someone</p>');
-  expect(html).toContain("Build the wall</span><b>2×</b>");
-  expect(html.match(/<span class="number">\d<\/span>/g)).toEqual([1, 2, 3, 4].map((n) => `<span class="number">${n}</span>`));
+  // The main model's steps numbered 1 and 2; the wall's 1 and 2 in its callout, of which there are two.
+  expect(html.match(/<span class="number">\d<\/span>/g)).toEqual([1, 2, 1, 2].map((n) => `<span class="number">${n}</span>`));
+  expect(html).toContain('<b class="copies">2×</b>');
   // A picture a step, and the cover's.
   expect(html.match(/src="data:image\/jpeg;base64,/g)).toHaveLength(5);
   // Thumbnails once each: the 2 × 4 (blue), the wall's 1 × 2 (grey, and red in the
   // second wall, in the parts list) and 1 × 1 (yellow).
   expect(html.match(/background-image:url\("data:image\/png;base64,/g)).toHaveLength(4);
   expect(await shown(page)).toEqual(before);
+  expect(errors).toEqual([]);
+});
+
+test("draws the preview again as the choices change, the submodels in line without callouts", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await open(page);
+  await command(page, "export-instructions");
+  const dialog = page.getByRole("dialog", { name: "Export Instructions" });
+  const count = dialog.getByTestId("instructions-count");
+  await expect(count).toHaveText("4 steps on 4 pages", { timeout: 30_000 });
+  await dialog.getByRole("checkbox", { name: "Small submodels in boxes on the page" }).uncheck();
+  // The wall's steps on a page of their own, under a heading: still four pages (its two steps share one).
+  await expect(dialog.getByTestId("instructions-preview")).toHaveAttribute("srcdoc", /Build the wall<\/span><b>2×<\/b>/, {
+    timeout: 30_000,
+  });
+  await expect(count).toHaveText(/^4 steps on \d+ pages$/);
+  await dialog.getByRole("checkbox", { name: "A cover with the whole model" }).uncheck();
+  await expect(dialog.getByTestId("instructions-preview")).not.toHaveAttribute("srcdoc", /<section class="sheet cover">/, {
+    timeout: 30_000,
+  });
+  // Stop stops the drawing; the dialog stays open.
+  await dialog.getByRole("checkbox", { name: "A cover with the whole model" }).check();
+  await expect(dialog.getByRole("button", { name: "Stop" })).toBeVisible({ timeout: 5_000 });
+  await dialog.getByRole("button", { name: "Stop" }).click();
+  await expect(dialog).toContainText("Stopped.");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
   expect(errors).toEqual([]);
 });
 
@@ -102,7 +137,16 @@ test("a stopped export puts the step shown and the hidden parts back", async ({ 
     const s = (window as any).brickedStore;
     const stop = new AbortController();
     stop.abort();
-    const options = { format: "html", size: "A4", landscape: true, style: "editor", fade: true, cover: true, partsList: true };
+    const options = {
+      format: "html",
+      size: "A4",
+      landscape: true,
+      style: "editor",
+      fade: true,
+      cover: true,
+      partsList: true,
+      callouts: true,
+    };
     return s
       .exportInstructions(options, () => {}, stop.signal)
       .then(

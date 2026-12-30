@@ -6,6 +6,7 @@ import { actsAsPart, refsOf, type LdrDocument, type ModelFile } from "./Document
 import type { BuildOrder } from "./buildOrder";
 import { partsList, type PartsListEntry } from "./partsList";
 import { normaliseName } from "../ldraw/parse";
+import { stepTurns, type StepTurn } from "./rotstep";
 
 /**
  * Building instructions: the document's steps in build order (see
@@ -30,6 +31,8 @@ export interface InstructionStep {
   copies: number;
   /** The parts it adds, for one copy of its model: a submodel placed in it isn't listed, as it is built in its own steps. */
   parts: PartsListEntry[];
+  /** How it is seen (its ROTSTEP): null as the default view sees it. */
+  turn: StepTurn | null;
 }
 
 /** A drawn copy, as the parts list counts them (see flatten.ts). */
@@ -66,6 +69,7 @@ export function instructionSteps(doc: LdrDocument, order: BuildOrder, placements
   }
 
   const copies = copiesOf(doc);
+  const turns = new Map(doc.files.map((f) => [f.key, stepTurns(f.lines)]));
   const seen = new Set<string>();
   return order.steps.map((s, i) => {
     const f = files.get(s.file);
@@ -81,8 +85,83 @@ export function instructionSteps(doc: LdrDocument, order: BuildOrder, placements
       first,
       copies: copies.get(s.file) ?? 1,
       parts: partsList(byStep.get(i + 1) ?? []),
+      turn: turns.get(s.file)?.[s.step - 1] ?? null,
     };
   });
+}
+
+/** A small submodel has at most this many steps: built in a callout, when callouts are wanted. */
+export const CALLOUT_STEPS = 3;
+
+/** A submodel built in a box (a callout) on the page of the step that places it, in place of pages of its own. */
+export interface Callout {
+  /** Its copy, as a key path, and its file's name. */
+  model: string;
+  name: string;
+  /** How many of it the whole model uses. */
+  copies: number;
+  /** Its steps, numbered from 1 in the callout (`index`). */
+  steps: (InstructionStep & { index: number })[];
+}
+
+/** A step of the instructions, numbered through the book (`index`, from 1), with the callouts built for it. */
+export interface PlannedStep extends InstructionStep {
+  index: number;
+  callouts: Callout[];
+}
+
+/**
+ * Which submodels are built in callouts, and the steps left in the book.
+ * A submodel is when its first copy is placed between LPub's
+ * `0 !LPUB CALLOUT BEGIN` and `0 !LPUB CALLOUT END`, or (with `small`) when
+ * it has at most CALLOUT_STEPS steps; and only if it builds no submodel
+ * itself. Its steps go in a callout of the step that places it.
+ */
+export function planCallouts(doc: LdrDocument, order: BuildOrder, steps: readonly InstructionStep[], small: boolean): PlannedStep[] {
+  const marked = new Set<number>();
+  for (const f of doc.files) for (const id of calloutRefs(f)) marked.add(id);
+  const built = [...order.buildPath];
+  // The step that places each submodel built in a callout.
+  const placedAt = new Map<string, number>();
+  for (const [file, path] of built) {
+    if (!path.length) continue;
+    const nests = built.some(([g, p]) => g !== file && p.length > path.length && path.every((id, j) => p[j] === id));
+    if (nests) continue;
+    const ref = path[path.length - 1];
+    const at = order.addedAt.get(ref);
+    if (at === undefined) continue;
+    if (marked.has(ref) || (small && (order.ofFile.get(file)?.length ?? 0) <= CALLOUT_STEPS)) placedAt.set(file, at);
+  }
+  const waiting = new Map<number, Callout[]>();
+  const out: PlannedStep[] = [];
+  for (const s of steps) {
+    const at = placedAt.get(s.file);
+    if (at !== undefined && s.model !== null) {
+      const list = waiting.get(at) ?? [];
+      let c = list.find((x) => x.model === s.model);
+      if (!c) list.push((c = { model: s.model, name: s.name, copies: s.copies, steps: [] }));
+      c.steps.push({ ...s, index: c.steps.length + 1 });
+      waiting.set(at, list);
+      continue;
+    }
+    out.push({ ...s, index: out.length + 1, callouts: waiting.get(s.number) ?? [] });
+  }
+  return out;
+}
+
+/** The references (ids) a file places between LPub's callout markers. */
+function calloutRefs(file: ModelFile): number[] {
+  const out: number[] = [];
+  let inside = false;
+  for (const l of file.lines) {
+    if (l.kind === "ref") {
+      if (inside) out.push(l.id);
+      continue;
+    }
+    const m = /^\s*0\s+!?LPUB\s+CALLOUT\s+(BEGIN|END)\b/i.exec(l.kind === "raw" ? l.text : "");
+    if (m) inside = m[1].toUpperCase() === "BEGIN";
+  }
+  return out;
 }
 
 /**
@@ -148,6 +227,12 @@ export const LAYOUT = {
   pictureGap: 2,
   /** The narrowest a step is, so its parts box has room. */
   minWidth: 70,
+  /**
+   * A callout, beside its step's picture: its padding and border (both
+   * sides), the gap between its steps (and between callouts), the narrowest
+   * one is, the most room its pictures take, and the row its "2×" takes.
+   */
+  callout: { padding: 6, border: 0.8, gap: 4, minWidth: 64, picture: { width: 60, height: 45 }, copies: 9 },
 } as const;
 
 /**
@@ -180,17 +265,50 @@ export function stepTopHeight(step: { parts: number; heading: boolean }, width: 
 export interface StepPage<T> {
   steps: T[];
   columns: number;
-  /** Each step's width (the picture's, or the narrowest a step is). */
+  /** Each step's width (the picture's, or the narrowest a step is; with callouts, theirs beside it too). */
   width: number;
   picture: { width: number; height: number };
+  /** For a step with callouts (alone on its page): how many of each callout's steps go across it. */
+  calloutColumns?: number[];
 }
 
-/** A step to lay out: its number, its model, the number of parts in its box, and whether it has a heading. */
+/** A step to lay out: its number, its model, the number of parts in its box, whether it has a heading, and its callouts. */
 export interface LaidOut {
   number: number;
   model: string | null;
   parts: number;
   heading: boolean;
+  callouts?: readonly CalloutLaidOut[];
+}
+
+/** A callout to lay out: its model's size as its pictures show it (LDraw units), the parts of each of its steps, and how many to build. */
+export interface CalloutLaidOut {
+  extent: { width: number; height: number };
+  steps: readonly { parts: number }[];
+  copies: number;
+}
+
+/** The size of each step of a callout, and of its pictures (millimetres): the model at the readable scale, or smaller to fit. */
+export function calloutSize(extent: { width: number; height: number }): { width: number; picture: { width: number; height: number } } {
+  const c = LAYOUT.callout;
+  const w = Math.max(extent.width, 1);
+  const h = Math.max(extent.height, 1);
+  const scale = Math.min(SCALE.readable, c.picture.width / w, c.picture.height / h);
+  const picture = { width: w * scale, height: h * scale };
+  return { width: Math.max(picture.width, c.minWidth), picture };
+}
+
+/** A callout's size with `across` of its steps in a row. */
+export function calloutBox(c: CalloutLaidOut, across: number): { width: number; height: number } {
+  const k = LAYOUT.callout;
+  const size = calloutSize(c.extent);
+  const n = Math.max(1, Math.min(across, c.steps.length));
+  let height = k.padding + k.border + (c.copies > 1 ? k.copies : 0);
+  for (let i = 0; i < c.steps.length; i += n) {
+    const top = Math.max(...c.steps.slice(i, i + n).map((s) => stepTopHeight({ parts: s.parts, heading: false }, size.width)));
+    height += (i ? k.gap : 0) + top + LAYOUT.pictureGap + size.picture.height;
+  }
+  return { width: n * size.width + (n - 1) * k.gap + k.padding + k.border, height };
 }
 
 /**
@@ -204,28 +322,32 @@ export interface LaidOut {
  */
 export function layoutPages<T extends LaidOut>(
   steps: readonly T[],
-  extent: (model: string | null, step: number) => { width: number; height: number },
+  extent: (step: T, frame: number) => { width: number; height: number },
   size: PageSize,
   landscape: boolean,
 ): StepPage<T>[] {
   const area = contentArea(size, landscape);
+  // Runs of a model's steps; a step with callouts is a run (and a page) of its own.
   const runs: T[][] = [];
+  const alone = (s: T) => !!s.callouts?.length;
   for (const s of steps) {
     const run = runs[runs.length - 1];
-    if (run && run[0].model === s.model) run.push(s);
+    if (run && run[0].model === s.model && !alone(s) && !alone(run[0])) run.push(s);
     else runs.push([s]);
   }
   const pages: StepPage<T>[] = [];
   for (const run of runs) {
+    // A page's pictures are as big as the largest its steps need (they may be seen from different sides).
     const ex = (g: readonly T[]) => {
-      const e = extent(g[0].model, g[g.length - 1].number);
-      return { width: Math.max(e.width, 1), height: Math.max(e.height, 1) };
+      const frame = g[g.length - 1].number;
+      const e = g.map((s) => extent(s, frame));
+      return { width: Math.max(1, ...e.map((x) => x.width)), height: Math.max(1, ...e.map((x) => x.height)) };
     };
     const fits = (g: readonly T[], scale: number) => arrange(g, ex(g), area, scale);
     // The scale they are paged at: the readable one, or less where a step alone is too big for it (leaving out
     // any step that fits no page, its parts box taller than the page: that one has a page to itself).
-    const alone = run.map((s) => largestScale([s], ex([s]), area, SCALE.readable)).filter((a) => a > 0);
-    const at = Math.min(SCALE.readable, ...alone);
+    const one = run.map((s) => largestScale([s], ex([s]), area, SCALE.readable)).filter((a) => a > 0);
+    const at = Math.min(SCALE.readable, ...one);
     let count = 0;
     for (let i = 0; i < run.length;) {
       let n = 1;
@@ -251,11 +373,12 @@ export function layoutPages<T extends LaidOut>(
 }
 
 type Extent = { width: number; height: number };
-type Arranged = { columns: number; width: number; picture: Extent };
+type Arranged = { columns: number; width: number; picture: Extent; calloutColumns?: number[] };
 
 /** The steps on one page with each picture at `scale`, if they fit. */
 function arrange(steps: readonly LaidOut[], extent: Extent, area: Extent, scale: number): Arranged | null {
   const picture = { width: extent.width * scale, height: extent.height * scale };
+  if (steps.some((s) => s.callouts?.length)) return steps.length === 1 ? besideCallouts(steps[0], picture, area) : null;
   const width = Math.max(picture.width, LAYOUT.minWidth);
   if (width > area.width) return null;
   const columns = Math.min(steps.length, Math.floor((area.width + LAYOUT.gap) / (width + LAYOUT.gap)));
@@ -266,6 +389,28 @@ function arrange(steps: readonly LaidOut[], extent: Extent, area: Extent, scale:
     height += (i ? LAYOUT.gap : 0) + top + LAYOUT.pictureGap + picture.height + 0.5;
   }
   return height <= area.height ? { columns, width, picture } : null;
+}
+
+/**
+ * A step with its callouts beside its picture, one above the other, if they
+ * fit the page: each callout's steps as few to a row as let them fit its
+ * height (so they take the least of its width).
+ */
+function besideCallouts(step: LaidOut, picture: Extent, area: Extent): Arranged | null {
+  const callouts = step.callouts ?? [];
+  const most = Math.max(...callouts.map((c) => c.steps.length));
+  for (let across = 1; across <= most; across++) {
+    const boxes = callouts.map((c) => calloutBox(c, across));
+    const side = {
+      width: Math.max(...boxes.map((b) => b.width)),
+      height: boxes.reduce((h, b, i) => h + (i ? LAYOUT.callout.gap : 0) + b.height, 0),
+    };
+    const width = Math.max(LAYOUT.minWidth, picture.width + LAYOUT.gap + side.width);
+    if (width > area.width) return null;
+    const height = stepTopHeight(step, width) + LAYOUT.pictureGap + Math.max(picture.height, side.height) + 0.5;
+    if (height <= area.height) return { columns: 1, width, picture, calloutColumns: callouts.map((c) => Math.min(across, c.steps.length)) };
+  }
+  return null;
 }
 
 /** The largest scale, up to `most`, the steps fit one page at (0 if none). */

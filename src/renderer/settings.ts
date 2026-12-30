@@ -97,6 +97,7 @@ export interface Settings {
     fade: boolean;
     cover: boolean;
     partsList: boolean;
+    callouts: boolean;
   };
   /** The version whose release notes the Start page was told not to show ("" for none): a new version's show again. */
   releaseNotesHidden: string;
@@ -145,7 +146,7 @@ export const DEFAULTS: Readonly<Settings> = {
   partsCategory: "Brick",
   partsView: "grid",
   imageTransparent: false,
-  instructions: { format: "pdf", size: "A4", landscape: true, fade: true, cover: true, partsList: true },
+  instructions: { format: "pdf", size: "A4", landscape: true, fade: true, cover: true, partsList: true, callouts: true },
   releaseNotesHidden: "",
   calibration: { asked: false, gpu: "", at: "" },
 };
@@ -228,6 +229,7 @@ const CHECKS: { [K in Key]: Settings[K] extends object ? Record<keyof Settings[K
     fade: isBool,
     cover: isBool,
     partsList: isBool,
+    callouts: isBool,
   },
   releaseNotesHidden: (v) => typeof v === "string",
   calibration: { asked: isBool, gpu: (v) => typeof v === "string", at: (v) => typeof v === "string" },

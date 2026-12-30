@@ -176,6 +176,9 @@ Steps split your model up like an instruction book, so someone else can build it
 - Use the arrows or the slider in the bar under the view to go through the steps. The **[** and **]** keys do the same.
 - **All** shows the whole model again.
 - **+** adds a new step. New parts go into the step you are looking at.
+- **Step view:** the Properties panel says how the step you are looking at is shown in the [instructions](#building-instructions). Turn the view to show the step the way you like, then press **Use This View**. You can still move the view around after: the step keeps its view. **Look From It** turns the view back to it.
+
+<img src="images/manual/step-view.png" alt="Step 21's view in the Properties panel: turned, with X, Y and Z angles, and the Use This View and Look From It buttons" width="300">
 
 ## Minifigures and moving parts
 
@@ -236,22 +239,27 @@ The **Parts List** tab counts every part in your model, with its colour. Click a
 
 ## Building instructions
 
-<img src="images/manual/export-instructions.png" alt="The Export Instructions box: format, page and style" width="440">
+<img src="images/manual/export-instructions.png" alt="The Export Instructions box: the choices on the left, and a preview of the pages on the right" width="700">
 
 **File › Export Instructions…** makes building instructions, like the booklet in a LEGO set. Each step gets a picture, with the parts it needs in a box above it. The model is drawn from the way the 3D view looks at it, so turn the view first to pick the best side.
+
+The right side of the box shows the pages before you save them. Scroll it to look through them. When you change a choice, the pages are drawn again.
 
 - **Format:** a **PDF** to print, or an **HTML** page to open in a web browser.
 - **Page:** the paper size, and which way round it goes.
 - **Fade the parts of earlier steps** makes the new parts stand out.
 - **A cover** shows the whole model on the first page, and **the parts list** counts every part on the last.
+- **Small submodels in boxes on the page** builds a small submodel (up to 3 steps) in a yellow box beside the step that uses it.
 
 BrickEd makes each picture as big as it can. A big model gets a page for each step. A small one shares a page between a few steps. Each picture zooms in on what is built so far, so early steps aren't tiny.
 
 Click **Export…** to choose where to save it. Drawing every step takes a few seconds: click **Stop** to give up.
 
-<img src="images/manual/instructions-page.jpg" alt="A page of instructions: the step number, the parts it needs, and the picture" width="600">
+<img src="images/manual/instructions-page.jpg" alt="A page of instructions: the step's picture, with the jetty built in a yellow box beside it" width="600">
 
-A submodel is built first, where it is first used, under a blue heading such as **Build the cottage**. If it is used more than once, the heading says how many to build.
+A bigger submodel is built first, where it is first used, under a blue heading such as **Build the cottage**. If it is used more than once, the heading (or the box) says how many to build.
+
+To show a step from another side, give it a [step view](#building-steps). It is kept in the file as a **ROTSTEP** line, such as `0 ROTSTEP 0 180 0` to see the back. Following steps are seen that way too, until a step that is **Not turned**. A turned step has a blue ↻ by its number.
 
 ## How it looks
 

@@ -36,6 +36,7 @@ import { EDITOR_SUN, REALISTIC_LOOK, REALISTIC_SUN } from "./StudioEnvironment";
 import { SkyOcclusion } from "./SkyOcclusion";
 import { renderHub } from "./RenderHub";
 import { finishOf, resolveColor } from "@core/ldraw/colors";
+import { absoluteTurn, type StepTurn } from "@core/document/rotstep";
 import { depthLevels, type Bounds } from "./depthLevels";
 import { BrickVolume } from "./volume/BrickVolume";
 import { voxelizePart, type PartGrid } from "./volume/partGrid";
@@ -984,19 +985,20 @@ export class Viewer {
    * view, in LDraw units, with the margin renderFramed leaves: the shape
    * of their picture.
    */
-  framedExtent(points: readonly Vector3[]): { width: number; height: number } {
+  framedExtent(points: readonly Vector3[], turn: StepTurn | null = null): { width: number; height: number } {
     const v = this.active;
     if (!v || !points.length) return { width: 0, height: 0 };
-    const { x, y } = this.across(v, points);
+    const { x, y } = this.across(this.framedAxes(v, turn), this.worldPoints(points));
     return { width: (x.max - x.min) * FRAME_MARGIN, height: (y.max - y.min) * FRAME_MARGIN };
   }
 
   /**
    * A picture `width` x `height` of `points` (LDraw space, see cornersOf),
-   * as the active view looks at them but framed to fill the picture, on
+   * as the active view looks at them (or, with `turn`, at the model turned
+   * so: see core/document/rotstep.ts) but framed to fill the picture, on
    * white: for building instructions. The view's own camera doesn't move.
    */
-  async renderFramed(points: readonly Vector3[], width: number, height: number): Promise<HTMLCanvasElement> {
+  async renderFramed(points: readonly Vector3[], width: number, height: number, turn: StepTurn | null = null): Promise<HTMLCanvasElement> {
     const v = this.active;
     if (!v) throw new Error("No view to draw.");
     const max = this.maxImageSize;
@@ -1008,12 +1010,24 @@ export class Viewer {
       const b = this.modelBounds();
       world = b.isEmpty() ? [new Vector3()] : [b.min, b.max];
     }
-    const cam = this.framedCamera(v, world, width / height);
+    const cam = this.framedCamera(v, world, width / height, this.framedAxes(v, turn));
     const out = document.createElement("canvas");
     out.width = width;
     out.height = height;
-    // On white, as a printed page is.
-    this.drawImageInto(out.getContext("2d")!, cam, width, height, new Color(1, 1, 1));
+    // A turned model is shown without the ground (and its shadow), which would be seen from the side or below.
+    const ground = this.ground.visible;
+    const baseplate = this.baseplate;
+    if (turn) {
+      this.ground.visible = false;
+      this.baseplate = false;
+    }
+    try {
+      // On white, as a printed page is.
+      this.drawImageInto(out.getContext("2d")!, cam, width, height, new Color(1, 1, 1));
+    } finally {
+      this.ground.visible = ground;
+      this.baseplate = baseplate;
+    }
     return out;
   }
 
@@ -1023,10 +1037,46 @@ export class Viewer {
     return points.map((p) => p.clone().applyMatrix4(m));
   }
 
-  /** The view's axes (right, up, and towards the camera), and where `points` (LDraw space) span along them. */
-  private across(v: ModelView, points: readonly Vector3[], world: readonly Vector3[] = this.worldPoints(points)) {
-    const back = v.direction().normalize();
-    const right = new Vector3().crossVectors(v.camera.up, back).normalize();
+  /**
+   * Which way a framed picture looks (world space): `back` towards the
+   * camera, and `up`. As view `v` does; with a turn, as it (or, absolute,
+   * the front view) would at the model turned by it, which is the camera
+   * turned the other way about the model.
+   */
+  private framedAxes(v: ModelView, turn: StepTurn | null): { back: Vector3; up: Vector3 } {
+    return this.turnedAxes({ back: v.direction(), up: v.camera.up.clone() }, turn);
+  }
+
+  /**
+   * Which way the model is seen (world space: `back` towards the camera,
+   * and `up`) turned by `turn`, from `base` (world space), or, absolute, from
+   * the front.
+   */
+  private turnedAxes(base: { back: Vector3; up: Vector3 }, turn: StepTurn | null): { back: Vector3; up: Vector3 } {
+    this.modelRoot.updateMatrixWorld(true);
+    const toWorld = new Matrix3().setFromMatrix4(this.modelRoot.matrixWorld);
+    const toModel = toWorld.clone().invert();
+    // LDraw's front view: from -Z, with -Y up.
+    const back = turn?.absolute ? new Vector3(0, 0, -1) : base.back.clone().applyMatrix3(toModel);
+    const up = turn?.absolute ? new Vector3(0, -1, 0) : base.up.clone().applyMatrix3(toModel);
+    if (turn) {
+      const undo = new Matrix3()
+        .set(...(turn.matrix as [number, number, number, number, number, number, number, number, number]))
+        .transpose();
+      back.applyMatrix3(undo);
+      up.applyMatrix3(undo);
+    }
+    return { back: back.applyMatrix3(toWorld).normalize(), up: up.applyMatrix3(toWorld).normalize() };
+  }
+
+  /** The axes of a picture looking along `axes` (right, up, and towards the camera), and where `world` (world space) spans along them. */
+  private across(axes: { back: Vector3; up: Vector3 }, world: readonly Vector3[]) {
+    const back = axes.back.clone();
+    let right = new Vector3().crossVectors(axes.up, back);
+    // Looking straight along `up`: any right will do.
+    if (right.lengthSq() < 1e-8)
+      right = new Vector3().crossVectors(Math.abs(back.x) < 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0), back);
+    right.normalize();
     const up = new Vector3().crossVectors(back, right);
     const span = () => ({ min: Infinity, max: -Infinity });
     const x = span(),
@@ -1043,7 +1093,7 @@ export class Viewer {
       z.min = Math.min(z.min, c);
       z.max = Math.max(z.max, c);
     }
-    return { right, up, back, x, y, z, world };
+    return { right, up, back, x, y, z };
   }
 
   /**
@@ -1051,8 +1101,13 @@ export class Viewer {
    * it can be with every point in a picture of shape `aspect`, and the
    * margin around them.
    */
-  private framedCamera(v: ModelView, world: readonly Vector3[], aspect: number): PerspectiveCamera | OrthographicCamera {
-    const { right, up, back, x, y, z } = this.across(v, [], world);
+  private framedCamera(
+    v: ModelView,
+    world: readonly Vector3[],
+    aspect: number,
+    axes: { back: Vector3; up: Vector3 },
+  ): PerspectiveCamera | OrthographicCamera {
+    const { right, up, back, x, y, z } = this.across(axes, world);
     const depth = Math.max(z.max - z.min, 1);
     if (v.orthographic) {
       const o = v.orthographicCamera.clone();
@@ -2433,6 +2488,35 @@ export class Viewer {
     this.applyGround();
     this.placeSun();
     this.resetHistory();
+    this.invalidate();
+  }
+
+  /**
+   * The turn (an ABS ROTSTEP's matrix, LDraw space: see core/document/rotstep.ts)
+   * that shows the model as the active view sees it now; null before there is one.
+   */
+  activeViewTurn(): number[] | null {
+    const v = this.active;
+    if (!v) return null;
+    this.modelRoot.updateMatrixWorld(true);
+    const toModel = new Matrix3().setFromMatrix4(this.modelRoot.matrixWorld).invert();
+    const back = v.direction().applyMatrix3(toModel);
+    // The way up on the screen (the camera's own, whatever its up says).
+    const up = new Vector3(0, 1, 0).applyQuaternion(v.camera.quaternion).applyMatrix3(toModel);
+    return absoluteTurn(back.toArray(), up.toArray());
+  }
+
+  /**
+   * Turns the active view (smoothly, about its orbit centre, keeping its
+   * distance) to see the model as a step turned by `turn` is seen: turned
+   * from the default view (as the Default button shows it), or, absolute,
+   * from the front; with no turn, the default view.
+   */
+  lookFromTurn(turn: StepTurn | null) {
+    const v = this.active;
+    if (!v) return;
+    const { back, up } = this.turnedAxes({ back: START_DIRECTIONS.default.clone(), up: new Vector3(0, 1, 0) }, turn);
+    v.turnTo(back, up);
     this.invalidate();
   }
 
