@@ -9,6 +9,8 @@ import { computed, nextTick, ref, watch } from "vue";
 import { host } from "../host";
 import { useLibraryStore } from "../stores/library";
 import RenderSettings from "./RenderSettings.vue";
+import LibraryDownloader from "./LibraryDownloader.vue";
+import { LIBRARY_ZIPS } from "@shared/ldrawDownloads";
 
 /**
  * Settings: the renderer and its parameters (applied as you change them,
@@ -127,6 +129,11 @@ async function browseRebrickable() {
   }
 }
 
+/** When a zip was saved, and how big it is: "30 December 2026 · 139 MB". */
+const zipSays = (z: { size: number; modified: number }) =>
+  `${new Date(z.modified).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })} · ${Math.round(z.size / 1e6)} MB`;
+const openSetup = () => window.dispatchEvent(new CustomEvent("bricked:library-setup"));
+
 function useDefault() {
   if (!status.value) return;
   path.value = status.value.defaultPath;
@@ -172,7 +179,10 @@ function useDefault() {
           · {{ partCount.toLocaleString() }} parts · {{ library.colors.length }} colours · {{ library.examples.length }} example models
         </span>
       </div>
-      <p v-else class="error">No usable library. Choose its folder below.</p>
+      <p v-else class="error">
+        No usable library. Choose its folder below, or
+        <button class="link" data-testid="settings-setup" @click="openSetup">set one up</button> (BrickEd can download it).
+      </p>
       <p v-if="status?.override" class="note">
         LDRAW_LIBRARY is set to <code>{{ status.override }}</code>. It is used instead of the folder saved here until it is unset.
       </p>
@@ -203,6 +213,30 @@ function useDefault() {
         </template>
         Saved in <code>{{ status?.settingsFile }}</code>. The open model stays open and is redrawn from the new library.
       </p>
+
+      <template v-if="status?.path">
+        <h3 id="library-updates">Updates</h3>
+        <template v-if="status.zips.length">
+          <ul class="zips" aria-labelledby="library-updates" data-testid="library-zips">
+            <li v-for="z in status.zips" :key="z.id">
+              <code>{{ z.file }}</code> <span class="muted">{{ zipSays(z) }}</span>
+            </li>
+          </ul>
+          <p class="intro">
+            Downloads the latest zips from library.ldraw.org into this folder. One that has changed replaces the one here, which is kept in
+            <code>backups/</code>; one that hasn't is left as it is. Or download them yourself from the
+            <template v-for="(z, i) in LIBRARY_ZIPS" :key="z.id"
+              >{{ i ? " and " : "" }}<a :href="z.page" target="_blank" rel="noopener">{{ z.pageName }}</a></template
+            >
+            pages.
+          </p>
+          <LibraryDownloader :path="status.path" :disabled="busy" />
+        </template>
+        <p v-else class="note" data-testid="library-unzipped">
+          This library is unzipped, so BrickEd can't update it: update it as you installed it, or
+          <button class="link" @click="openSetup">download a new one</button> into another folder.
+        </p>
+      </template>
 
       <h3 id="rebrickable-title">Rebrickable data</h3>
       <p class="intro">
@@ -303,6 +337,14 @@ h2 {
 code {
   word-break: break-all;
   font-size: 12px;
+}
+.zips {
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+.muted {
+  color: var(--muted);
 }
 .choose {
   display: flex;

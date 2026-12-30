@@ -450,7 +450,17 @@ BrickLink Studio's `.io` files open with **File › Open**, and **File › Expor
 **Settings** (⌘, or the ⚙ button) has two tabs:
 
 - **Rendering:** the renderer and all its settings, each with a description. The **Render** panel has the same controls in compact form, with **Reset to defaults**.
-- **Library:** the LDraw library folder and Rebrickable's data (see the [README](README.md#the-ldraw-library)).
+- **Library:** the LDraw library folder, its updates, and Rebrickable's data (see the [README](README.md#the-ldraw-library)). **Download the Latest** downloads LDraw's zips again into the library's folder (official, unofficial or both); a zip that has changed replaces the one there, which is moved into `backups/<date and time>/`, and one that hasn't is left alone. It is there for a library of zips: an unzipped one is updated as it was installed.
+
+### Setting up the library
+
+When there is no usable library (the first time BrickEd is used), **Set up the LDraw parts library** opens, with three ways to set one up:
+
+- **Download it for me:** downloads `complete.zip` and (unless unticked) `ldrawunf.zip` from library.ldraw.org into a folder (the default library folder to start with), shows each one's progress, and uses the folder once they are in. **Stop** stops it, leaving nothing half-downloaded.
+- **I have it already:** a folder holding the zips, or an unzipped library, checked as Settings checks it.
+- **I'll download it myself:** links to the LDraw Parts Updates and Parts Tracker pages, and to the zips, to download in the browser; then choose the folder.
+
+**Set Up Later** (or Esc) closes it; the Parts panel's **Set Up the Library…** and Settings › Library open it again. A download goes on in the background if it is closed, and shows again when it is opened.
 
 Settings apply as you change them and are kept for next time.
 

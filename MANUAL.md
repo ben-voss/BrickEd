@@ -35,6 +35,18 @@ This manual shows you how. The pictures use **Lighthouse Point**, the example mo
 
 ## Getting started
 
+BrickEd builds with the **LDraw parts library**: free files of LEGO parts, made by LDraw's volunteers. The first time you use BrickEd, it asks how to get them.
+
+<img src="images/manual/library-setup.png" alt="Set up the LDraw parts library: Download it for me, I have it already, or I'll download it myself" width="500">
+
+- **Download it for me:** press **Download**, and BrickEd fetches the library from library.ldraw.org. It is about 210 MB, so it can take a few minutes.
+- **I have it already:** choose the folder it is in.
+- **I'll download it myself:** links to LDraw's pages, where you download two zip files in your browser. Put them in one folder (don't unzip them), then choose that folder.
+
+New parts come out often. To get them, open **Settings › Library** and press **Download the Latest**. Your old files are kept in a `backups` folder.
+
+<img src="images/manual/library-updates.png" alt="Settings › Library: the library's zips, with Download the Latest" width="500">
+
 When BrickEd opens, you see the **Start page**.
 
 ![The Start page, with New Model, Open and the models opened lately](images/manual/start-page.png)

@@ -2,6 +2,7 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
+import type { LibraryZipFile } from "./ldrawDownloads";
 import type { PanelCommand } from "./panels";
 import type { RebrickableStatus } from "./rebrickable";
 import type { RecentFile } from "./recent";
@@ -186,6 +187,8 @@ export interface LibraryStatus {
   generation: number;
   /** Where the choice is saved. */
   settingsFile: string;
+  /** LDraw's zips in the folder in use (none for an unzipped library). */
+  zips: LibraryZipFile[];
 }
 
 export const IPC = {

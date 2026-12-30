@@ -55,10 +55,12 @@ const RESOURCES = app.isPackaged ? process.resourcesPath : path.join(app.getAppP
 /**
  * LDRAW_LIBRARY, then the folder saved in settings, then a default: the project's `library/` folder in development,
  * `library/` in the app's data folder once packaged (no library is shipped). With none of them usable the app still
- * starts, and the window opens Settings to choose one (as do the dev servers' pages).
+ * starts, and the window offers to set one up (as do the dev servers' pages): to download LDraw's zips into the default
+ * folder, say. BRICKED_DEFAULT_LIBRARY names another default (tests use it, to start with none).
  */
 const library = new LibraryHost(
-  app.isPackaged ? path.join(app.getPath("userData"), "library") : path.join(app.getAppPath(), "library"),
+  process.env.BRICKED_DEFAULT_LIBRARY ||
+    (app.isPackaged ? path.join(app.getPath("userData"), "library") : path.join(app.getAppPath(), "library")),
   [],
   path.join(RESOURCES, "rebrickable/all_downloads.zip"),
 );

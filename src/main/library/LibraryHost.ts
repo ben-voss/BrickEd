@@ -5,6 +5,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { LibraryStatus } from "@shared/ipc";
+import { LIBRARY_ZIPS, type LibraryZipFile, type LibraryZipId } from "../../shared/ldrawDownloads";
+import { LibraryDownloads } from "./LibraryDownloads";
 import { loadSettings, saveSettings, settingsFile } from "../settings";
 import { LibraryService, ZIP_OFFICIAL, type LibraryResponse } from "./LibraryService";
 import { RebrickableHost } from "../rebrickable/RebrickableHost";
@@ -30,6 +32,8 @@ export class LibraryHost {
 
   /** Rebrickable's data (which colours each part was made in): under /api/rebrickable. */
   readonly rebrickable: RebrickableHost;
+  /** Downloads of LDraw's zips: under /api/library/download. */
+  readonly downloads = new LibraryDownloads();
 
   /** `rebrickableFile`: the Rebrickable data shipped with BrickEd (resources/rebrickable/all_downloads.zip). */
   constructor(
@@ -55,7 +59,29 @@ export class LibraryHost {
       override: process.env.LDRAW_LIBRARY || null,
       generation: this.generation,
       settingsFile: settingsFile(),
+      zips: this.service ? zipsIn(this.service.libraryDir) : [],
     };
+  }
+
+  /**
+   * Downloads LDraw's zips into `dir`, then uses it as the library (read
+   * again, if it is the one in use and a zip changed). Returns an error
+   * message, or null when it has started.
+   */
+  download(dir: string, ids: LibraryZipId[]): string | null {
+    const resolved = dir.trim() ? path.resolve(dir.trim().replace(/^~(?=$|\/)/, process.env.HOME ?? "~")) : "";
+    if (resolved && fs.existsSync(resolved) && !fs.statSync(resolved).isDirectory()) return `${resolved} isn't a folder.`;
+    return this.downloads.start(resolved, ids, (changed) => {
+      const inUse = this.service?.libraryDir === resolved;
+      if (inUse && !changed) return null;
+      if (inUse) {
+        this.service = new LibraryService(resolved, this.extraModelDirs);
+        this.generation++;
+        this.onChange(this.status());
+        return null;
+      }
+      return this.setLibrary(resolved);
+    });
   }
 
   /** Checks and switches to `dir`, and saves it as the library to use. Returns an error message, or null. */
@@ -86,6 +112,24 @@ export class LibraryHost {
 
   /** Handles a request under /api/. Null: not a library route. */
   async handle(route: string, search: URLSearchParams, method: string, body: () => Promise<string>): Promise<LibraryResponse | null> {
+    if (route === "library/download") {
+      if (method === "POST") {
+        let request: { path?: unknown; zips?: unknown };
+        try {
+          request = JSON.parse(await body()) as typeof request;
+        } catch {
+          return json(400, { error: "Expected JSON: { path, zips }" });
+        }
+        const ids = Array.isArray(request.zips) ? request.zips.filter((z): z is LibraryZipId => z === "official" || z === "unofficial") : [];
+        const error = this.download(String(request.path ?? ""), ids);
+        return error ? json(409, { error }) : json(200, this.downloads.status());
+      }
+      return json(200, this.downloads.status());
+    }
+    if (route === "library/download/stop") {
+      this.downloads.stop();
+      return json(200, this.downloads.status());
+    }
     if (route === "library") {
       if (method === "POST") {
         let dir = "";
@@ -100,7 +144,7 @@ export class LibraryHost {
       return json(200, this.status());
     }
     if (route === "rebrickable" || route.startsWith("rebrickable/")) return this.rebrickable.handle(route, method, body);
-    if (!this.service) return { status: 503, contentType: "text/plain", body: "No LDraw library: choose one in Settings." };
+    if (!this.service) return { status: 503, contentType: "text/plain", body: "No LDraw library: set one up in Settings › Library." };
     return this.service.handle(route, search, method, body);
   }
 
@@ -108,6 +152,17 @@ export class LibraryHost {
     const candidates = [process.env.LDRAW_LIBRARY, loadSettings().libraryPath, this.defaultDir];
     return candidates.find((p): p is string => !!p && LibraryService.isLibrary(p)) ?? null;
   }
+}
+
+/** LDraw's zips in a folder, as they are there. */
+function zipsIn(dir: string): LibraryZipFile[] {
+  const names = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  return LIBRARY_ZIPS.flatMap((z) => {
+    const name = names.find((n) => n.toLowerCase() === z.file);
+    if (!name) return [];
+    const stat = fs.statSync(path.join(dir, name));
+    return [{ id: z.id, file: name, size: stat.size, modified: stat.mtimeMs }];
+  });
 }
 
 const json = (status: number, value: unknown): LibraryResponse => ({

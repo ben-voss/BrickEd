@@ -15,6 +15,7 @@ import {
 } from "@shared/ipc";
 import { baseName, fillName } from "@shared/exportName";
 import type { PartColourData, RebrickableStatus } from "@shared/rebrickable";
+import type { LibraryDownload, LibraryZipId } from "@shared/ldrawDownloads";
 import { findViewState, putViewState, type ViewState, type ViewStateEntry } from "@shared/viewState";
 import { addRecent, recentKey, setThumbnail, validRecent, validThumbnail, type RecentFile } from "@shared/recent";
 
@@ -118,6 +119,31 @@ export async function setLibrary(path: string): Promise<LibraryStatus> {
   const body = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
   if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
   return body;
+}
+
+/** The library download under way, or the last one (both shells download in the server: see main/library/LibraryDownloads.ts). */
+export async function libraryDownload(): Promise<LibraryDownload> {
+  const r = await fetch(`${LIBRARY_BASE}library/download`);
+  if (!r.ok) throw new Error(`Couldn't read the download (${r.status})`);
+  return r.json();
+}
+
+/** Starts downloading LDraw's zips into `path`, to use as the library once done. Throws with the reason when it can't start. */
+export async function startLibraryDownload(path: string, zips: LibraryZipId[]): Promise<LibraryDownload> {
+  const r = await fetch(`${LIBRARY_BASE}library/download`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path, zips }),
+  });
+  const body = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+  if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
+  return body;
+}
+
+/** Stops the library download under way. */
+export async function stopLibraryDownload(): Promise<LibraryDownload> {
+  const r = await fetch(`${LIBRARY_BASE}library/download/stop`, { method: "POST" });
+  return r.json();
 }
 
 /** Which of these files (normalised names) the library has: for Studio imports, whose subpart copies are only used where it hasn't. */

@@ -136,6 +136,25 @@ test("start page", async ({ page }) => {
   await save(page, "start-page");
 });
 
+test("library setup", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("start-page").waitFor();
+  // As the first time BrickEd is used, with no library (here, one is in use: only the dialog is shown).
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("bricked:library-setup")));
+  const setup = page.locator("dialog[open][data-testid=library-setup]");
+  // The packaged app's default folder, on a Mac (not this computer's).
+  await setup.getByLabel("Download folder").fill("~/Library/Application Support/bricked/library");
+  await save(page, "library-setup", setup);
+  await page.keyboard.press("Escape");
+  // Settings > Library's updates (not its folder, which is this computer's).
+  await command(page, "settings");
+  const dialog = page.locator("dialog.settings[open]");
+  await dialog.getByRole("tab", { name: "Library" }).click();
+  const zips = dialog.getByTestId("library-zips");
+  await zips.waitFor();
+  await save(page, "library-updates", dialog.locator("#library-updates"), dialog.getByTestId("library-downloader"));
+});
+
 test("window", async ({ page }) => {
   await lighthouse(page);
   await zoom(page, 0.8);

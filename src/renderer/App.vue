@@ -14,6 +14,7 @@ import ExportImageDialog from "./components/ExportImageDialog.vue";
 import ExportInstructionsDialog from "./components/ExportInstructionsDialog.vue";
 import SubstitutesDialog from "./components/SubstitutesDialog.vue";
 import CalibrationDialog from "./components/CalibrationDialog.vue";
+import LibrarySetupDialog from "./components/LibrarySetupDialog.vue";
 import ContextMenu from "./components/ContextMenu.vue";
 import DocumentsPanel from "./panels/DocumentsPanel.vue";
 import ModelTreePanel from "./panels/ModelTreePanel.vue";
@@ -65,6 +66,17 @@ const exportImageOpen = ref(false);
 const openExportImage = () => {
   if (store.editor) exportImageOpen.value = true;
 };
+/** Setting up the library: the first time (when there is none), the Parts panel, or Settings. */
+const setupOpen = ref(false);
+const openSetup = () => {
+  settingsOpen.value = false;
+  setupOpen.value = true;
+};
+function closeSetup() {
+  setupOpen.value = false;
+  // Set up now: the first-time offer of render settings follows.
+  if (useLibraryStore().status?.path) offerCalibration();
+}
 const settingsTab = ref<SettingsTab>("rendering");
 /** Opens Settings (menu, toolbar, or the parts panel when there is no library); detail names the tab. */
 function openSettings(e: Event) {
@@ -197,6 +209,7 @@ onMounted(async () => {
   window.addEventListener("bricked:reset-layout", resetLayout);
   window.addEventListener("bricked:toggle-panel", onTogglePanel);
   window.addEventListener("bricked:settings", openSettings);
+  window.addEventListener("bricked:library-setup", openSetup);
   window.addEventListener("bricked:help", openHelp);
   window.addEventListener("bricked:export-image", openExportImage);
   window.addEventListener("bricked:export-instructions", openExportInstructions);
@@ -208,10 +221,10 @@ onMounted(async () => {
   window.addEventListener("pointerdown", onAltPointer, true);
   window.addEventListener("wheel", onAltPointer, { capture: true, passive: true });
   for (const t of MOUSE_NAV_EVENTS) window.addEventListener(t, onNavButton, true);
-  // No usable library: say so, and ask for one.
+  // No usable library (the first time BrickEd is used): set one up.
   const library = useLibraryStore();
   void library.load().then(() => {
-    if (library.status && !library.status.path) window.dispatchEvent(new CustomEvent("bricked:settings", { detail: "library" }));
+    if (library.status && !library.status.path) openSetup();
     else offerCalibration();
   });
   // Start with an example (?model=part-of-its-name, handy for tests), else the Start page.
@@ -227,6 +240,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("bricked:reset-layout", resetLayout);
   window.removeEventListener("bricked:toggle-panel", onTogglePanel);
   window.removeEventListener("bricked:settings", openSettings);
+  window.removeEventListener("bricked:library-setup", openSetup);
   window.removeEventListener("bricked:help", openHelp);
   window.removeEventListener("bricked:export-image", openExportImage);
   window.removeEventListener("bricked:export-instructions", openExportInstructions);
@@ -250,6 +264,7 @@ onBeforeUnmount(() => {
     <ExportInstructionsDialog :open="exportInstructionsOpen" @close="exportInstructionsOpen = false" />
     <SubstitutesDialog />
     <CalibrationDialog />
+    <LibrarySetupDialog :open="setupOpen" @close="closeSetup" />
     <ContextMenu />
     <div class="dock">
       <DockviewVue style="height: 100%" :theme="themeDark" @ready="onReady">

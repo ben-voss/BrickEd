@@ -12,6 +12,13 @@ and [links](https://example.com) in them.
 
 ## Unreleased
 
+### Setting up the library
+
+- The first time BrickEd is used, it offers to download the LDraw library from library.ldraw.org (official and
+  unofficial parts), to use a folder you have, or to link to LDraw's pages to download it yourself.
+- **Settings › Library › Download the Latest** updates the library's zips. A zip that has changed replaces the old one,
+  which is kept in `backups/`.
+
 ### Building instructions
 
 - **File › Export Instructions…** makes building instructions from the model's steps, as a PDF or a single HTML

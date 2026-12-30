@@ -58,7 +58,7 @@ The **Release** workflow (`.github/workflows/release.yml`) makes release builds 
 
 Packaged builds leave **View > Reload** and **Toggle Developer Tools** out of the menu, as reloading would throw away the open documents without asking. Start the app with `BRICKED_DEVTOOLS=1` to get them back, to look into a problem.
 
-The packages carry no LDraw library: on first launch BrickEd asks for the folder holding `complete.zip`. They include Rebrickable's data when `resources/rebrickable/all_downloads.zip` is there as they're built. The Release workflow downloads Rebrickable's tables and zips them as that file before it builds, so releases carry data as fresh as the release. Packages built from a clone without the file, and the Package workflow's, go without it.
+The packages carry no LDraw library: on first launch BrickEd offers to download it, or asks for the folder holding `complete.zip` (see [The LDraw library](#the-ldraw-library)). They include Rebrickable's data when `resources/rebrickable/all_downloads.zip` is there as they're built. The Release workflow downloads Rebrickable's tables and zips them as that file before it builds, so releases carry data as fresh as the release. Packages built from a clone without the file, and the Package workflow's, go without it.
 
 ### Updates
 
@@ -78,7 +78,9 @@ The library is a folder holding LDraw's two downloads, as they are. There's no n
 - [`complete.zip`](https://library.ldraw.org/library/updates/complete.zip), the official parts, primitives and `LDConfig.ldr`;
 - [`ldrawunf.zip`](https://library.ldraw.org/library/unofficial/ldrawunf.zip), the unofficial parts (optional).
 
-Parts are read straight out of the zips, as a model needs them. Official parts come before unofficial ones of the same name. To update the library, download the zips again over the old ones.
+Parts are read straight out of the zips, as a model needs them. Official parts come before unofficial ones of the same name.
+
+With no usable library, BrickEd offers to set one up (`LibrarySetupDialog.vue`): it can download the zips itself, take a folder, or link to LDraw's pages to download them by hand. **Settings › Library › Download the Latest** updates a library of zips. Both download in the main process, or the dev server (`src/main/library/LibraryDownloads.ts`, under `/api/library/download`), so a download goes on while its dialog is closed. Each zip is downloaded beside the one there as `<name>.download`, checked to be LDraw's (parts in it, and `LDConfig.ldr` in `complete.zip`), and compared with the old one: the same, it is dropped; different, the old one is moved into `backups/<date and time>/`, never overwritten. The server's ETag and Last-Modified are kept in `downloads.json`, so the next update asks for a zip only if it has changed. Then the folder is used, read again if it was in use. `BRICKED_LDRAW_DOWNLOADS` downloads from another server (a URL the zips' names are added to), and `BRICKED_DEFAULT_LIBRARY` names another default folder: the tests use both.
 
 An unzipped library works too: a folder holding `LDConfig.ldr`, and `parts/` and `p/` (or `official/` and `unofficial/`), as other LDraw programs install it. When a folder has `complete.zip`, the zips are used and any unzipped folders beside them are ignored. Either kind of folder can also hold `models/` (example models) and `part-index.json` (see below).
 

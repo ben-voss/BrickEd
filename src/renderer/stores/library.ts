@@ -91,7 +91,7 @@ export const useLibraryStore = defineStore("library", () => {
         index.value = {};
         colors.value = [];
         examples.value = [];
-        error.value = "No LDraw library: choose one in Settings.";
+        error.value = "No LDraw library: set one up in Settings › Library.";
         loaded.value = true;
         return;
       }
@@ -206,6 +206,11 @@ export const useLibraryStore = defineStore("library", () => {
     await reload(await setLibrary(path));
   }
 
+  /** Reads which library is in use again, and reloads if it changed (after a download, say). */
+  async function refresh() {
+    await reload(await libraryStatus());
+  }
+
   host.onLibraryChanged((s) => void reload(s));
 
   // ---- Rebrickable's data ----
@@ -286,6 +291,7 @@ export const useLibraryStore = defineStore("library", () => {
     substitutes,
     load,
     reload,
+    refresh,
     change,
     colorOf,
     describe,
