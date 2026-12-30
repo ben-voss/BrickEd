@@ -6,7 +6,16 @@ import { describe, expect, it } from "vitest";
 import { parseDocument } from "../../src/core/document/io";
 import { buildOrder } from "../../src/core/document/buildOrder";
 import { flatten } from "../../src/core/document/flatten";
-import { contentArea, instructionSteps, layoutPages, modelInfo, stepTopHeight } from "../../src/core/document/instructions";
+import {
+  calloutBox,
+  contentArea,
+  instructionSteps,
+  layoutPages,
+  modelInfo,
+  planCallouts,
+  stepTopHeight,
+} from "../../src/core/document/instructions";
+import { rotation, sameTurn, stepTurns } from "../../src/core/document/rotstep";
 import { instructionsHtml, type Book } from "../../src/core/document/instructionsHtml";
 
 const at = (color: number, x: number, file: string) => `1 ${color} ${x} 0 0 1 0 0 0 1 0 0 0 1 ${file}`;
@@ -36,9 +45,10 @@ const TEXT = [
   "",
 ].join("\n");
 
-function steps() {
-  const doc = parseDocument(TEXT, "main.ldr");
-  return { doc, steps: instructionSteps(doc, buildOrder(doc), flatten(doc).placements) };
+function steps(text = TEXT) {
+  const doc = parseDocument(text, "main.ldr");
+  const order = buildOrder(doc);
+  return { doc, order, steps: instructionSteps(doc, order, flatten(doc).placements) };
 }
 
 describe("instructionSteps", () => {
@@ -112,8 +122,8 @@ describe("pages", () => {
     const asked: [string | null, number][] = [];
     const pages = layoutPages(
       [step(1), step(2, "7"), step(3, "7"), step(4)],
-      (model, n) => {
-        asked.push([model, n]);
+      (s, n) => {
+        asked.push([s.model, n]);
         return { width: 100, height: 100 };
       },
       "A4",
@@ -138,6 +148,134 @@ describe("pages", () => {
   });
 });
 
+describe("ROTSTEP", () => {
+  const turns = (...lines: string[]) =>
+    stepTurns(
+      parseDocument([at(1, 0, "3001.dat"), ...lines.flatMap((l) => [l, at(1, 0, "3001.dat")]), "0 STEP", ""].join("\n"), "t.ldr").files[0]
+        .lines,
+    );
+
+  it("turns its step and the ones after it, until another or END", () => {
+    const t = turns("0 ROTSTEP 0 90 0", "0 STEP", "0 ROTSTEP END");
+    expect(t).toHaveLength(4);
+    expect(t[0]?.absolute).toBe(false);
+    expect(sameTurn(t[0], { matrix: rotation(0, 90, 0), absolute: false })).toBe(true);
+    // A plain STEP keeps the turn; END ends it, in its own step.
+    expect(sameTurn(t[1], t[0])).toBe(true);
+    expect(t[2]).toBeNull();
+    expect(t[3]).toBeNull();
+  });
+
+  it("reads ABS, adds ADD to the turn before, and ignores what it can't read", () => {
+    const t = turns("0 ROTSTEP 90 0 0 ABS", "0 ROTSTEP 0 0 90 ADD", "0 ROTSTEP nonsense", "0 ROTSTEP 0 45 0 ADD");
+    expect(t[0]).toEqual({ matrix: rotation(90, 0, 0), absolute: true });
+    expect(t[1]?.absolute).toBe(true);
+    const added = rotation(0, 0, 90);
+    const product = [0, 1, 2].flatMap((i) =>
+      [0, 1, 2].map((j) => [0, 1, 2].reduce((n, k) => n + added[i * 3 + k] * rotation(90, 0, 0)[k * 3 + j], 0)),
+    );
+    expect(sameTurn(t[1], { matrix: product, absolute: true })).toBe(true);
+    expect(sameTurn(t[2], t[1])).toBe(true);
+    // ADD with nothing before is REL.
+    expect(turns("0 ROTSTEP 0 45 0 ADD")[0]).toEqual({ matrix: rotation(0, 45, 0), absolute: false });
+  });
+
+  it("turns as Rx·Ry·Rz", () => {
+    const r = rotation(90, 0, 0);
+    // About X by 90°: y goes to z.
+    expect([r[1], r[4], r[7]].map((v) => Math.round(v))).toEqual([0, 0, 1]);
+    const yz = rotation(0, 90, 90);
+    expect(yz.map((v) => Math.round(v) + 0)).toEqual([0, 0, 1, 1, 0, 0, 0, 1, 0]);
+  });
+
+  it("gives each instruction step its file's turn", () => {
+    // The wall's last step ends with a ROTSTEP.
+    const { steps: s } = steps(TEXT.replace(/0 STEP\n0 NOFILE\n$/, "0 ROTSTEP 0 180 0\n0 NOFILE\n"));
+    expect(s.map((x) => x.turn === null)).toEqual([true, true, false, true]);
+  });
+});
+
+describe("callouts", () => {
+  it("puts small submodels in a callout of the step that places them, and numbers the rest through", () => {
+    const { doc, order, steps: s } = steps();
+    const plan = planCallouts(doc, order, s, true);
+    expect(plan.map((x) => [x.number, x.index, x.callouts.length])).toEqual([
+      [1, 1, 0],
+      [4, 2, 1],
+    ]);
+    const c = plan[1].callouts[0];
+    expect([c.name, c.copies, c.steps.map((x) => [x.number, x.index])]).toEqual([
+      "wall.ldr",
+      2,
+      [
+        [2, 1],
+        [3, 2],
+      ],
+    ]);
+  });
+
+  it("builds them in line without small callouts, unless LPub marks them", () => {
+    const { doc, order, steps: s } = steps();
+    expect(planCallouts(doc, order, s, false).map((x) => x.number)).toEqual([1, 2, 3, 4]);
+    const marked = TEXT.replace(at(16, 0, "wall.ldr"), `0 !LPUB CALLOUT BEGIN\n${at(16, 0, "wall.ldr")}\n0 !LPUB CALLOUT END`);
+    const m = steps(marked);
+    expect(planCallouts(m.doc, m.order, m.steps, false).map((x) => [x.number, x.callouts.length])).toEqual([
+      [1, 0],
+      [4, 1],
+    ]);
+  });
+
+  it("keeps a submodel with more steps in line", () => {
+    const long = TEXT.replace(
+      at(14, 20, "3005.dat"),
+      [at(14, 20, "3005.dat"), "0 STEP", at(14, 40, "3005.dat"), "0 STEP", at(14, 60, "3005.dat")].join("\n"),
+    );
+    const l = steps(long);
+    expect(planCallouts(l.doc, l.order, l.steps, true).every((x) => !x.callouts.length)).toBe(true);
+  });
+
+  it("keeps a submodel that builds a submodel in line, and calls out the one inside", () => {
+    const nested = [
+      "0 FILE main.ldr",
+      at(16, 0, "outer.ldr"),
+      "0 STEP",
+      "0 NOFILE",
+      "0 FILE outer.ldr",
+      at(16, 0, "inner.ldr"),
+      "0 STEP",
+      "0 NOFILE",
+      "0 FILE inner.ldr",
+      at(1, 0, "3001.dat"),
+      "0 STEP",
+      "0 NOFILE",
+      "",
+    ].join("\n");
+    const n = steps(nested);
+    const plan = planCallouts(n.doc, n.order, n.steps, true);
+    expect(plan.map((x) => [x.name, x.callouts.map((c) => c.name)])).toEqual([
+      ["outer.ldr", ["inner.ldr"]],
+      ["main.ldr", []],
+    ]);
+  });
+
+  it("lays a step with callouts out alone, the callouts beside its picture", () => {
+    const callout = { extent: { width: 200, height: 150 }, steps: [{ parts: 2 }, { parts: 2 }, { parts: 2 }], copies: 1 };
+    const s = [
+      { number: 1, model: null, parts: 2, heading: false },
+      { number: 2, model: null, parts: 2, heading: false, callouts: [callout] },
+      { number: 3, model: null, parts: 2, heading: false },
+    ];
+    const pages = layoutPages(s, () => ({ width: 300, height: 200 }), "A4", true);
+    expect(pages.map((p) => p.steps.map((x) => x.number))).toEqual([[1], [2], [3]]);
+    const p = pages[1];
+    expect(p.calloutColumns).toHaveLength(1);
+    const box = calloutBox(callout, p.calloutColumns![0]);
+    const area = contentArea("A4", true);
+    expect(p.picture.width + 6 + box.width).toBeLessThanOrEqual(area.width + 1e-9);
+    expect(stepTopHeight(s[1], p.width) + 2 + Math.max(p.picture.height, box.height)).toBeLessThanOrEqual(area.height);
+  });
+});
+
 describe("instructionsHtml", () => {
   const book = (over: Partial<Book> = {}): Book => ({
     title: "A <Little> House",
@@ -148,8 +286,22 @@ describe("instructionsHtml", () => {
     pages: [
       {
         steps: [
-          { label: "1", heading: null, picture: "data:image/jpeg;base64,BBBB", parts: [{ thumb: "a", count: 2, title: "3001 · Blue" }] },
-          { label: "2", heading: { text: "Build the wall", copies: 2 }, picture: "data:image/jpeg;base64,CCCC", parts: [] },
+          {
+            label: "1",
+            heading: null,
+            picture: "data:image/jpeg;base64,BBBB",
+            parts: [{ thumb: "a", count: 2, title: "3001 · Blue" }],
+            turned: false,
+            callouts: [],
+          },
+          {
+            label: "2",
+            heading: { text: "Build the wall", copies: 2 },
+            picture: "data:image/jpeg;base64,CCCC",
+            parts: [],
+            turned: true,
+            callouts: [],
+          },
         ],
         columns: 2,
         width: 120.5,
@@ -172,6 +324,34 @@ describe("instructionsHtml", () => {
     expect(html).toContain('<span class="number">1</span>');
     expect(html).toContain('style="grid-template-columns:repeat(2,120.5mm)"');
     expect(html.match(/style="width:120.5mm;height:80.25mm"/g)).toHaveLength(2);
+    // The second step is seen from another side.
+    expect(html.match(/<span class="turn"/g)).toHaveLength(1);
+  });
+
+  it("draws a step's callouts beside its picture, their steps in a grid", () => {
+    const callout = {
+      copies: 2,
+      width: 64,
+      picture: { width: 40, height: 30 },
+      steps: [1, 2, 3].map((n) => ({ label: String(n), picture: `data:image/jpeg;base64,C${n}`, parts: [], turned: false })),
+    };
+    const html = instructionsHtml(
+      book({
+        pages: [
+          {
+            steps: [{ label: "5", heading: null, picture: "data:image/jpeg;base64,MAIN", parts: [], turned: false, callouts: [callout] }],
+            columns: 1,
+            width: 250,
+            picture: { width: 100, height: 80 },
+            calloutColumns: [2],
+          },
+        ],
+      }),
+    );
+    expect(html).toContain('<div class="beside"><img class="picture" style="width:100mm;height:80mm"');
+    expect(html).toContain('<div class="callout" style="grid-template-columns:repeat(2,64mm)">');
+    expect(html.match(/style="width:40mm;height:30mm"/g)).toHaveLength(3);
+    expect(html).toContain('<b class="copies">2×</b>');
   });
 
   it("has each thumbnail once, however often it is used", () => {

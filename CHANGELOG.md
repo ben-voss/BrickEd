@@ -20,6 +20,10 @@ and [links](https://example.com) in them.
 - Each picture is as large as its page has room for: a big model gets a page a step, a small one shares, and each page
   is framed on the model as built so far.
 - A4 or Letter, landscape or portrait, with a cover and the parts list at the end.
+- The dialog previews the pages as the choices change, and exports what it shows.
+- Small submodels can be built in callouts, boxes beside the step that places them; LPub's `!LPUB CALLOUT` markers are
+  followed.
+- `ROTSTEP` turns the pictures of its step and the ones after it (REL, ABS, ADD and END), marked with ↻.
 
 ### Manual
 

@@ -53,7 +53,8 @@ test("export instructions as a PDF in Electron", async () => {
 
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("menu", "export-instructions"));
     const dialog = win.getByRole("dialog", { name: "Export Instructions" });
-    await expect(dialog).toContainText("2 steps, laid out to fill the pages");
+    // The preview: a cover, the two steps (small: they share a page), and the parts list.
+    await expect(dialog.getByTestId("instructions-count")).toHaveText("2 steps on 3 pages", { timeout: 60_000 });
     await dialog.getByRole("radio", { name: "PDF" }).click();
     await expect(dialog).not.toContainText("print dialog");
     await dialog.getByRole("button", { name: "Export…" }).click();

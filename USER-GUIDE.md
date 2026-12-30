@@ -424,10 +424,14 @@ Both are the right way up and in metres (1 LDU = 0.4 mm). Edge lines and submode
 
 **File › Export Instructions…** makes building instructions from the model's [steps](#steps), as a PDF or a single HTML page. Each step is a picture with the parts it adds, counted by part and colour, in a box above it.
 
+The dialog previews the pages beside its choices. They are drawn as it opens, and again a moment after a choice changes (the format doesn't change them). **Export…** saves the pages shown, without drawing them again. **Stop** stops the drawing.
+
 - **Pictures** look at each model from the active view's direction, through a long lens (20°), framed to fit the model as built by the last step on their page: the pictures on a page match, and grow as the model does. They are drawn on white in the chosen style, without depth of field, at 200 dpi. Hidden parts are drawn: the instructions are of the whole model.
 - **Layout** is worked out for each model, so pictures are as large as they can be. A model takes the fewest pages that keep it readable (a stud at least 6 mm across, where a page has room for that), its steps shared out evenly, and then each page's pictures grow to fill it (up to a stud 12 mm across). A big model, such as a baseplate scene, gets a page a step; a small submodel shares its pages.
 - **Fade the parts of earlier steps** draws them as the view's fade does.
 - **Submodels** are built where they are first used, under "Build the …" and the number of copies, and each starts a new page. The steps after it show the submodel placed.
+- **Callouts:** with **Small submodels in boxes on the page**, a submodel of up to 3 steps that builds no submodel itself is built in a box (a callout) beside the picture of the step that places it, with the number to build. Its steps are numbered from 1, and the main steps are numbered without it. A step with callouts has a page of its own, and their steps go as few to a row as fit the page. A submodel placed between LPub's `0 !LPUB CALLOUT BEGIN` and `0 !LPUB CALLOUT END` is a callout whatever the choice.
+- **Rotation steps:** a step that ends with `0 ROTSTEP x y z` is shown with the model turned by those degrees (about X, then Y, then Z), and so are the steps after it in its file, until another ROTSTEP or `0 ROTSTEP END`. With `REL` (or nothing) it is turned from the default view (the active view's direction); with `ABS`, from the front view; with `ADD`, from the turn before. A step seen from another side than the one before it has a ↻ by its number, and turned pictures leave the ground out. The 3D views don't turn.
 - **Page:** A4 or Letter, landscape or portrait.
 - **A cover** has the model's title and author (its first comment and `0 Author:`) and a picture of the whole model. **The parts list** at the end is the whole model's.
 

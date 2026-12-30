@@ -292,7 +292,9 @@ test("instructions", async ({ page, context }) => {
   const dialog = page.locator(".instructions");
   await dialog.waitFor();
   await dialog.getByRole("radio", { name: "HTML" }).click();
-  await settle(page, 500);
+  // Once the preview is drawn.
+  await dialog.getByTestId("instructions-count").filter({ hasText: "pages" }).waitFor({ timeout: 60_000 });
+  await settle(page, 800);
   await save(page, "export-instructions", dialog);
   const download = page.waitForEvent("download");
   await dialog.getByRole("button", { name: "Export…" }).click();
@@ -304,8 +306,9 @@ test("instructions", async ({ page, context }) => {
   await book.emulateMedia({ media: "print" });
   await book.waitForTimeout(500);
   await book
-    .locator(".sheet")
-    .nth(7)
+    // A page with a callout: the jetty, built in a box beside the step that places it.
+    .locator(".sheet:has(.callout)")
+    .nth(1)
     .screenshot({ path: `${OUT}/instructions-page.jpg`, type: "jpeg", quality: 85 });
   await book.close();
 });

@@ -20,14 +20,29 @@ export interface BookPart {
   title: string;
 }
 
-export interface BookStep {
+/** A step in a callout. */
+export interface BookCalloutStep {
   /** Its number, as shown. */
   label: string;
-  /** A heading for a submodel's first step ("Build the cottage"), and how many to build; else null. */
-  heading: { text: string; copies: number } | null;
   /** The picture, as a data URL. */
   picture: string;
   parts: BookPart[];
+  /** Whether it is seen from another side than the step before it (a ROTSTEP): marked with a turn arrow. */
+  turned: boolean;
+}
+
+/** A submodel built in a box on its step's page: its steps, each `width` wide with pictures `picture` big (millimetres), and how many to build. */
+export interface BookCallout {
+  copies: number;
+  width: number;
+  picture: { width: number; height: number };
+  steps: BookCalloutStep[];
+}
+
+export interface BookStep extends BookCalloutStep {
+  /** A heading for a submodel's first step ("Build the cottage"), and how many to build; else null. */
+  heading: { text: string; copies: number } | null;
+  callouts: BookCallout[];
 }
 
 export interface InventoryPart extends BookPart {
@@ -78,20 +93,34 @@ export function instructionsHtml(book: Book): string {
   }
 
   const mm = (n: number) => `${Math.round(n * 100) / 100}mm`;
+  const size = (p: { width: number; height: number }) => `width:${mm(p.width)};height:${mm(p.height)}`;
+  const top = (s: BookCalloutStep) => {
+    const parts = s.parts.length
+      ? `<div class="parts">${s.parts.map((q) => `<span class="part">${thumb(q)}<b>${q.count}×</b></span>`).join("")}</div>`
+      : "";
+    const turn = s.turned ? `<span class="turn" title="Turn the model round">↻</span>` : "";
+    return `<div class="top"><span class="number">${text(s.label)}${turn}</span>${parts}</div>`;
+  };
+  const callout = (c: BookCallout, across: number) =>
+    `<div class="callout" style="grid-template-columns:repeat(${across},${mm(c.width)})">${c.steps
+      .map(
+        (s) =>
+          `<div class="step">${top(s)}` +
+          `<img class="picture" style="${size(c.picture)}" src="${s.picture}" alt="Step ${attr(s.label)}"></div>`,
+      )
+      .join("")}${c.copies > 1 ? `<b class="copies">${c.copies}×</b>` : ""}</div>`;
   for (const page of book.pages) {
-    const picture = `width:${mm(page.picture.width)};height:${mm(page.picture.height)}`;
     const steps = page.steps
       .map((s) => {
         const heading = s.heading
           ? `<div class="build"><span>${text(s.heading.text)}</span>${s.heading.copies > 1 ? `<b>${s.heading.copies}×</b>` : ""}</div>`
           : "";
-        const parts = s.parts.length
-          ? `<div class="parts">${s.parts.map((q) => `<span class="part">${thumb(q)}<b>${q.count}×</b></span>`).join("")}</div>`
-          : "";
-        return (
-          `<div class="step">${heading}<div class="top"><span class="number">${text(s.label)}</span>${parts}</div>` +
-          `<img class="picture" style="${picture}" src="${s.picture}" alt="Step ${attr(s.label)}"></div>`
-        );
+        const picture = `<img class="picture" style="${size(page.picture)}" src="${s.picture}" alt="Step ${attr(s.label)}">`;
+        // Callouts go beside the picture (see besideCallouts).
+        const callouts = s.callouts.length
+          ? `<div class="beside">${picture}<div class="callouts">${s.callouts.map((c, i) => callout(c, page.calloutColumns?.[i] ?? 1)).join("")}</div></div>`
+          : picture;
+        return `<div class="step">${heading}${top(s)}${callouts}</div>`;
       })
       .join("");
     sheet("steps", `<div class="grid" style="grid-template-columns:repeat(${page.columns},${mm(page.width)})">${steps}</div>`);
@@ -141,7 +170,17 @@ body { margin: 0; padding: 8mm 0; font: 11pt/1.3 system-ui, -apple-system, "Sego
   padding: 0 3mm; border-radius: 2mm; background: #e8f1fb; border: 0.4mm solid #9cc3ea; font-weight: 600; }
 .build b { font-size: 14pt; }
 .top { display: flex; align-items: flex-start; gap: ${L.number.gap}mm; }
-.number { flex: none; width: ${L.number.width}mm; height: ${L.number.height}mm; font-size: 26pt; font-weight: 700; line-height: 1; }
+.number { position: relative; flex: none; width: ${L.number.width}mm; height: ${L.number.height}mm; font-size: 26pt; font-weight: 700; line-height: 1; }
+.turn { position: absolute; left: 0; top: ${L.number.height}mm; font-size: 16pt; font-weight: 400; color: #2563eb; }
+.beside { display: flex; align-items: flex-start; justify-content: space-between; gap: ${L.gap}mm; margin-top: ${L.pictureGap}mm; }
+.beside > .picture { margin: 0; }
+.callouts { display: flex; flex-direction: column; gap: ${L.callout.gap}mm; }
+.callout { position: relative; display: grid; align-items: start; gap: ${L.callout.gap}mm;
+  padding: ${L.callout.padding / 2}mm ${L.callout.padding / 2}mm calc(${L.callout.padding / 2}mm + var(--copies, 0mm));
+  border: ${L.callout.border / 2}mm solid #d9b44a; border-radius: 2mm; background: #fdf7e3; }
+.callout:has(.copies) { --copies: ${L.callout.copies}mm; }
+.callout .number { font-size: 18pt; }
+.copies { position: absolute; right: 3mm; bottom: 1.5mm; font-size: 16pt; }
 .parts { display: flex; flex-wrap: wrap; gap: ${L.part.rowGap}mm ${L.part.columnGap}mm; padding: ${L.partsPadding.y / 2}mm ${L.partsPadding.x / 2}mm;
   border: ${L.partsBorder / 2}mm solid #c7ccd6; border-radius: 2mm; background: #f4f6f9; }
 .part { display: inline-flex; align-items: flex-end; width: ${L.part.width}mm; height: ${L.part.height}mm; }

@@ -3,8 +3,28 @@
 // SPDX-License-Identifier: MIT
 
 import type { Editor } from "./editor/Editor";
-import { contentArea, layoutPages, modelInfo, type InstructionStep, type PageSize, type StepPage } from "@core/document/instructions";
-import { instructionsHtml, type Book, type BookPart, type BookStep, type InventoryPart } from "@core/document/instructionsHtml";
+import {
+  calloutSize,
+  contentArea,
+  layoutPages,
+  modelInfo,
+  planCallouts,
+  type Callout,
+  type CalloutLaidOut,
+  type InstructionStep,
+  type PageSize,
+  type PlannedStep,
+  type StepPage,
+} from "@core/document/instructions";
+import {
+  instructionsHtml,
+  type Book,
+  type BookCallout,
+  type BookPart,
+  type BookStep,
+  type InventoryPart,
+} from "@core/document/instructionsHtml";
+import { sameTurn, type StepTurn } from "@core/document/rotstep";
 import { partNumber, type PartsListEntry } from "@core/document/partsList";
 import type { RenderStyle } from "@render/Viewer";
 import { colorName } from "./colors";
@@ -26,6 +46,8 @@ export interface InstructionOptions {
   fade: boolean;
   cover: boolean;
   partsList: boolean;
+  /** Small submodels built in callouts (see planCallouts); LPub's callout markers are followed either way. */
+  callouts: boolean;
 }
 
 /** How sharp the pictures are, in pixels per inch of the page. */
@@ -36,6 +58,15 @@ export interface InstructionSources {
   describe: (part: string) => string;
   colorOf: (code: number) => ColorDef | undefined;
 }
+
+/** Instructions made: the HTML, and how many pages it prints on (the parts list may take more). */
+export interface Instructions {
+  html: string;
+  pages: number;
+}
+
+/** A step laid out, with what it was laid out from. */
+type Laid = { step: PlannedStep; number: number; model: string | null; parts: number; heading: boolean; callouts: CalloutLaidOut[] };
 
 /**
  * Draws the instructions of `e` and writes them as HTML. `progress` hears
@@ -49,40 +80,68 @@ export async function makeInstructions(
   sources: InstructionSources,
   progress: (done: number, total: number) => void,
   signal: AbortSignal,
-): Promise<string> {
+): Promise<Instructions> {
   const steps = e.instructionSteps();
-  const pictures = new Map<number, string>();
+  const planned = planCallouts(e.doc, e.buildOrder(), steps, options.callouts);
+  const pictures = new Map<string, string>();
   const total = steps.length + (options.cover ? 1 : 0);
   let cover: string | null = null;
-  let pages: StepPage<InstructionStep>[] = [];
+  let pages: StepPage<Laid>[] = [];
   const viewer = e.viewer;
   const style = viewer.renderStyle;
   const depthOfField = viewer.depthOfFieldOn;
+  const px = DPI / 25.4;
   try {
     viewer.setRenderStyle(options.style);
     viewer.setDepthOfField(false);
     await e.beginInstructions();
+    // A callout's pictures all show its model as finished, each seen as its step is.
+    const calloutExtent = (c: Callout) => {
+      const frame = c.steps[c.steps.length - 1].number;
+      const e_ = c.steps.map((s) => e.instructionExtent(c.model, frame, s.turn));
+      return { width: Math.max(...e_.map((x) => x.width)), height: Math.max(...e_.map((x) => x.height)) };
+    };
+    const laid: Laid[] = planned.map((s) => ({
+      step: s,
+      number: s.number,
+      model: s.model,
+      parts: s.parts.length,
+      heading: s.first && !s.main,
+      callouts: s.callouts.map((c) => ({
+        extent: calloutExtent(c),
+        steps: c.steps.map((x) => ({ parts: x.parts.length })),
+        copies: c.copies,
+      })),
+    }));
     // Laid out once each model is measured: its pictures' shape is its shape as seen.
-    pages = layoutPages(
-      steps.map((s) => ({ step: s, number: s.number, model: s.model, parts: s.parts.length, heading: s.first && !s.main })),
-      (model, step) => e.instructionExtent(model, step),
-      options.size,
-      options.landscape,
-    ).map((p) => ({ ...p, steps: p.steps.map((x) => x.step) }));
-    const px = DPI / 25.4;
+    pages = layoutPages(laid, (x, frame) => e.instructionExtent(x.model, frame, x.step.turn), options.size, options.landscape);
     let done = 0;
     progress(done, total);
+    const draw = async (key: string, s: InstructionStep, frame: number, size: { width: number; height: number }, turn: StepTurn | null) => {
+      signal.throwIfAborted();
+      const canvas = await e.instructionPicture(
+        s.number,
+        s.model,
+        options.fade,
+        Math.max(1, size.width * px),
+        Math.max(1, size.height * px),
+        frame,
+        turn,
+      );
+      pictures.set(key, canvas.toDataURL("image/jpeg", 0.9));
+      progress(++done, total);
+      // Let the window show the progress.
+      await new Promise((r) => setTimeout(r));
+    };
     for (const page of pages) {
       const frame = page.steps[page.steps.length - 1].number;
-      for (const s of page.steps) {
-        signal.throwIfAborted();
-        const w = Math.max(1, page.picture.width * px);
-        const h = Math.max(1, page.picture.height * px);
-        const canvas = await e.instructionPicture(s.number, s.model, options.fade, w, h, frame);
-        pictures.set(s.number, canvas.toDataURL("image/jpeg", 0.9));
-        progress(++done, total);
-        // Let the window show the progress.
-        await new Promise((r) => setTimeout(r));
+      for (const x of page.steps) {
+        await draw(`${x.number}`, x.step, frame, page.picture, x.step.turn);
+        for (const [ci, c] of x.step.callouts.entries()) {
+          const size = calloutSize(x.callouts[ci].extent).picture;
+          const last = c.steps[c.steps.length - 1].number;
+          for (const cs of c.steps) await draw(`${cs.number}`, cs, last, size, cs.turn);
+        }
       }
     }
     if (options.cover) {
@@ -106,20 +165,40 @@ export async function makeInstructions(
     count: q.count,
     title: `${partNumber(q.part)} · ${colour(q.color)}${sources.describe(q.part) ? ` · ${sources.describe(q.part)}` : ""}`,
   });
-  const bookStep = (s: InstructionStep): BookStep => ({
-    label: e.stepLabel(s.number),
-    heading: s.first && !s.main ? { text: `Build the ${s.name.replace(/\.(ldr|mpd|dat)$/i, "")}`, copies: s.copies } : null,
-    picture: pictures.get(s.number)!,
-    parts: s.parts.map(part),
-  });
+  // A step is marked turned where it is seen otherwise than the step before it in its model.
+  const turned = (s: InstructionStep, before: InstructionStep | undefined) =>
+    before && before.model === s.model ? !sameTurn(s.turn, before.turn) : s.turn !== null;
+  const label = (s: PlannedStep) => (e.nestedStepNumbers ? e.stepLabel(s.number) : String(s.index));
+  const bookStep = (x: Laid, before: InstructionStep | undefined): BookStep => {
+    const s = x.step;
+    return {
+      label: label(s),
+      heading: s.first && !s.main ? { text: `Build the ${s.name.replace(/\.(ldr|mpd|dat)$/i, "")}`, copies: s.copies } : null,
+      picture: pictures.get(`${s.number}`)!,
+      parts: s.parts.map(part),
+      turned: turned(s, before),
+      callouts: s.callouts.map((c, ci): BookCallout => ({
+        copies: c.copies,
+        ...calloutSize(x.callouts[ci].extent),
+        steps: c.steps.map((cs, k) => ({
+          // (A callout of one step needs no number.)
+          label: c.steps.length > 1 ? String(cs.index) : "",
+          picture: pictures.get(`${cs.number}`)!,
+          parts: cs.parts.map(part),
+          turned: turned(cs, c.steps[k - 1]),
+        })),
+      })),
+    };
+  };
   const info = modelInfo(e.doc.files[0]);
+  const flat = pages.flatMap((p) => p.steps.map((x) => x.step));
   const book: Book = {
     title: info.title ?? e.name.replace(/\.(ldr|mpd|dat|io)$/i, ""),
     author: info.author,
     size: options.size,
     landscape: options.landscape,
     cover: cover ? { picture: cover, parts: inventory.reduce((n, q) => n + q.count, 0) || partCount(steps), steps: steps.length } : null,
-    pages: pages.map((p) => ({ ...p, steps: p.steps.map(bookStep) })),
+    pages: pages.map((p) => ({ ...p, steps: p.steps.map((x) => bookStep(x, flat[flat.indexOf(x.step) - 1])) })),
     inventory: options.partsList
       ? inventory.map((q): InventoryPart => ({
           ...part(q),
@@ -131,7 +210,7 @@ export async function makeInstructions(
     thumbs,
     generator: `BrickEd ${version}`,
   };
-  return instructionsHtml(book);
+  return { html: instructionsHtml(book), pages: pages.length + (cover ? 1 : 0) + (book.inventory?.length ? 1 : 0) };
 }
 
 const partCount = (steps: readonly InstructionStep[]) => steps.reduce((n, s) => n + s.parts.reduce((m, q) => m + q.count, 0), 0);

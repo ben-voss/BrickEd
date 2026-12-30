@@ -25,7 +25,7 @@ import { colorName } from "../colors";
 import { host, libraryHas, libraryTexts } from "../host";
 import { countByKind, findSubstitutes, substituteUses, type Substitute, type SubstituteUse } from "@core/document/substitutes";
 import { loadSetting, saveSetting } from "../settings";
-import type { InstructionOptions } from "../instructions";
+import type { InstructionOptions, Instructions } from "../instructions";
 import type { ViewStart } from "@render/ModelView";
 import { fingerprint, treeKey } from "@core/document/viewState";
 import { viewStateKey, type ViewState } from "@shared/viewState";
@@ -892,36 +892,57 @@ export const useEditorStore = defineStore("editor", () => {
   }
 
   /**
-   * Draws the document in front's building instructions and saves them as
-   * HTML, or as a PDF (the app), or opens the print dialog on them (the
-   * browser, whose dialog can save a PDF). Resolves to where they went,
-   * "print" for the print dialog, or null if cancelled; rejects with a
-   * message the user can read, or an AbortError when `signal` aborts.
+   * Draws the document in front's building instructions (see
+   * renderer/instructions.ts), or null if there is no document. `progress`
+   * hears how many pictures are done; rejects with an AbortError when
+   * `signal` aborts.
    */
-  async function exportInstructions(
+  async function makeInstructions(
     options: InstructionOptions,
     progress: (done: number, total: number) => void,
     signal: AbortSignal,
-  ): Promise<string | null> {
+  ): Promise<Instructions | null> {
     const e = editor.value;
     if (!e) return null;
     const library = useLibraryStore();
-    const { makeInstructions, printHtml } = await import("../instructions");
-    const html = await makeInstructions(
+    const { makeInstructions } = await import("../instructions");
+    return makeInstructions(
       e,
       options,
       { colours: library.colors, describe: library.describe, colorOf: library.colorOf },
       progress,
       signal,
     );
+  }
+
+  /**
+   * Saves instructions made by makeInstructions as HTML, or as a PDF (the
+   * app), or opens the print dialog on them (the browser, whose dialog can
+   * save a PDF). Resolves to where they went, "print" for the print dialog,
+   * or null if cancelled.
+   */
+  async function saveInstructions(html: string, format: InstructionOptions["format"]): Promise<string | null> {
+    const e = editor.value;
+    if (!e) return null;
     const base = `${e.name.replace(/\.(ldr|mpd|dat|io)$/i, "")} instructions`;
-    if (options.format === "html") return host.exportFile(`${base}.html`, html, { name: "Web Pages", extensions: ["html"] });
+    if (format === "html") return host.exportFile(`${base}.html`, html, { name: "Web Pages", extensions: ["html"] });
     if (!host.htmlToPdf) {
+      const { printHtml } = await import("../instructions");
       await printHtml(html);
       return "print";
     }
     const pdf = await host.htmlToPdf(html);
     return host.exportFile(`${base}.pdf`, pdf, { name: "PDF Documents", extensions: ["pdf"] });
+  }
+
+  /** Draws the instructions and saves them (makeInstructions, then saveInstructions). */
+  async function exportInstructions(
+    options: InstructionOptions,
+    progress: (done: number, total: number) => void,
+    signal: AbortSignal,
+  ): Promise<string | null> {
+    const made = await makeInstructions(options, progress, signal);
+    return made ? saveInstructions(made.html, options.format) : null;
   }
 
   /**
@@ -1337,6 +1358,8 @@ export const useEditorStore = defineStore("editor", () => {
     exportPartsList,
     exportImage,
     exportInstructions,
+    makeInstructions,
+    saveInstructions,
     exportModel,
     exportStudio,
     contextFile,

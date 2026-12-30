@@ -68,6 +68,7 @@ import {
   type Steps,
 } from "@core/document/steps";
 import { addedIn, buildOrder, globalStep, shownAt, type BuildOrder } from "@core/document/buildOrder";
+import type { StepTurn } from "@core/document/rotstep";
 import { instructionSteps, type InstructionStep } from "@core/document/instructions";
 import { parseDocument, writeDocument } from "@core/document/io";
 import { partNumber, partsList, type PartsListEntry } from "@core/document/partsList";
@@ -1159,24 +1160,37 @@ export class Editor {
     return (built.length ? built : parts).flatMap((p) => p.corners);
   }
 
-  /** How big a model (null: the main one) shows as built by global step `step`, framed (see Viewer.framedExtent), in LDraw units. */
-  instructionExtent(model: string | null, step: number): { width: number; height: number } {
-    return this.viewer.framedExtent(this.framing(model, step));
+  /**
+   * How big a model (null: the main one) shows as built by global step
+   * `step`, framed (see Viewer.framedExtent), in LDraw units: as the view
+   * sees it, or turned by `turn`.
+   */
+  instructionExtent(model: string | null, step: number, turn: StepTurn | null = null): { width: number; height: number } {
+    return this.viewer.framedExtent(this.framing(model, step), turn);
   }
 
   /**
    * A picture of the instructions: the model up to global step `step`
    * (null: all of it), copy `model` alone (null: everything), framed to
    * fill the picture as that model is built by step `frame` (null: when
-   * finished), so the pictures framed alike match.
+   * finished), so the pictures framed alike match; as the view sees it, or
+   * turned by `turn` (the step's ROTSTEP).
    */
-  async instructionPicture(step: number | null, model: string | null, fade: boolean, width: number, height: number, frame = step) {
+  async instructionPicture(
+    step: number | null,
+    model: string | null,
+    fade: boolean,
+    width: number,
+    height: number,
+    frame = step,
+    turn: StepTurn | null = null,
+  ) {
     this.drawing = { step, model, fade };
     await this.afterEdit();
     this.viewer.setContext(null);
     this.viewer.setSelection([]);
     const corners = this.drawingCorners.size ? this.framing(model, frame) : this.viewer.cornersOf(this.sync.placements.map((p) => p.key));
-    return this.viewer.renderFramed(corners, width, height);
+    return this.viewer.renderFramed(corners, width, height, turn);
   }
 
   /** Back to the step shown, and the parts hidden, as before the instructions. */
