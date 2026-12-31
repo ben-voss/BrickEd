@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { DownloadSource, UpdateCheck, UpdatesStatus } from "../shared/downloads";
-import type { Downloads } from "./downloads";
+import type { Adopted, Downloads } from "./downloads";
 import { loadSettings, saveSettings, settingsFile } from "./settings";
 
 /**
@@ -18,7 +18,8 @@ import { loadSettings, saveSettings, settingsFile } from "./settings";
  *
  * The last check of each source is kept in `updates.json` beside
  * settings.json, so the start page can say so after a restart, and nothing
- * is written into the folders themselves.
+ * is written into the folders themselves. So are the ETags taken on by files
+ * put in a folder by hand (see Downloads.updates), by folder.
  *
  * BRICKED_NO_UPDATE_CHECK=1 stops the checks as BrickEd starts (the tests set
  * it, so that they don't ask the real servers); Check Now still asks.
@@ -75,10 +76,12 @@ export class UpdateChecker {
       for (const source of sources) {
         const dir = this.sources[source].folder();
         if (!dir || !fs.existsSync(dir)) continue;
-        const files = await this.sources[source].downloads.updates(dir);
+        const before = readChecks();
+        const { files, adopted } = await this.sources[source].downloads.updates(dir, before.adopted?.[dir]);
         if (!files.length) continue;
         const check: UpdateCheck = { path: dir, checkedAt: Date.now(), files, available: files.some((f) => f.notify) };
-        writeChecks({ ...readChecks(), [source]: check });
+        const after = readChecks();
+        writeChecks({ ...after, [source]: check, adopted: { ...after.adopted, [dir]: adopted } });
       }
     });
     // Kept while it runs (never rejecting, so the next check can follow it), and cleared once the last is done.
@@ -97,15 +100,18 @@ function checksFile(): string {
   return path.join(path.dirname(settingsFile()), "updates.json");
 }
 
-function readChecks(): Partial<Record<DownloadSource, UpdateCheck>> {
+/** updates.json: each source's last check, and the ETags taken on by files put in a folder by hand (by folder). */
+type Checks = Partial<Record<DownloadSource, UpdateCheck>> & { adopted?: Record<string, Adopted> };
+
+function readChecks(): Checks {
   try {
-    return JSON.parse(fs.readFileSync(checksFile(), "utf8")) as Partial<Record<DownloadSource, UpdateCheck>>;
+    return JSON.parse(fs.readFileSync(checksFile(), "utf8")) as Checks;
   } catch {
     return {};
   }
 }
 
-function writeChecks(checks: Partial<Record<DownloadSource, UpdateCheck>>) {
+function writeChecks(checks: Checks) {
   try {
     fs.mkdirSync(path.dirname(checksFile()), { recursive: true });
     fs.writeFileSync(checksFile(), JSON.stringify(checks, null, 2));

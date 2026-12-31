@@ -67,7 +67,6 @@ function checked(check: UpdateCheck | null | undefined) {
   return {
     newer,
     latest: check.files.every((f) => f.state === "latest"),
-    probably: newer.some((f) => f.probably),
     errors: check.files.flatMap((f) => (f.error ? [f.error] : [])),
   };
 }
@@ -140,9 +139,8 @@ async function checkNow() {
               >{{ i ? " and " : libCheck.newer.length > 1 ? "Newer " : "A newer " }}<code>{{ f.file }}</code
               ><template v-if="f.modified"> (from {{ shortDay(f.modified) }}{{ f.size ? `, ${mb(f.size)}` : "" }})</template></template
             >
-            {{ libCheck.newer.length > 1 ? "are" : "is" }} on library.ldraw.org{{
-              libCheck.probably ? " (probably: BrickEd didn't download the one here, so it can only compare their sizes)" : ""
-            }}. The old {{ libCheck.newer.length > 1 ? "ones" : "one" }} will be kept in <code>backups/</code>.
+            {{ libCheck.newer.length > 1 ? "are" : "is" }} on library.ldraw.org. The old
+            {{ libCheck.newer.length > 1 ? "ones" : "one" }} will be kept in <code>backups/</code>.
           </p>
           <Downloader
             v-if="zips.length && status?.path"
@@ -189,9 +187,7 @@ async function checkNow() {
             A newer <code>{{ rbCheck.newer[0].file }}</code><template v-if="rbCheck.newer[0].modified">
               (from {{ shortDay(rbCheck.newer[0].modified) }}{{ rbCheck.newer[0].size ? `, ${mb(rbCheck.newer[0].size)}` : "" }})</template
             >
-            is on rebrickable.com{{
-              rbCheck.probably ? " (probably: BrickEd didn't download the one here, so it can only compare their sizes)" : ""
-            }}. The old one will be kept in <code>backups/</code>.
+            is on rebrickable.com. The old one will be kept in <code>backups/</code>.
           </p>
           <Downloader v-if="rb.folder" source="rebrickable" :path="rb.folder" :files="['all']" :up-to-date="rbCheck?.latest">
             <button data-testid="settings-rebrickable-change" @click="change">Change…</button>

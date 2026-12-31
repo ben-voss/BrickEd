@@ -31,6 +31,14 @@ import type { Download, DownloadedFile, DownloadFile, DownloadProgress, FileUpda
 /** What the server said about each file it sent (by file name), to ask next time only if it has changed; and when it was asked. */
 type Sent = Record<string, { etag?: string; lastModified?: string; size: number; checkedAt?: number }>;
 
+/**
+ * What the server said of a file put in a folder by hand (by name), taken as
+ * the file's own once found to be the same size: so later checks ask whether
+ * it has changed since, as for one BrickEd downloaded. `modified` is the
+ * file's own date, so that a file put there since isn't taken for it.
+ */
+export type Adopted = Record<string, { etag?: string; lastModified?: string; size: number; modified: number }>;
+
 const SENT_FILE = "downloads.json";
 const BACKUPS = "backups";
 
@@ -151,16 +159,26 @@ export class Downloads {
   /**
    * Whether the server has newer files than those in `dir` (those of its
    * files there), asked without downloading them. For a file BrickEd
-   * downloaded, the server is asked whether it has changed since; for one
-   * put there by hand, it is compared by size (a guess: `probably`).
+   * downloaded, the server is asked whether it has changed since. One put
+   * there by hand is compared by size the first time (a guess: `probably`),
+   * and, the same, takes the server's ETag as its own (`adopted`, as given
+   * back): from then on it is asked about as one BrickEd downloaded.
+   *
+   * LDraw's and Rebrickable's servers make their ETags of a file's date and
+   * size (nginx's), not its contents, so one can't be worked out from the
+   * file: a file downloaded in a browser has the date it was downloaded.
    */
-  async updates(dir: string): Promise<FileUpdate[]> {
+  async updates(dir: string, adopted: Adopted = {}): Promise<{ files: FileUpdate[]; adopted: Adopted }> {
     const sent = await readSent(dir);
     const there = filesIn(dir, this.files);
-    return Promise.all(
+    const adopting: Adopted = {};
+    const files = await Promise.all(
       there.map(async (local): Promise<FileUpdate> => {
         const what = this.files.find((f) => f.id === local.id)!;
-        const last = sent[what.file]?.size === local.size ? sent[what.file] : null;
+        const own = adopted[what.file];
+        const taken = own && own.size === local.size && own.modified === local.modified ? own : null;
+        const last = sent[what.file]?.size === local.size ? sent[what.file] : taken;
+        if (taken && last === taken) adopting[what.file] = taken;
         const result: FileUpdate = { id: what.id, file: local.file, state: "unknown", modified: null, size: null, notify: false };
         const headers: Record<string, string> = {};
         if (last?.etag) headers["If-None-Match"] = last.etag;
@@ -180,6 +198,10 @@ export class Downloads {
           } else {
             result.probably = true;
             result.state = result.size === null || result.size === local.size ? "latest" : "newer";
+            const etag = res.headers.get("etag") ?? undefined;
+            const lastModified = res.headers.get("last-modified") ?? undefined;
+            if (result.state === "latest" && (etag || lastModified))
+              adopting[what.file] = { etag, lastModified, size: local.size, modified: local.modified };
           }
           if (result.state === "newer") {
             // How far behind the one here is: from when the server last changed it, or (put there by hand) when it was saved.
@@ -193,6 +215,7 @@ export class Downloads {
         return result;
       }),
     );
+    return { files, adopted: adopting };
   }
 
   /** Stops the download under way: the files already there are left as they were. */
