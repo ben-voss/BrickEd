@@ -16,7 +16,7 @@ import path from "node:path";
  *   electron . --first-run          (the built app)
  *
  * Settings, the app's data (its pages' storage, recent files) and the
- * default library folder go in a new, empty folder under the system's
+ * default library and Rebrickable folders go in a new, empty folder under the system's
  * temporary folder, for this run only; LDRAW_LIBRARY is ignored. The dev
  * servers set this up before they start Electron, which finds it in
  * BRICKED_FIRST_RUN_DIR and uses the same folder.
@@ -42,6 +42,7 @@ export function setUpFirstRun(asked = firstRunAsked()): string | null {
   process.env.BRICKED_SETTINGS = path.join(dir, "settings.json");
   process.env.BRICKED_USER_DATA = path.join(dir, "data");
   process.env.BRICKED_DEFAULT_LIBRARY = path.join(dir, "library");
+  process.env.BRICKED_DEFAULT_REBRICKABLE = path.join(dir, "rebrickable");
   delete process.env.LDRAW_LIBRARY;
   if (!known)
     console.log(`[bricked] First run: as if BrickEd had never been used, in ${dir} (your own settings and library are left alone)`);
@@ -50,3 +51,13 @@ export function setUpFirstRun(asked = firstRunAsked()): string | null {
 
 /** The default library folder: BRICKED_DEFAULT_LIBRARY when set (a first run's, or a test's), else `dir`. */
 export const defaultLibrary = (dir: string): string => process.env.BRICKED_DEFAULT_LIBRARY || dir;
+
+/**
+ * The default folder for Rebrickable's data, and what is used while it has
+ * none: BRICKED_DEFAULT_REBRICKABLE when set (a first run's, or a test's),
+ * with nothing else; else `dir`, and `fallback`.
+ */
+export function defaultRebrickable(dir: string, fallback = ""): [string, string] {
+  const set = process.env.BRICKED_DEFAULT_REBRICKABLE;
+  return set ? [set, ""] : [dir, fallback];
+}

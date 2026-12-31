@@ -15,7 +15,7 @@ import {
 } from "@shared/ipc";
 import { baseName, fillName } from "@shared/exportName";
 import type { PartColourData, RebrickableStatus } from "@shared/rebrickable";
-import type { LibraryDownload, LibraryZipId } from "@shared/ldrawDownloads";
+import type { Download, DownloadSource } from "@shared/downloads";
 import { findViewState, putViewState, type ViewState, type ViewStateEntry } from "@shared/viewState";
 import { addRecent, recentKey, setThumbnail, validRecent, validThumbnail, type RecentFile } from "@shared/recent";
 
@@ -84,7 +84,7 @@ export async function rebrickableStatus(): Promise<RebrickableStatus> {
   return r.json();
 }
 
-/** Uses Rebrickable's data from `path` (null: the copy shipped with BrickEd). Throws with the reason when it can't. */
+/** Uses Rebrickable's data from `path` (null: the default folder). Throws with the reason when it can't. */
 export async function setRebrickable(path: string | null): Promise<RebrickableStatus> {
   const r = await fetch(`${LIBRARY_BASE}rebrickable`, {
     method: "POST",
@@ -121,28 +121,31 @@ export async function setLibrary(path: string): Promise<LibraryStatus> {
   return body;
 }
 
-/** The library download under way, or the last one (both shells download in the server: see main/library/LibraryDownloads.ts). */
-export async function libraryDownload(): Promise<LibraryDownload> {
-  const r = await fetch(`${LIBRARY_BASE}library/download`);
+/**
+ * A source's download under way, or the last one, with when the next may be
+ * into `path` (both shells download in the server: see main/downloads.ts).
+ */
+export async function downloadStatus(source: DownloadSource, path?: string): Promise<Download> {
+  const r = await fetch(`${LIBRARY_BASE}${source}/download${path ? `?path=${encodeURIComponent(path)}` : ""}`);
   if (!r.ok) throw new Error(`Couldn't read the download (${r.status})`);
   return r.json();
 }
 
-/** Starts downloading LDraw's zips into `path`, to use as the library once done. Throws with the reason when it can't start. */
-export async function startLibraryDownload(path: string, zips: LibraryZipId[]): Promise<LibraryDownload> {
-  const r = await fetch(`${LIBRARY_BASE}library/download`, {
+/** Starts downloading a source's files (by id) into `path`, to use once done. Throws with the reason when it can't start. */
+export async function startDownload(source: DownloadSource, path: string, files: string[]): Promise<Download> {
+  const r = await fetch(`${LIBRARY_BASE}${source}/download`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path, zips }),
+    body: JSON.stringify({ path, files }),
   });
   const body = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
   if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
   return body;
 }
 
-/** Stops the library download under way. */
-export async function stopLibraryDownload(): Promise<LibraryDownload> {
-  const r = await fetch(`${LIBRARY_BASE}library/download/stop`, { method: "POST" });
+/** Stops a source's download under way. */
+export async function stopDownload(source: DownloadSource): Promise<Download> {
+  const r = await fetch(`${LIBRARY_BASE}${source}/download/stop`, { method: "POST" });
   return r.json();
 }
 

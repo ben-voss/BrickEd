@@ -29,7 +29,7 @@ import type { ViewStateEntry } from "@shared/viewState";
 import { ViewStates } from "./viewStates";
 import { htmlToPdf } from "./pdf";
 import { RecentFiles, type RecentNote } from "./recentFiles";
-import { defaultLibrary, setUpFirstRun } from "./firstRun";
+import { defaultLibrary, defaultRebrickable, setUpFirstRun } from "./firstRun";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** Set by automated tests: keep windows off screen, and never ask anything on close. */
@@ -65,7 +65,12 @@ const RESOURCES = app.isPackaged ? process.resourcesPath : path.join(app.getAppP
 const library = new LibraryHost(
   defaultLibrary(app.isPackaged ? path.join(app.getPath("userData"), "library") : path.join(app.getAppPath(), "library")),
   [],
-  path.join(RESOURCES, "rebrickable/all_downloads.zip"),
+  // Rebrickable's data: downloaded into rebrickable/ in the app's data folder once packaged (none is shipped);
+  // in development, the project's rebrickable/ folder, else a zip of the tables in resources/rebrickable/.
+  ...defaultRebrickable(
+    app.isPackaged ? path.join(app.getPath("userData"), "rebrickable") : path.join(app.getAppPath(), "rebrickable"),
+    app.isPackaged ? "" : path.join(RESOURCES, "rebrickable/all_downloads.zip"),
+  ),
 );
 // Rebrickable's data is read as the app starts (a few seconds the first time; then from its summary).
 void library.rebrickable.load().catch(() => undefined);

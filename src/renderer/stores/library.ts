@@ -237,11 +237,16 @@ export const useLibraryStore = defineStore("library", () => {
     if (!partData.value) await (rebrickableLoad = loadRebrickable());
     return partData.value;
   }
+  /** Reads Rebrickable's data again (after a download, say): its status at once, then the data. */
+  async function refreshRebrickable() {
+    rebrickable.value = await rebrickableStatus();
+    await (rebrickableLoad = loadRebrickable());
+  }
   host.onRebrickableChanged((s) => {
     if (!rebrickable.value || s.generation > rebrickable.value.generation) rebrickableLoad = loadRebrickable();
   });
 
-  /** Uses the Rebrickable data in `path` from now on (null: the copy shipped with BrickEd). Throws with the reason if it can't. */
+  /** Uses the Rebrickable data in `path` from now on (null: the default folder). Throws with the reason if it can't. */
   async function changeRebrickable(path: string | null) {
     rebrickable.value = await setRebrickable(path);
     partData.value = await rebrickableData();
@@ -298,6 +303,7 @@ export const useLibraryStore = defineStore("library", () => {
     rebrickable,
     partData,
     changeRebrickable,
+    refreshRebrickable,
     madeIn,
     partKey,
     partsMadeIn,

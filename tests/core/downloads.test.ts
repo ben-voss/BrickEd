@@ -8,11 +8,15 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { LibraryDownloads, libraryZips } from "../../src/main/library/LibraryDownloads";
+import { Downloads, fromBase } from "../../src/main/downloads";
+import { checkZip } from "../../src/main/library/LibraryHost";
+import { checkRebrickableZip } from "../../src/main/rebrickable/RebrickableHost";
+import { DOWNLOADS, LIBRARY_ZIPS, REBRICKABLE_ZIP } from "../../src/shared/downloads";
 import { LibraryService } from "../../src/main/library/LibraryService";
 import { writeZip } from "@core/studio/zip";
 
-// Downloading LDraw's zips from a server of the test's own, with zips made here (no LDraw library text).
+// Downloading LDraw's zips and Rebrickable's tables from a server of the test's own, with files made here
+// (no LDraw library text, nor Rebrickable's).
 
 const text = (t: string) => new TextEncoder().encode(t);
 const official = (version: string) =>
@@ -60,10 +64,11 @@ beforeEach(async () => {
 });
 
 const run = async (ids: ("official" | "unofficial")[] = ["official", "unofficial"], done?: (changed: boolean) => string | null) => {
-  const d = new LibraryDownloads(libraryZips(base));
+  const d = libraryDownloads();
   expect(d.start(dir, ids, done)).toBeNull();
   return d.settled();
 };
+const libraryDownloads = (from = base) => new Downloads(fromBase(LIBRARY_ZIPS, from), { check: checkZip, name: "LDraw" });
 const backups = () => (fs.existsSync(path.join(dir, "backups")) ? fs.readdirSync(path.join(dir, "backups"), { recursive: true }) : []);
 
 describe("downloading the library", () => {
@@ -143,7 +148,7 @@ describe("downloading the library", () => {
   });
 
   it("says why when it can't reach the server", async () => {
-    const d = new LibraryDownloads(libraryZips("http://127.0.0.1:1/"));
+    const d = libraryDownloads("http://127.0.0.1:1/");
     d.start(dir, ["official"]);
     const s = await d.settled();
     expect(s.state).toBe("error");
@@ -151,7 +156,7 @@ describe("downloading the library", () => {
   });
 
   it("stops when asked, leaving no part-downloaded file", async () => {
-    const d = new LibraryDownloads(libraryZips(base));
+    const d = libraryDownloads();
     d.start(dir, ["official", "unofficial"]);
     expect(d.busy).toBe(true);
     expect(d.start(dir, ["official"])).toMatch(/already/);
@@ -163,13 +168,70 @@ describe("downloading the library", () => {
   });
 
   it("downloads from LDraw, unless told otherwise", () => {
-    expect(libraryZips("").map((z) => z.url)).toEqual([
+    expect(fromBase(LIBRARY_ZIPS, "").map((z) => z.url)).toEqual([
       "https://library.ldraw.org/library/updates/complete.zip",
       "https://library.ldraw.org/library/unofficial/ldrawunf.zip",
     ]);
-    expect(libraryZips("http://localhost:1/x").map((z) => z.url)).toEqual([
+    expect(fromBase(LIBRARY_ZIPS, "http://localhost:1/x").map((z) => z.url)).toEqual([
       "http://localhost:1/x/complete.zip",
       "http://localhost:1/x/ldrawunf.zip",
     ]);
+  });
+});
+
+describe("downloading Rebrickable's zip", () => {
+  /** A zip of tables: their column names, then rows. */
+  const tables = (names: readonly string[]) =>
+    writeZip(names.map((t) => ({ name: `${t}.csv`, data: text(`id,name\n${"1,2\n".repeat(3)}`) })));
+  const all = ["color_mappings", "part_mappings", "elements", "inventory_parts", "inventories", "sets", "themes"];
+  const rebrickable = () =>
+    new Downloads(fromBase(REBRICKABLE_ZIP, base), {
+      check: checkRebrickableZip,
+      interval: DOWNLOADS.rebrickable.interval,
+      name: "Rebrickable",
+    });
+  beforeEach(async () => {
+    served.set("/all_downloads.zip", { body: await tables(all), etag: '"1"' });
+  });
+
+  it("downloads it, then not again for a day", async () => {
+    const d = rebrickable();
+    expect(d.start(dir, ["all"])).toBeNull();
+    const s = await d.settled();
+    expect(s.state).toBe("done");
+    expect(fs.readdirSync(dir)).toContain("all_downloads.zip");
+    expect(s.nextAllowed).toBeGreaterThan(Date.now() + 23 * 3600_000);
+    // Rebrickable asks for at most once a day.
+    const again = rebrickable();
+    expect(again.start(dir, ["all"])).toMatch(/^Rebrickable asks that its downloads be fetched at most once a day: try again after /);
+    expect(again.status(dir).nextAllowed).toBe(s.nextAllowed);
+    // Another folder may.
+    expect(again.nextAllowed(path.join(dir, "other"))).toBeNull();
+  });
+
+  it("lets one that failed be tried again", async () => {
+    served.set("/all_downloads.zip", 500);
+    const d = rebrickable();
+    d.start(dir, ["all"]);
+    expect((await d.settled()).state).toBe("error");
+    served.set("/all_downloads.zip", { body: await tables(all), etag: '"2"' });
+    const retry = rebrickable();
+    expect(retry.start(dir, ["all"])).toBeNull();
+    const s = await retry.settled();
+    expect(s.state).toBe("done");
+    expect(s.files[0].result).toBe("new");
+  });
+
+  it("refuses what isn't Rebrickable's zip", async () => {
+    served.set("/all_downloads.zip", { body: text("<html>Rate limited</html>"), etag: '"h"' });
+    const d = rebrickable();
+    d.start(dir, ["all"]);
+    expect((await d.settled()).error).toMatch(/isn't a zip file/);
+    served.set("/all_downloads.zip", { body: await tables(["sets", "themes"]), etag: '"s"' });
+    const again = rebrickable();
+    again.start(dir, ["all"]);
+    expect((await again.settled()).error).toMatch(
+      /has no color_mappings.csv, part_mappings.csv, elements.csv, inventory_parts.csv, so it isn't Rebrickable's/,
+    );
   });
 });

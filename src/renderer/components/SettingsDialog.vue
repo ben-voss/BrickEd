@@ -9,8 +9,8 @@ import { computed, nextTick, ref, watch } from "vue";
 import { host } from "../host";
 import { useLibraryStore } from "../stores/library";
 import RenderSettings from "./RenderSettings.vue";
-import LibraryDownloader from "./LibraryDownloader.vue";
-import { LIBRARY_ZIPS } from "@shared/ldrawDownloads";
+import Downloader from "./Downloader.vue";
+import { DOWNLOADS } from "@shared/downloads";
 
 /**
  * Settings: the renderer and its parameters (applied as you change them,
@@ -109,11 +109,20 @@ async function useRebrickable(file: string | null) {
   try {
     await library.changeRebrickable(file);
     rbPath.value = rb.value?.saved ?? "";
-    rbMessage.value = { kind: "done", text: file ? `Now using ${rb.value?.path}.` : "Now using the data shipped with BrickEd." };
+    rbMessage.value = { kind: "done", text: `Now using ${rb.value?.path}.` };
   } catch (err) {
     rbMessage.value = { kind: "error", text: err instanceof Error ? err.message : String(err) };
   } finally {
     rbBusy.value = false;
+  }
+}
+
+async function browseRebrickableFolder() {
+  if (!host.chooseFolder) return;
+  const dir = await host.chooseFolder("Choose the folder of Rebrickable's tables", rbPath.value || null);
+  if (dir) {
+    rbPath.value = dir;
+    await useRebrickable(dir);
   }
 }
 
@@ -225,12 +234,12 @@ function useDefault() {
           <p class="intro">
             Downloads the latest zips from library.ldraw.org into this folder. One that has changed replaces the one here, which is kept in
             <code>backups/</code>; one that hasn't is left as it is. Or download them yourself from the
-            <template v-for="(z, i) in LIBRARY_ZIPS" :key="z.id"
-              >{{ i ? " and " : "" }}<a :href="z.page" target="_blank" rel="noopener">{{ z.pageName }}</a></template
+            <template v-for="(p, i) in DOWNLOADS.library.pages" :key="p.url"
+              >{{ i ? " and " : "" }}<a :href="p.url" target="_blank" rel="noopener">{{ p.name }}</a></template
             >
             pages.
           </p>
-          <LibraryDownloader :path="status.path" :disabled="busy" />
+          <Downloader source="library" :path="status.path" :disabled="busy" />
         </template>
         <p v-else class="note" data-testid="library-unzipped">
           This library is unzipped, so BrickEd can't update it: update it as you installed it, or
@@ -240,45 +249,75 @@ function useDefault() {
 
       <h3 id="rebrickable-title">Rebrickable data</h3>
       <p class="intro">
-        Which colours each part was made in (the Colours panel marks the others), and BrickLink's colour and part numbers for Wanted Lists:
-        from <a href="https://rebrickable.com/downloads/" target="_blank" rel="noopener">Rebrickable's downloads</a>. BrickEd ships with a
-        copy and never downloads it itself. For fresher data, download the CSV files there (Rebrickable asks that you do so at most once a
-        day) and choose the zip, or the folder holding <code>elements.csv</code>, <code>inventory_parts.csv</code>,
-        <code>color_mappings.csv</code> and <code>part_mappings.csv</code> (.csv or .csv.gz).
+        Rebrickable's data covers the part colour availability, and BrickLink numbers for LEGO parts.
+        <a href="https://rebrickable.com/downloads/" target="_blank" rel="noopener">Rebrickable's downloads</a>, the zip of all its tables
+        (<code>all_downloads.zip</code>), or a folder holding it.
       </p>
-      <div v-if="rb" class="current-data" aria-labelledby="rebrickable-title">
+      <div v-if="rb && rb.state !== 'none'" class="current-data" aria-labelledby="rebrickable-title">
         <code class="path">{{ rb.path }}</code>
         <span class="muted">
-          {{ rb.saved ? "saved in settings" : "shipped with BrickEd" }}
+          {{ rb.saved ? "saved in settings" : rb.path === rb.defaultPath ? "the default folder" : "a copy for development" }}
           <template v-if="rb.state === 'ready'"> · made {{ rbDate }} · {{ rb.parts.toLocaleString() }} parts</template>
           <template v-else-if="rb.state === 'loading'"> · reading…</template>
         </span>
       </div>
+      <p v-else-if="rb" class="note" data-testid="rebrickable-none">
+        None yet: BrickEd works without it.
+        <button class="link" data-testid="settings-rebrickable-setup" @click="openSetup">Set it up</button>, or download it into
+        <code>{{ rb.defaultPath }}</code> below.
+      </p>
       <p v-if="rb?.state === 'error'" class="error">Couldn't read it: {{ rb.error }}</p>
+      <template v-if="rb && (rb.state === 'none' || rb.files.length)">
+        <p class="intro">
+          {{ rb.state === "none" ? "Downloads" : "Downloads the latest of" }} Rebrickable's data from rebrickable.com into
+          {{ rb.state === "none" ? "the default folder" : "this folder"
+          }}<template v-if="rb.state !== 'none'"
+            >: if it has changed it replaces the one here, which is kept in <code>backups/</code></template
+          >. Rebrickable asks for its downloads at most once a day.
+        </p>
+        <Downloader
+          source="rebrickable"
+          :path="rb.state === 'none' ? rb.defaultPath : rb.path"
+          :setup="rb.state === 'none'"
+          :disabled="rbBusy"
+        />
+      </template>
+      <h4>Use other data</h4>
       <form class="choose" @submit.prevent="useRebrickable(rbPath.trim() || null)">
         <input
           v-model="rbPath"
           type="text"
           spellcheck="false"
           autocomplete="off"
-          :placeholder="rb?.defaultPath ?? '/path/to/all_downloads.zip'"
+          placeholder="/path/to/rebrickable"
           aria-label="Rebrickable data file"
           :disabled="rbBusy"
         />
         <button
+          v-if="host.chooseFolder"
+          type="button"
+          aria-label="Browse for a folder of Rebrickable data…"
+          :disabled="rbBusy"
+          @click="browseRebrickableFolder"
+        >
+          Browse…
+        </button>
+        <button
           v-if="host.chooseFile"
           type="button"
-          aria-label="Browse for Rebrickable data…"
+          aria-label="Browse for a zip of Rebrickable data…"
           :disabled="rbBusy"
           @click="browseRebrickable"
         >
-          Browse…
+          Zip…
         </button>
         <button type="submit" class="primary" :disabled="rbBusy || !rbChanged">{{ rbBusy ? "Reading…" : "Use this data" }}</button>
       </form>
       <p v-if="rbMessage" :class="rbMessage.kind === 'error' ? 'error' : 'done'" role="status">{{ rbMessage.text }}</p>
       <p v-if="rb?.saved" class="note">
-        <button class="link" :disabled="rbBusy" @click="useRebrickable(null)">Use the data shipped with BrickEd</button>
+        <button class="link" :disabled="rbBusy" @click="useRebrickable(null)">Use the default folder</button>
+        (<code>{{ rb.defaultPath }}</code
+        >)
       </p>
     </section>
   </dialog>
@@ -336,6 +375,10 @@ h2 {
 .path,
 code {
   word-break: break-all;
+  font-size: 12px;
+}
+h4 {
+  margin: 12px 0 4px;
   font-size: 12px;
 }
 .zips {

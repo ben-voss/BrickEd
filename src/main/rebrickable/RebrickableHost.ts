@@ -7,25 +7,33 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import zlib from "node:zlib";
 import { Unzip, UnzipInflate } from "fflate";
-import type { PartColourData, RebrickableStatus } from "@shared/rebrickable";
+import type { PartColourData, RebrickableStatus } from "../../shared/rebrickable";
+import { DOWNLOADS, REBRICKABLE_ZIP, type DownloadFile } from "../../shared/downloads";
+import { Downloads, downloadRoute, filesIn, fromBase, resolveDir } from "../downloads";
+import { ZipArchive } from "../library/ZipArchive";
 import { loadSettings, saveSettings, settingsFile } from "../settings";
 import { lineSplitter, SET_TABLES, splitCsv, Summariser, TABLES, type Table } from "./summarise";
 
 /**
  * Rebrickable's data: which colours each part was made in, and BrickLink's
- * numbers. Read from a zip of Rebrickable's download CSVs (one ships with
- * BrickEd), or a fresher one the user chooses in Settings: a zip, or a folder
- * of the .csv or .csv.gz files as Rebrickable offers them.
- *
- * BrickEd never downloads it: Rebrickable asks that its downloads be fetched
- * at most once a day, so updating is left to the user.
+ * numbers. Read from Rebrickable's zip of all its tables (all_downloads.zip),
+ * a folder holding it, or a folder of the tables themselves (.csv.gz or
+ * .csv): the one chosen in Settings, else the default folder, which BrickEd
+ * downloads the zip into when asked (Rebrickable asks for that at most once a
+ * day: see main/downloads.ts).
+ * In development, a zip in resources/ is used while that folder has none.
  *
  * Unpacking and reading 150 MB of CSV takes a few seconds, so the summary is
  * kept in the settings folder and used again while the file is unchanged.
  *
  *   GET  rebrickable        -> RebrickableStatus
- *   POST rebrickable        { path: string | null } -> RebrickableStatus (null: the shipped data)
+ *   POST rebrickable        { path: string | null } -> RebrickableStatus (null: the default folder)
  *   GET  rebrickable/data   -> PartColourData (waits while it is read; 503 if it can't be)
+ *   ...  rebrickable/download, rebrickable/download/stop (see downloadRoute)
+ *
+ * BRICKED_REBRICKABLE_DOWNLOADS names another place to download from (a URL
+ * the zip's name is added to): tests use it, to download from a server of
+ * their own.
  */
 const CACHE_VERSION = 4; // 2: an LDraw colour claimed by two of Rebrickable's takes the one with its number; 3: BrickLink part numbers from the part an LDraw number means; 4: sets and years
 
@@ -36,20 +44,44 @@ export class RebrickableHost {
   private generation = Date.now();
   /** Called after another file is chosen (Electron tells every window). */
   onChange: (status: RebrickableStatus) => void = () => {};
+  /** Downloads of Rebrickable's zip: at most once a day into a folder. */
+  readonly downloads = new Downloads(fromBase(REBRICKABLE_ZIP, process.env.BRICKED_REBRICKABLE_DOWNLOADS), {
+    check: checkRebrickableZip,
+    interval: DOWNLOADS.rebrickable.interval,
+    name: "Rebrickable",
+  });
+  /** The folder the zip is downloaded to, used when no other is chosen. */
+  readonly defaultPath: string;
+  /** Used instead while the default folder has no data ("": none). */
+  private readonly fallback: string;
 
-  constructor(readonly defaultPath: string) {}
+  constructor(defaultPath: string, fallback = "") {
+    this.defaultPath = defaultPath;
+    this.fallback = fallback;
+  }
 
-  /** The file in use: the saved one, else the shipped one. */
+  /** The file or folder in use: the saved one, else the default folder (or, while it has none, the fallback). */
   get path(): string {
-    return loadSettings().rebrickablePath || this.defaultPath;
+    const saved = loadSettings().rebrickablePath;
+    if (saved) return saved;
+    if (this.fallback && problemWith(this.defaultPath) && fs.existsSync(this.fallback)) return this.fallback;
+    return this.defaultPath;
   }
 
   status(): RebrickableStatus {
+    const file = this.path;
     return {
-      path: this.path,
+      path: file,
       saved: loadSettings().rebrickablePath ?? null,
       defaultPath: this.defaultPath,
-      state: this.data ? "ready" : this.error ? "error" : "loading",
+      files: filesIn(file, REBRICKABLE_ZIP),
+      state: this.data
+        ? "ready"
+        : !fs.existsSync(file) || (file === this.defaultPath && problemWith(file))
+          ? "none"
+          : this.error
+            ? "error"
+            : "loading",
       error: this.error,
       modified: this.data?.source.modified ?? null,
       parts: this.data ? Object.keys(this.data.partColours).length : 0,
@@ -74,9 +106,9 @@ export class RebrickableHost {
     return this.loading;
   }
 
-  /** Uses another file from now on (saved in settings), or the shipped one for null. An error message, or null. */
+  /** Uses another file from now on (saved in settings), or the default folder for null. An error message, or null. */
   async use(file: string | null): Promise<string | null> {
-    const resolved = file ? path.resolve(file.trim().replace(/^~(?=$|\/)/, process.env.HOME ?? "~")) : null;
+    const resolved = file ? resolveDir(file) : null;
     if (resolved) {
       const problem = problemWith(resolved);
       if (problem) return problem;
@@ -91,17 +123,41 @@ export class RebrickableHost {
     if (resolved) settings.rebrickablePath = resolved;
     else delete settings.rebrickablePath;
     saveSettings(settings);
+    await this.reload();
+    return null;
+  }
+
+  /** Reads the data in use again, and tells the windows. */
+  private async reload() {
     this.loading = null;
     this.data = null;
     await this.load().catch(() => undefined);
     this.generation++;
     this.onChange(this.status());
-    return null;
+  }
+
+  /**
+   * Downloads Rebrickable's zip into `dir`, then uses it (read again, if
+   * it is the one in use and the zip changed). An error message, or null
+   * when it has started.
+   */
+  download(dir: string, ids: string[]): string | null {
+    return this.downloads.start(dir, ids, async (changed) => {
+      const inUse = path.resolve(this.path) === dir;
+      if (inUse && !changed && this.data) return null;
+      if (inUse) {
+        await this.reload();
+        return this.error;
+      }
+      return this.use(dir);
+    });
   }
 
   /** Handles a request under /api/. Null: not a Rebrickable route. */
-  async handle(route: string, method: string, body: () => Promise<string>) {
+  async handle(route: string, search: URLSearchParams, method: string, body: () => Promise<string>) {
     const json = (status: number, value: unknown) => ({ status, contentType: "application/json", body: JSON.stringify(value) });
+    if (route.startsWith("rebrickable/download"))
+      return downloadRoute(route.slice("rebrickable/".length), search, method, body, this.downloads, (dir, ids) => this.download(dir, ids));
     if (route === "rebrickable") {
       if (method !== "POST") {
         void this.load().catch(() => undefined);
@@ -128,18 +184,40 @@ export class RebrickableHost {
   }
 }
 
+/** Throws unless `file` is Rebrickable's zip of its tables: one with the tables BrickEd needs in it, not a web page. */
+export function checkRebrickableZip(file: string, what: DownloadFile) {
+  let names: string[];
+  try {
+    names = new ZipArchive(file).entries.map((e) => path.basename(e.name).toLowerCase());
+  } catch {
+    throw new Error(`What was downloaded as ${what.file} isn't a zip file.`);
+  }
+  const missing = TABLES.filter((t) => !names.includes(`${t}.csv`));
+  if (missing.length)
+    throw new Error(`The ${what.file} downloaded has no ${missing.map((t) => `${t}.csv`).join(", ")}, so it isn't Rebrickable's.`);
+}
+
+/** The zip a folder holds (Rebrickable's all_downloads.zip, as BrickEd downloads it), else what was given. */
+function dataIn(file: string): string {
+  if (!fs.existsSync(file) || !fs.statSync(file).isDirectory()) return file;
+  const zip = path.join(file, REBRICKABLE_ZIP[0].file);
+  return fs.existsSync(zip) ? zip : file;
+}
+
 /** Why a file can't be Rebrickable's data, or null if it may be. */
-function problemWith(file: string): string | null {
+function problemWith(given: string): string | null {
+  const file = dataIn(given);
   if (!fs.existsSync(file)) return `${file} doesn't exist.`;
   if (fs.statSync(file).isDirectory()) {
     const missing = TABLES.filter((t) => !fs.existsSync(path.join(file, `${t}.csv`)) && !fs.existsSync(path.join(file, `${t}.csv.gz`)));
-    return missing.length ? `${file} has no ${missing.map((t) => `${t}.csv`).join(", ")}.` : null;
+    return missing.length ? `${file} has no ${REBRICKABLE_ZIP[0].file}, nor ${missing.map((t) => `${t}.csv`).join(", ")}.` : null;
   }
   return /\.zip$/i.test(file) ? null : `${file} isn't a zip or a folder of Rebrickable's CSV files.`;
 }
 
 /** The summary of a file: from the cache while the file is unchanged, else read and cached. */
-async function summary(file: string): Promise<PartColourData> {
+async function summary(given: string): Promise<PartColourData> {
+  const file = dataIn(given);
   const problem = problemWith(file);
   if (problem) throw new Error(problem);
   const modified = Math.max(...stamps(file));

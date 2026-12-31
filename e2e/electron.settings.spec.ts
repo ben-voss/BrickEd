@@ -95,7 +95,7 @@ test("Settings > Library switches the library, saves it, and redraws the open mo
   }
 });
 
-test("Settings > Rebrickable data: the shipped copy is read at startup; a fresher file is used and saved", async () => {
+test("Settings > Rebrickable data: the development copy is read at startup; a fresher file is used and saved", async () => {
   test.skip(!fs.existsSync(path.join(root, "out/main/index.js")), "run npm run build first");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bricked-rb-"));
   const settingsFile = path.join(tmp, "settings.json");
@@ -126,14 +126,15 @@ test("Settings > Rebrickable data: the shipped copy is read at startup; a freshe
     const win = await app.firstWindow();
     await win.getByTestId("start-page").waitFor();
     const data = () => win.evaluate(() => fetch("/api/rebrickable/data").then((r) => r.json()));
-    // The shipped copy: a 2 x 4 brick in many colours, summarised beside the settings.
+    // The development copy (resources/rebrickable/, while the default folder has none): a 2 x 4 brick in many
+    // colours, summarised beside the settings.
     expect((await data()).partColours["3001"].length).toBeGreaterThan(20);
     expect(fs.existsSync(path.join(tmp, "rebrickable-summary.json"))).toBe(true);
 
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("menu", "settings"));
     const dialog = win.locator("dialog.settings[open]");
     await dialog.getByRole("tab", { name: "Library" }).click();
-    await expect(dialog.locator(".current-data")).toContainText("shipped with BrickEd");
+    await expect(dialog.locator(".current-data")).toContainText("a copy for development");
     await dialog.getByLabel("Rebrickable data file").fill(fresher);
     await dialog.getByRole("button", { name: "Use this data" }).click();
     await expect(dialog.getByRole("status")).toContainText(`Now using ${fresher}`);
@@ -141,9 +142,9 @@ test("Settings > Rebrickable data: the shipped copy is read at startup; a freshe
     expect((await data()).partColours["3001"]).toEqual([4]);
     expect(JSON.parse(fs.readFileSync(settingsFile, "utf8")).rebrickablePath).toBe(fresher);
 
-    // And back to the shipped copy.
-    await dialog.getByRole("button", { name: "Use the data shipped with BrickEd" }).click();
-    await expect(dialog.locator(".current-data")).toContainText("shipped with BrickEd");
+    // And back to the default (here, the development copy again).
+    await dialog.getByRole("button", { name: "Use the default folder" }).click();
+    await expect(dialog.locator(".current-data")).toContainText("a copy for development");
     expect((await data()).partColours["3001"].length).toBeGreaterThan(20);
     expect(JSON.parse(fs.readFileSync(settingsFile, "utf8")).rebrickablePath).toBeUndefined();
   } finally {

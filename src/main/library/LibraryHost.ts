@@ -5,8 +5,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { LibraryStatus } from "@shared/ipc";
-import { LIBRARY_ZIPS, type LibraryZipFile, type LibraryZipId } from "../../shared/ldrawDownloads";
-import { LibraryDownloads } from "./LibraryDownloads";
+import { LIBRARY_ZIPS, type DownloadFile } from "../../shared/downloads";
+import { Downloads, downloadRoute, filesIn, fromBase } from "../downloads";
+import { ZipArchive } from "./ZipArchive";
 import { loadSettings, saveSettings, settingsFile } from "../settings";
 import { LibraryService, ZIP_OFFICIAL, type LibraryResponse } from "./LibraryService";
 import { RebrickableHost } from "../rebrickable/RebrickableHost";
@@ -32,16 +33,23 @@ export class LibraryHost {
 
   /** Rebrickable's data (which colours each part was made in): under /api/rebrickable. */
   readonly rebrickable: RebrickableHost;
-  /** Downloads of LDraw's zips: under /api/library/download. */
-  readonly downloads = new LibraryDownloads();
+  /**
+   * Downloads of LDraw's zips: under /api/library/download. BRICKED_LDRAW_DOWNLOADS names another place to
+   * download from (a URL the zips' names are added to): tests use it, to download from a server of their own.
+   */
+  readonly downloads = new Downloads(fromBase(LIBRARY_ZIPS, process.env.BRICKED_LDRAW_DOWNLOADS), { check: checkZip, name: "LDraw" });
 
-  /** `rebrickableFile`: the Rebrickable data shipped with BrickEd (resources/rebrickable/all_downloads.zip). */
+  /**
+   * `rebrickableDir`: where Rebrickable's data is downloaded to, used when no other is chosen;
+   * `rebrickableFallback`: used instead while that has none (in development, a zip of the tables kept in resources/).
+   */
   constructor(
     private readonly defaultDir: string,
     private readonly extraModelDirs: string[] = [],
-    rebrickableFile = "",
+    rebrickableDir = "",
+    rebrickableFallback = "",
   ) {
-    this.rebrickable = new RebrickableHost(rebrickableFile);
+    this.rebrickable = new RebrickableHost(rebrickableDir, rebrickableFallback);
     const dir = this.pick();
     if (dir) this.service = new LibraryService(dir, extraModelDirs);
   }
@@ -59,7 +67,7 @@ export class LibraryHost {
       override: process.env.LDRAW_LIBRARY || null,
       generation: this.generation,
       settingsFile: settingsFile(),
-      zips: this.service ? zipsIn(this.service.libraryDir) : [],
+      zips: this.service ? filesIn(this.service.libraryDir, LIBRARY_ZIPS) : [],
     };
   }
 
@@ -68,9 +76,7 @@ export class LibraryHost {
    * again, if it is the one in use and a zip changed). Returns an error
    * message, or null when it has started.
    */
-  download(dir: string, ids: LibraryZipId[]): string | null {
-    const resolved = dir.trim() ? path.resolve(dir.trim().replace(/^~(?=$|\/)/, process.env.HOME ?? "~")) : "";
-    if (resolved && fs.existsSync(resolved) && !fs.statSync(resolved).isDirectory()) return `${resolved} isn't a folder.`;
+  download(resolved: string, ids: string[]): string | null {
     return this.downloads.start(resolved, ids, (changed) => {
       const inUse = this.service?.libraryDir === resolved;
       if (inUse && !changed) return null;
@@ -112,24 +118,8 @@ export class LibraryHost {
 
   /** Handles a request under /api/. Null: not a library route. */
   async handle(route: string, search: URLSearchParams, method: string, body: () => Promise<string>): Promise<LibraryResponse | null> {
-    if (route === "library/download") {
-      if (method === "POST") {
-        let request: { path?: unknown; zips?: unknown };
-        try {
-          request = JSON.parse(await body()) as typeof request;
-        } catch {
-          return json(400, { error: "Expected JSON: { path, zips }" });
-        }
-        const ids = Array.isArray(request.zips) ? request.zips.filter((z): z is LibraryZipId => z === "official" || z === "unofficial") : [];
-        const error = this.download(String(request.path ?? ""), ids);
-        return error ? json(409, { error }) : json(200, this.downloads.status());
-      }
-      return json(200, this.downloads.status());
-    }
-    if (route === "library/download/stop") {
-      this.downloads.stop();
-      return json(200, this.downloads.status());
-    }
+    if (route.startsWith("library/download"))
+      return downloadRoute(route.slice("library/".length), search, method, body, this.downloads, (dir, ids) => this.download(dir, ids));
     if (route === "library") {
       if (method === "POST") {
         let dir = "";
@@ -143,7 +133,7 @@ export class LibraryHost {
       }
       return json(200, this.status());
     }
-    if (route === "rebrickable" || route.startsWith("rebrickable/")) return this.rebrickable.handle(route, method, body);
+    if (route === "rebrickable" || route.startsWith("rebrickable/")) return this.rebrickable.handle(route, search, method, body);
     if (!this.service) return { status: 503, contentType: "text/plain", body: "No LDraw library: set one up in Settings › Library." };
     return this.service.handle(route, search, method, body);
   }
@@ -154,15 +144,17 @@ export class LibraryHost {
   }
 }
 
-/** LDraw's zips in a folder, as they are there. */
-function zipsIn(dir: string): LibraryZipFile[] {
-  const names = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
-  return LIBRARY_ZIPS.flatMap((z) => {
-    const name = names.find((n) => n.toLowerCase() === z.file);
-    if (!name) return [];
-    const stat = fs.statSync(path.join(dir, name));
-    return [{ id: z.id, file: name, size: stat.size, modified: stat.mtimeMs }];
-  });
+/** Throws unless `file` is the zip it should be: LDraw's official library under ldraw/, or the unofficial parts. */
+export function checkZip(file: string, what: DownloadFile) {
+  let names: string[];
+  try {
+    names = new ZipArchive(file).entries.map((e) => e.name.toLowerCase());
+  } catch {
+    throw new Error(`What was downloaded as ${what.file} isn't a zip file.`);
+  }
+  const parts = what.id === "official" ? /^ldraw\/parts\/[^/]+\.dat$/ : /^parts\/[^/]+\.dat$/;
+  if (!names.some((n) => parts.test(n))) throw new Error(`What was downloaded as ${what.file} has no parts in it, so it isn't LDraw's.`);
+  if (what.id === "official" && !names.includes("ldraw/ldconfig.ldr")) throw new Error(`The ${what.file} downloaded has no LDConfig.ldr.`);
 }
 
 const json = (status: number, value: unknown): LibraryResponse => ({

@@ -29,7 +29,7 @@ import { useEditorStore } from "./stores/editor";
 import { useViewStore } from "./stores/view";
 import { useLibraryStore } from "./stores/library";
 import { useCalibrationStore } from "./stores/calibration";
-import { host, readExample } from "./host";
+import { host, readExample, rebrickableStatus } from "./host";
 import type { MenuCommand } from "@shared/ipc";
 import { buildWindow, loadWindow, openPanels, saveWindow, togglePanel } from "./layouts";
 import type { ToolPanelId } from "@shared/panels";
@@ -72,10 +72,14 @@ const openSetup = () => {
   settingsOpen.value = false;
   setupOpen.value = true;
 };
+/** Set to put setting up Rebrickable's data off: it isn't offered by itself again (Settings still has it). */
+const REBRICKABLE_LATER = "bricked.setup.rebrickableLater";
 function closeSetup() {
   setupOpen.value = false;
+  const library = useLibraryStore();
+  if (library.rebrickable?.state === "none") localStorage.setItem(REBRICKABLE_LATER, "1");
   // Set up now: the first-time offer of render settings follows.
-  if (useLibraryStore().status?.path) offerCalibration();
+  if (library.status?.path) offerCalibration();
 }
 const settingsTab = ref<SettingsTab>("rendering");
 /** Opens Settings (menu, toolbar, or the parts panel when there is no library); detail names the tab. */
@@ -221,11 +225,13 @@ onMounted(async () => {
   window.addEventListener("pointerdown", onAltPointer, true);
   window.addEventListener("wheel", onAltPointer, { capture: true, passive: true });
   for (const t of MOUSE_NAV_EVENTS) window.addEventListener(t, onNavButton, true);
-  // No usable library (the first time BrickEd is used): set one up.
+  // No usable library (the first time BrickEd is used), or no Rebrickable data (unless put off): set them up.
   const library = useLibraryStore();
-  void library.load().then(() => {
-    if (library.status && !library.status.path) openSetup();
-    else offerCalibration();
+  void library.load().then(async () => {
+    if (library.status && !library.status.path) return openSetup();
+    const rb = await rebrickableStatus().catch(() => null);
+    if (rb?.state === "none" && !localStorage.getItem(REBRICKABLE_LATER)) return openSetup();
+    offerCalibration();
   });
   // Start with an example (?model=part-of-its-name, handy for tests), else the Start page.
   // (A file opened from the system as the app starts takes the Start page's place.)

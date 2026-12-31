@@ -22,14 +22,10 @@ files:
   - "!**/*.map"
 
 # Outside the asar, read through process.resourcesPath (src/main/index.ts).
-# Rebrickable's data goes in only when resources/rebrickable/ has it.
+# No LDraw library nor Rebrickable data: BrickEd downloads them when asked, the first time it is used.
 extraResources:
   - from: resources/icon.png
     to: icon.png
-  - from: resources/rebrickable
-    to: rebrickable
-    filter:
-      - all_downloads.zip
 
 fileAssociations:
   - ext: ldr

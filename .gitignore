@@ -20,7 +20,8 @@ docs
 # The LDraw library and extra example models (see README, "The LDraw library")
 /library
 /models
-# Rebrickable's data: download it yourself (see README, "Rebrickable's data")
+# Rebrickable's data, downloaded (see README, "Rebrickable's data"), or a zip of it in resources/
+/rebrickable
 resources/rebrickable
 
 # OS and editor files

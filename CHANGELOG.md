@@ -12,12 +12,15 @@ and [links](https://example.com) in them.
 
 ## Unreleased
 
-### Setting up the library
+### Setting up the library and Rebrickable's data
 
 - The first time BrickEd is used, it offers to download the LDraw library from library.ldraw.org (official and
   unofficial parts), to use a folder you have, or to link to LDraw's pages to download it yourself.
 - **Settings › Library › Download the Latest** updates the library's zips. A zip that has changed replaces the old one,
   which is kept in `backups/`.
+- Rebrickable's data no longer comes with BrickEd: the setup downloads it too (`all_downloads.zip`, about 21 MB),
+  takes a zip or folder you have, or links to Rebrickable's page to download it yourself. Settings downloads the latest, at most once a
+  day, as Rebrickable asks.
 - `--first-run` (`npm run dev:first-run`) starts BrickEd as if it had never been used, in a folder of its own, to try
   the setup.
 

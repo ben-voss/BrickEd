@@ -35,15 +35,17 @@ This manual shows you how. The pictures use **Lighthouse Point**, the example mo
 
 ## Getting started
 
-BrickEd builds with the **LDraw parts library**: free files of LEGO parts, made by LDraw's volunteers. The first time you use BrickEd, it asks how to get them.
+BrickEd builds with the **LDraw parts library**: free files of LEGO parts, made by LDraw's volunteers. It can also use **Rebrickable's part data**, which says which colours each part was made in, and which sets it came in. The first time you use BrickEd, it asks how to get them.
 
-<img src="images/manual/library-setup.png" alt="Set up the LDraw parts library: Download it for me, I have it already, or I'll download it myself" width="500">
+<img src="images/manual/library-setup.png" alt="Set up BrickEd: the LDraw parts library and Rebrickable's part data, each with Download it for me, I have it already, or I'll download it myself" width="500">
 
-- **Download it for me:** press **Download**, and BrickEd fetches the library from library.ldraw.org. It is about 210 MB, so it can take a few minutes.
+- **Download it for me:** press **Download**, and BrickEd fetches them for you. The library is about 210 MB, so it can take a few minutes.
 - **I have it already:** choose the folder it is in.
-- **I'll download it myself:** links to LDraw's pages, where you download two zip files in your browser. Put them in one folder (don't unzip them), then choose that folder.
+- **I'll download it myself:** links to the web pages, where you download the files in your browser. Put them in one folder (don't unzip them), then choose that folder.
 
-New parts come out often. To get them, open **Settings › Library** and press **Download the Latest**. Your old files are kept in a `backups` folder.
+Rebrickable's data is optional: BrickEd works without it. If you press **Set Up Later**, it won't ask again.
+
+New parts come out often. To get them, open **Settings › Library** and press **Download the Latest**. Your old files are kept in a `backups` folder. Rebrickable's data can be updated once a day.
 
 <img src="images/manual/library-updates.png" alt="Settings › Library: the library's zips, with Download the Latest" width="500">
 

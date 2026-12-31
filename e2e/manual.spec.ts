@@ -142,8 +142,11 @@ test("library setup", async ({ page }) => {
   // As the first time BrickEd is used, with no library (here, one is in use: only the dialog is shown).
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("bricked:library-setup")));
   const setup = page.locator("dialog[open][data-testid=library-setup]");
-  // The packaged app's default folder, on a Mac (not this computer's).
-  await setup.getByLabel("Download folder").fill("~/Library/Application Support/bricked/library");
+  // Both open, as when neither is set up, in the packaged app's default folders on a Mac (not this computer's).
+  for (const source of ["library", "rebrickable"]) {
+    await setup.getByTestId(`setup-${source}-change`).click();
+    await setup.getByLabel(`Download ${source} folder`).fill(`~/Library/Application Support/bricked/${source}`);
+  }
   await save(page, "library-setup", setup);
   await page.keyboard.press("Escape");
   // Settings > Library's updates (not its folder, which is this computer's).

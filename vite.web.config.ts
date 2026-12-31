@@ -8,7 +8,7 @@ import { aliases } from "./build/aliases.ts";
 import { ldrawLibrary } from "./build/ldrawLibraryPlugin.ts";
 import { defaultLibraryDir, modelDirs } from "./build/devPaths.ts";
 import { LibraryHost } from "./src/main/library/LibraryHost.ts";
-import { defaultLibrary, setUpFirstRun } from "./src/main/firstRun.ts";
+import { defaultLibrary, defaultRebrickable, setUpFirstRun } from "./src/main/firstRun.ts";
 
 /** The editor as a plain web app (development, headless render tests). */
 const root = import.meta.dirname;
@@ -17,7 +17,7 @@ const firstRun = setUpFirstRun();
 const library = new LibraryHost(
   defaultLibrary(defaultLibraryDir),
   firstRun ? [] : modelDirs,
-  `${root}/resources/rebrickable/all_downloads.zip`,
+  ...defaultRebrickable(`${root}/rebrickable`, `${root}/resources/rebrickable/all_downloads.zip`),
 );
 
 export default defineConfig({

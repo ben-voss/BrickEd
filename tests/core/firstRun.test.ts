@@ -6,9 +6,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { defaultLibrary, firstRunAsked, setUpFirstRun } from "../../src/main/firstRun";
+import { defaultLibrary, defaultRebrickable, firstRunAsked, setUpFirstRun } from "../../src/main/firstRun";
 
-const KEYS = ["BRICKED_FIRST_RUN_DIR", "BRICKED_SETTINGS", "BRICKED_USER_DATA", "BRICKED_DEFAULT_LIBRARY", "LDRAW_LIBRARY"];
+const KEYS = [
+  "BRICKED_FIRST_RUN_DIR",
+  "BRICKED_SETTINGS",
+  "BRICKED_USER_DATA",
+  "BRICKED_DEFAULT_LIBRARY",
+  "BRICKED_DEFAULT_REBRICKABLE",
+  "LDRAW_LIBRARY",
+];
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 afterEach(() => {
   for (const k of KEYS) {
@@ -32,6 +39,7 @@ describe("a first run", () => {
     for (const k of KEYS) delete process.env[k];
     expect(setUpFirstRun(false)).toBeNull();
     expect(defaultLibrary("/the/default")).toBe("/the/default");
+    expect(defaultRebrickable("/rb", "/rb.zip")).toEqual(["/rb", "/rb.zip"]);
     process.env.LDRAW_LIBRARY = "/my/library";
     const dir = setUpFirstRun(true)!;
     expect(path.dirname(dir)).toBe(os.tmpdir());
@@ -40,6 +48,8 @@ describe("a first run", () => {
     expect(process.env.BRICKED_SETTINGS).toBe(path.join(dir, "settings.json"));
     expect(process.env.BRICKED_USER_DATA).toBe(path.join(dir, "data"));
     expect(defaultLibrary("/the/default")).toBe(path.join(dir, "library"));
+    // No development zip to fall back on: it starts with none.
+    expect(defaultRebrickable("/rb", "/rb.zip")).toEqual([path.join(dir, "rebrickable"), ""]);
     expect(process.env.LDRAW_LIBRARY).toBeUndefined();
     // Asked again (Electron, after the dev server): the same folder.
     expect(setUpFirstRun(true)).toBe(dir);

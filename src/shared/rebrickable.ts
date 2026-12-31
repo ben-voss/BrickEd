@@ -2,6 +2,8 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
+import type { DownloadedFile } from "./downloads";
+
 /**
  * What BrickEd takes from Rebrickable's downloads (rebrickable.com/downloads),
  * summarised by src/main/rebrickable: served as GET /api/rebrickable/data.
@@ -23,15 +25,18 @@ export interface PartColourData {
   partSets: Record<string, [number, number, number]>;
 }
 
-/** GET /api/rebrickable (POST { path } to use another file; { path: null } for the one shipped with BrickEd). */
+/** GET /api/rebrickable (POST { path } to use another file; { path: null } for the default folder). */
 export interface RebrickableStatus {
-  /** The zip or folder in use: the saved one, else the one shipped with BrickEd. */
+  /** The zip or folder in use: the saved one, else the default folder. */
   path: string;
   /** The one saved in settings.json, if any. */
   saved: string | null;
-  /** The one shipped with BrickEd. */
+  /** The folder BrickEd downloads the data into, used when no other is chosen. */
   defaultPath: string;
-  state: "loading" | "ready" | "error";
+  /** Rebrickable's tables in the folder in use (none for a zip). */
+  files: DownloadedFile[];
+  /** `none`: there is no data yet (nothing chosen, nothing downloaded). */
+  state: "none" | "loading" | "ready" | "error";
   error: string | null;
   /** When the data in use was made (its file's date), once ready. */
   modified: number | null;
