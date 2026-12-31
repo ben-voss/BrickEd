@@ -22,6 +22,8 @@ BrickEd is MIT licensed (see [LICENCE](LICENCE)). It needs an [LDraw parts libra
 npm install
 npm run dev        # Electron, with hot reload
 npm run dev:web    # the same app in a browser, at http://localhost:5180
+npm run dev:first-run      # Electron, as if BrickEd had never been used (see below)
+npm run dev:web:first-run  # the same in a browser, at http://localhost:5181
 npm run build      # typecheck, then build the Electron app into out/
 npm run build:web  # static web build in dist/ (needs a server for /api/)
 npm run dist       # desktop packages for this platform, in release/ (see Packaging)
@@ -33,6 +35,8 @@ npm run format
 ```
 
 The Electron spec in `test:render` launches the built app, so run `npm run build` first.
+
+To see what a new user sees, such as setting up the library, run a **first run**: `npm run dev:first-run` (the same as `npm run dev -- -- --first-run`), or `npm run dev:web:first-run`. A built app takes `--first-run` too (`npx electron . --first-run`). Settings, the app's data (its pages' storage, recent files) and the default library folder go in a new, empty folder in the system's temporary folder, named in the terminal, for that run only, and `LDRAW_LIBRARY` is ignored. Your own settings, library and recent files are left alone. A library downloaded there is gone when the system clears its temporary folder (`src/main/firstRun.ts`). The browser's first run has a port of its own, so the Playwright tests never use it, and it keeps the browser's own storage: only the server starts afresh.
 
 In `npm run dev`, the window reloads when it loses touch with the dev server, as after the computer sleeps, and open documents are lost. A built or packaged app has no dev server and doesn't reload. If the GPU drops the WebGL context (which sleep can also do), the views rebuild their lighting when it comes back.
 

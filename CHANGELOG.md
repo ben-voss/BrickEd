@@ -18,6 +18,8 @@ and [links](https://example.com) in them.
   unofficial parts), to use a folder you have, or to link to LDraw's pages to download it yourself.
 - **Settings › Library › Download the Latest** updates the library's zips. A zip that has changed replaces the old one,
   which is kept in `backups/`.
+- `--first-run` (`npm run dev:first-run`) starts BrickEd as if it had never been used, in a folder of its own, to try
+  the setup.
 
 ### Building instructions
 
