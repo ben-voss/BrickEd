@@ -212,6 +212,29 @@ describe("RebrickableHost", () => {
     expect((await get<PartColourData>(host, "rebrickable/data")).body.partColours["3001"]).toEqual([0, 4, 14, 256]);
   });
 
+  it("is updated in the folder in use, or the one holding the all_downloads.zip in use", async () => {
+    const folder = path.join(tmp, "default");
+    const status = async (host: RebrickableHost) => (await get<RebrickableStatus>(host, "rebrickable")).body;
+    // The development copy: updated by downloading into the default folder.
+    expect((await status(new RebrickableHost(folder, zip("all_downloads.zip")))).folder).toBe(folder);
+    // Rebrickable's zip, chosen where it was downloaded to: updated there.
+    const downloads = path.join(tmp, "Downloads");
+    fs.mkdirSync(downloads);
+    fs.renameSync(zip("x.zip"), path.join(downloads, "all_downloads.zip"));
+    const host = new RebrickableHost(folder);
+    await host.use(path.join(downloads, "all_downloads.zip"));
+    expect(await status(host)).toMatchObject({ folder: downloads, files: [{ id: "all", file: "all_downloads.zip" }] });
+    // A folder of the tables, unzipped: not updated.
+    const tables = path.join(tmp, "tables");
+    fs.mkdirSync(tables);
+    for (const [t, rows] of Object.entries(TABLES)) fs.writeFileSync(path.join(tables, `${t}.csv`), csv(rows));
+    await host.use(tables);
+    expect(await status(host)).toMatchObject({ path: tables, folder: null });
+    // A zip of another name: not updated.
+    await host.use(zip("mine.zip"));
+    expect(await status(host)).toMatchObject({ folder: null, files: [] });
+  });
+
   it("refuses a file that isn't Rebrickable's, and keeps the data in use", async () => {
     const shipped = zip("shipped.zip");
     const host = new RebrickableHost(shipped);

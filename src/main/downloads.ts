@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import type { Download, DownloadedFile, DownloadFile, DownloadProgress } from "../shared/downloads";
+import type { Download, DownloadedFile, DownloadFile, DownloadProgress, FileUpdate } from "../shared/downloads";
 
 /**
  * Downloads files into a folder, one download at a time, reporting how far
@@ -22,6 +22,10 @@ import type { Download, DownloadedFile, DownloadFile, DownloadProgress } from ".
  *
  * With an `interval`, a folder is downloaded into at most once in it (as
  * Rebrickable asks: once a day), counted from the last time it was asked.
+ *
+ * `updates` asks the server whether it has newer files than those in a
+ * folder, without downloading them: a HEAD request, conditional on what it
+ * sent last time, which it answers with 304 Not Modified if nothing changed.
  */
 
 /** What the server said about each file it sent (by file name), to ask next time only if it has changed; and when it was asked. */
@@ -142,6 +146,53 @@ export class Downloads {
       }
     })();
     return null;
+  }
+
+  /**
+   * Whether the server has newer files than those in `dir` (those of its
+   * files there), asked without downloading them. For a file BrickEd
+   * downloaded, the server is asked whether it has changed since; for one
+   * put there by hand, it is compared by size (a guess: `probably`).
+   */
+  async updates(dir: string): Promise<FileUpdate[]> {
+    const sent = await readSent(dir);
+    const there = filesIn(dir, this.files);
+    return Promise.all(
+      there.map(async (local): Promise<FileUpdate> => {
+        const what = this.files.find((f) => f.id === local.id)!;
+        const last = sent[what.file]?.size === local.size ? sent[what.file] : null;
+        const result: FileUpdate = { id: what.id, file: local.file, state: "unknown", modified: null, size: null, notify: false };
+        const headers: Record<string, string> = {};
+        if (last?.etag) headers["If-None-Match"] = last.etag;
+        if (last?.lastModified) headers["If-Modified-Since"] = last.lastModified;
+        try {
+          const res = await fetch(what.url, { method: "HEAD", headers, signal: AbortSignal.timeout(20_000) });
+          const modified = Date.parse(res.headers.get("last-modified") ?? "");
+          const size = Number(res.headers.get("content-length"));
+          result.modified = Number.isFinite(modified) ? modified : null;
+          result.size = Number.isFinite(size) && size > 0 ? size : null;
+          if (res.status === 304) result.state = "latest";
+          else if (!res.ok) throw new Error(`the server said ${res.status} ${res.statusText}`.trim());
+          else if (last && (last.etag || last.lastModified)) {
+            // Asked if changed, but the server sent its details anyway: compare them with what it sent last time.
+            const same = last.etag ? res.headers.get("etag") === last.etag : res.headers.get("last-modified") === last.lastModified;
+            result.state = same ? "latest" : "newer";
+          } else {
+            result.probably = true;
+            result.state = result.size === null || result.size === local.size ? "latest" : "newer";
+          }
+          if (result.state === "newer") {
+            // How far behind the one here is: from when the server last changed it, or (put there by hand) when it was saved.
+            const since = Date.parse(last?.lastModified ?? "") || local.modified;
+            result.notify = !what.notifyAfter || result.modified === null || result.modified - since > what.notifyAfter;
+          }
+        } catch (err) {
+          const cause = err instanceof TypeError && err.cause instanceof Error ? err.cause.message : null;
+          result.error = `Couldn't ask ${new URL(what.url).host} about ${what.file}: ${cause ?? (err instanceof Error ? err.message : String(err))}`;
+        }
+        return result;
+      }),
+    );
   }
 
   /** Stops the download under way: the files already there are left as they were. */

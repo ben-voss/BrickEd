@@ -45,9 +45,17 @@ BrickEd builds with the **LDraw parts library**: free files of LEGO parts, made 
 
 Rebrickable's data is optional: BrickEd works without it. If you press **Set Up Later**, it won't ask again.
 
-New parts come out often. To get them, open **Settings › Library** and press **Download the Latest**. Your old files are kept in a `backups` folder. Rebrickable's data can be updated once a day.
+New parts come out often. Each day, when BrickEd starts, it asks LDraw and Rebrickable if they have newer files. It doesn't download them yet. If there are newer files, the Start page says so:
 
-<img src="images/manual/library-updates.png" alt="Settings › Library: the library's zips, with Download the Latest" width="500">
+<img src="images/manual/update-notice.png" alt="The Start page says newer LDraw parts are available, with Update… and Not now" width="600">
+
+Press **Update…** to open **Settings › Library**. It shows **Update available**. Press **Download the Latest** to get the new files. Your old files are kept in a `backups` folder.
+
+<img src="images/manual/library-updates.png" alt="Settings › Library: the LDraw parts library with Update available and Download the Latest, and Rebrickable's part data, the latest" width="500">
+
+- **The folder button** next to a folder's name shows it in Finder.
+- **Change…** lets you choose other files, in the same three ways as at the start.
+- **Check Now** asks for updates straight away. Untick **Check for updates when BrickEd starts** if you don't want BrickEd to ask.
 
 When BrickEd opens, you see the **Start page**.
 

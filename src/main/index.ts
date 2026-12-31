@@ -370,6 +370,10 @@ ipcMain.handle(IPC.chooseFile, async (e, title: string, start: string | null, fi
   return r.canceled ? null : (r.filePaths[0] ?? null);
 });
 
+ipcMain.on(IPC.showInFolder, (_e, file: unknown) => {
+  if (typeof file === "string" && path.isAbsolute(file) && fs.existsSync(file)) shell.showItemInFolder(file);
+});
+
 ipcMain.handle(IPC.chooseFolder, async (e, title: string, start: string | null) => {
   const options: Electron.OpenDialogOptions = { title, properties: ["openDirectory"], defaultPath: start ?? undefined };
   const win = senderWindow(e);

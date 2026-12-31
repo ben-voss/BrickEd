@@ -19,9 +19,19 @@ import { useLibraryStore } from "../stores/library";
  *
  * `setup`: the first download (the files that can't be left out are
  * ticked for good). Otherwise, updating: a file that changed replaces the
- * one there, which is kept in the folder's backups/.
+ * one there, which is kept in the folder's backups/. With `files`, just
+ * those (the ones in the folder, say), with no choice shown; `upToDate`:
+ * the server has nothing newer, so there is nothing to download. Its slot
+ * goes beside the button.
  */
-const props = defineProps<{ source: DownloadSource; path: string; setup?: boolean; disabled?: boolean }>();
+const props = defineProps<{
+  source: DownloadSource;
+  path: string;
+  setup?: boolean;
+  disabled?: boolean;
+  files?: readonly string[];
+  upToDate?: boolean;
+}>();
 const emit = defineEmits<{ done: [download: Download] }>();
 
 const library = useLibraryStore();
@@ -36,7 +46,7 @@ const shown = ref(false);
 const nextAllowed = ref<number | null>(null);
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-const ids = computed(() => info.value.files.filter((f) => chosen.value[f.id]).map((f) => f.id));
+const ids = computed(() => props.files ?? info.value.files.filter((f) => chosen.value[f.id]).map((f) => f.id));
 
 async function readStatus() {
   try {
@@ -63,7 +73,11 @@ function poll() {
       download.value = d;
       if (d.state === "running") return poll();
       nextAllowed.value = d.nextAllowed ?? null;
-      if (d.state === "done") await (props.source === "library" ? library.refresh() : library.refreshRebrickable());
+      if (d.state === "done") {
+        await (props.source === "library" ? library.refresh() : library.refreshRebrickable());
+        // It is checked again once downloaded.
+        void library.loadUpdates();
+      }
       emit("done", d);
     } catch (err) {
       error.value = err instanceof Error ? err.message : String(err);
@@ -75,7 +89,7 @@ async function start() {
   if (running.value) return;
   error.value = null;
   try {
-    download.value = await startDownload(props.source, props.path, ids.value);
+    download.value = await startDownload(props.source, props.path, [...ids.value]);
     shown.value = true;
     poll();
   } catch (err) {
@@ -116,7 +130,7 @@ const fraction = (f: DownloadProgress) =>
 
 <template>
   <div class="downloader" :data-testid="`${source}-downloader`">
-    <div class="files">
+    <div v-if="!files" class="files">
       <label v-for="f in info.files" :key="f.id" :title="`${f.label}: ${f.url}`">
         <input v-model="chosen[f.id]" type="checkbox" :disabled="running || (setup && !f.optional)" :data-testid="`download-${f.id}`" />
         <code>{{ f.file }}</code>&nbsp;<span class="muted">{{ f.label }}</span>
@@ -125,15 +139,16 @@ const fraction = (f: DownloadProgress) =>
     <div class="actions">
       <button
         v-if="!running"
-        class="primary"
         data-testid="download-start"
-        :disabled="disabled || !ids.length || !path.trim() || nextAllowed !== null"
+        :class="{ primary: !upToDate }"
+        :disabled="disabled || upToDate || !ids.length || !path.trim() || nextAllowed !== null"
         @click="start"
       >
         {{ setup ? "Download" : "Download the Latest" }}
       </button>
       <button v-else data-testid="download-stop" @click="stop">Stop</button>
-      <span v-if="nextAllowed !== null && !running" class="muted" data-testid="download-later">
+      <slot />
+      <span v-if="nextAllowed !== null && !running && !upToDate" class="muted" data-testid="download-later">
         Rebrickable asks for its downloads at most once a day: again after {{ when(nextAllowed) }}.
       </span>
     </div>

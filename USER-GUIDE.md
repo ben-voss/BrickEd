@@ -447,12 +447,12 @@ BrickLink Studio's `.io` files open with **File › Open**, and **File › Expor
 
 ## Settings and rendering
 
-**Settings** (⌘, or the ⚙ button) has two tabs:
+**Settings** (⌘, or the ⚙ button) has two tabs. It opens at the one used last (Library, the first time):
 
+- **Library:** the LDraw parts library and Rebrickable's part data, each as the setup shows them (see the [README](README.md#the-ldraw-library)): the folder in use (the folder button shows it in Finder), how many parts it has, and whether it is the latest. **Change…** opens the setup's three ways to choose again. **Download the Latest** downloads the files again into the folder in use: one that has changed replaces the one there, which is moved into `backups/<date and time>/`, and one that hasn't is left alone. It is there for a library of zips (an unzipped one is updated as it was installed) and for Rebrickable's `all_downloads.zip` or a folder holding it.
 - **Rendering:** the renderer and all its settings, each with a description. The **Render** panel has the same controls in compact form, with **Reset to defaults**.
-- **Library:** the LDraw library folder, its updates, and Rebrickable's data (see the [README](README.md#the-ldraw-library)). **Download the Latest** downloads LDraw's zips again into the library's folder (official, unofficial or both); a zip that has changed replaces the one there, which is moved into `backups/<date and time>/`, and one that hasn't is left alone. It is there for a library of zips: an unzipped one is updated as it was installed.
 
-**Rebrickable data › Download the Latest** does the same for Rebrickable's zip of its tables, at most once a day, as Rebrickable asks. **Use other data** takes that zip (`all_downloads.zip`), a folder holding it, or a folder of its tables unzipped, and **Use the default folder** goes back.
+**Check for updates when BrickEd starts** (on unless turned off) asks LDraw's and Rebrickable's servers, once a day, whether they have newer files than those in use, without downloading them. A newer one shows **Update available** here, with its date and size, and the Start page says so too, with **Update…** (to here) and **Not now** (until there are newer files still). LDraw's unofficial parts change almost every day, so they are only told of once those in use are a month behind. **Check Now** asks straight away. Rebrickable's zip can be downloaded at most once a day, as Rebrickable asks.
 
 ### Setting up BrickEd
 

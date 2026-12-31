@@ -148,14 +148,61 @@ test("library setup", async ({ page }) => {
     await setup.getByLabel(`Download ${source} folder`).fill(`~/Library/Application Support/bricked/${source}`);
   }
   await save(page, "library-setup", setup);
-  await page.keyboard.press("Escape");
-  // Settings > Library's updates (not its folder, which is this computer's).
+});
+
+test("library settings", async ({ page }) => {
+  // Settings > Library as on a Mac, in the packaged app's default folders (not this computer's), with a newer
+  // official zip on library.ldraw.org: the page is told so instead of asking.
+  const folder = (source: string) => `~/Library/Application Support/bricked/${source}`;
+  const day = (d: string) => Date.parse(`${d}T12:00:00Z`);
+  const zip = (id: string, file: string, size: number, modified: number) => ({ id, file, size, modified });
+  await page.route("**/api/library", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const status = await (await route.fetch()).json();
+    const zips = [zip("official", "complete.zip", 137e6, day("2026-12-15")), zip("unofficial", "ldrawunf.zip", 70e6, day("2026-12-15"))];
+    await route.fulfill({ json: { ...status, path: folder("library"), saved: null, defaultPath: folder("library"), zips } });
+  });
+  await page.route("**/api/rebrickable", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const status = await (await route.fetch()).json();
+    const files = [zip("all", "all_downloads.zip", 20.6e6, day("2026-12-31"))];
+    const at = folder("rebrickable");
+    await route.fulfill({ json: { ...status, path: at, saved: null, defaultPath: at, folder: at, files, modified: day("2026-12-31") } });
+  });
+  const latest = (id: string, file: string) => ({ id, file, state: "latest", modified: null, size: null, notify: false });
+  await page.route("**/api/library/updates", (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        checking: false,
+        library: {
+          path: folder("library"),
+          checkedAt: new Date().setHours(9, 10),
+          files: [
+            { id: "official", file: "complete.zip", state: "newer", modified: day("2026-12-30"), size: 139e6, notify: true },
+            latest("unofficial", "ldrawunf.zip"),
+          ],
+          available: true,
+        },
+        rebrickable: {
+          path: folder("rebrickable"),
+          checkedAt: new Date().setHours(9, 10),
+          files: [latest("all", "all_downloads.zip")],
+          available: false,
+        },
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByTestId("start-page").waitFor();
   await command(page, "settings");
   const dialog = page.locator("dialog.settings[open]");
   await dialog.getByRole("tab", { name: "Library" }).click();
-  const zips = dialog.getByTestId("library-zips");
-  await zips.waitFor();
-  await save(page, "library-updates", dialog.locator("#library-updates"), dialog.getByTestId("library-downloader"));
+  await dialog.getByTestId("library-update-available").waitFor();
+  await save(page, "library-updates", dialog);
+  await page.keyboard.press("Escape");
+  // And the start page's notice.
+  await save(page, "update-notice", page.getByTestId("update-notice"));
 });
 
 test("window", async ({ page }) => {
@@ -306,6 +353,7 @@ test("parts lists and pictures", async ({ page }) => {
   await page.keyboard.press("Escape");
   await command(page, "settings");
   await page.locator(".settings").waitFor();
+  await page.locator(".settings").getByRole("tab", { name: "Rendering" }).click();
   await settle(page, 1000);
   await save(page, "settings", page.locator(".settings"));
 });

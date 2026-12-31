@@ -26,6 +26,11 @@ export interface DownloadFile {
   label: string;
   /** Whether it can be left out. */
   optional?: boolean;
+  /**
+   * A newer one is only worth telling about once the one there is this much
+   * older, ms: LDraw's unofficial parts change almost every day.
+   */
+  notifyAfter?: number;
 }
 
 export interface DownloadInfo {
@@ -54,6 +59,7 @@ export const LIBRARY_ZIPS: readonly DownloadFile[] = [
     url: "https://library.ldraw.org/library/unofficial/ldrawunf.zip",
     label: "The unofficial parts (about 70 MB, newer parts not yet checked)",
     optional: true,
+    notifyAfter: 30 * DAY,
   },
 ];
 
@@ -125,4 +131,44 @@ export interface DownloadedFile {
   file: string;
   size: number;
   modified: number;
+}
+
+/**
+ * Whether the server has a newer file than the one in the folder: asked
+ * without downloading it (see main/updates.ts).
+ */
+export interface FileUpdate {
+  id: string;
+  file: string;
+  /** `newer`: the server's differs from the one here; `unknown`: it couldn't be asked. */
+  state: "latest" | "newer" | "unknown";
+  /**
+   * A guess, from its size and date, for a file BrickEd didn't download (so
+   * it has no record of what the server sent).
+   */
+  probably?: boolean;
+  /** The server's: when it last changed (ms since 1970), and how big it is. */
+  modified: number | null;
+  size: number | null;
+  /** Newer, and worth telling about (see DownloadFile.notifyAfter). */
+  notify: boolean;
+  error?: string;
+}
+
+/** One source's last check for updates, of the files in a folder. */
+export interface UpdateCheck {
+  /** The folder checked. */
+  path: string;
+  checkedAt: number;
+  files: FileUpdate[];
+  /** Whether any file is newer and worth telling about. */
+  available: boolean;
+}
+
+/** The checks for updates: whether they run as BrickEd starts, and the last of each source's (null: none of its folder in use). */
+export interface UpdatesStatus {
+  enabled: boolean;
+  checking: boolean;
+  library: UpdateCheck | null;
+  rebrickable: UpdateCheck | null;
 }

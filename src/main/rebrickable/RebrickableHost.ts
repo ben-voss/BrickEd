@@ -44,6 +44,8 @@ export class RebrickableHost {
   private generation = Date.now();
   /** Called after another file is chosen (Electron tells every window). */
   onChange: (status: RebrickableStatus) => void = () => {};
+  /** Called when a download has ended with every file downloaded. */
+  onDownloaded: () => void = () => {};
   /** Downloads of Rebrickable's zip: at most once a day into a folder. */
   readonly downloads = new Downloads(fromBase(REBRICKABLE_ZIP, process.env.BRICKED_REBRICKABLE_DOWNLOADS), {
     check: checkRebrickableZip,
@@ -68,13 +70,25 @@ export class RebrickableHost {
     return this.defaultPath;
   }
 
+  /** The folder Rebrickable's zip is downloaded into, to update the data in use (see RebrickableStatus.folder). */
+  get folder(): string | null {
+    const file = this.path;
+    // The development copy: downloading puts the data in the default folder, which is then used instead.
+    if (file === this.defaultPath || (this.fallback && file === this.fallback)) return path.resolve(this.defaultPath);
+    if (!fs.existsSync(file)) return null;
+    // A folder of Rebrickable's zip (not one of its tables unzipped, which would gain a zip beside them).
+    if (fs.statSync(file).isDirectory()) return fs.existsSync(path.join(file, REBRICKABLE_ZIP[0].file)) ? path.resolve(file) : null;
+    return path.basename(file).toLowerCase() === REBRICKABLE_ZIP[0].file ? path.dirname(path.resolve(file)) : null;
+  }
+
   status(): RebrickableStatus {
     const file = this.path;
     return {
       path: file,
       saved: loadSettings().rebrickablePath ?? null,
       defaultPath: this.defaultPath,
-      files: filesIn(file, REBRICKABLE_ZIP),
+      folder: this.folder,
+      files: this.folder ? filesIn(this.folder, REBRICKABLE_ZIP) : [],
       state: this.data
         ? "ready"
         : !fs.existsSync(file) || (file === this.defaultPath && problemWith(file))
@@ -143,13 +157,15 @@ export class RebrickableHost {
    */
   download(dir: string, ids: string[]): string | null {
     return this.downloads.start(dir, ids, async (changed) => {
-      const inUse = path.resolve(this.path) === dir;
-      if (inUse && !changed && this.data) return null;
-      if (inUse) {
+      // The folder in use, or the one holding the zip in use: read it again.
+      const inUse = this.folder === dir;
+      let problem: string | null = null;
+      if (inUse && (changed || !this.data)) {
         await this.reload();
-        return this.error;
-      }
-      return this.use(dir);
+        problem = this.error;
+      } else if (!inUse) problem = await this.use(dir);
+      this.onDownloaded();
+      return problem;
     });
   }
 

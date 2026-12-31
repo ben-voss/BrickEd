@@ -6,6 +6,10 @@
 // so it is kept apart from the test suite. Pictures go to images/ (see e2e/manual.spec.ts).
 import { defineConfig } from "@playwright/test";
 
+// The tests never ask LDraw's or Rebrickable's servers for updates as BrickEd starts (see src/main/updates.ts):
+// the dev servers and the Electron apps they start inherit this.
+process.env.BRICKED_NO_UPDATE_CHECK = "1";
+
 export default defineConfig({
   testDir: "e2e",
   testMatch: /manual\.spec\.ts/,

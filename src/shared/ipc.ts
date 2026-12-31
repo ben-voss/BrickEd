@@ -153,6 +153,8 @@ export interface BrickedApi {
   chooseFolder(title: string, start: string | null): Promise<string | null>;
   /** A native picker for a file or a folder: Rebrickable's data. Resolves to the one chosen, or null. */
   chooseFile(title: string, start: string | null, filter: ExportFilter): Promise<string | null>;
+  /** Shows a file or folder in Finder (Explorer, the file manager), selected. */
+  showInFolder(path: string): void;
   /** Another window chose other Rebrickable data. */
   onRebrickableChanged(handler: (status: RebrickableStatus) => void): void;
   /** The library was changed (by this window or another one). */
@@ -207,6 +209,7 @@ export const IPC = {
   chooseFolder: "dialog:choose-folder",
   libraryChanged: "library:changed",
   chooseFile: "dialog:choose-file",
+  showInFolder: "shell:show-in-folder",
   rebrickableChanged: "rebrickable:changed",
   viewStateGet: "view-state:get",
   viewStatePut: "view-state:put",

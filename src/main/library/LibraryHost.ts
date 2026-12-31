@@ -11,6 +11,7 @@ import { ZipArchive } from "./ZipArchive";
 import { loadSettings, saveSettings, settingsFile } from "../settings";
 import { LibraryService, ZIP_OFFICIAL, type LibraryResponse } from "./LibraryService";
 import { RebrickableHost } from "../rebrickable/RebrickableHost";
+import { UpdateChecker, updatesRoute } from "../updates";
 
 /**
  * Which LDraw library is served, and the /api/library endpoint that reads and
@@ -38,6 +39,8 @@ export class LibraryHost {
    * download from (a URL the zips' names are added to): tests use it, to download from a server of their own.
    */
   readonly downloads = new Downloads(fromBase(LIBRARY_ZIPS, process.env.BRICKED_LDRAW_DOWNLOADS), { check: checkZip, name: "LDraw" });
+  /** Whether either has newer files on its server: under /api/library/updates. */
+  readonly updates: UpdateChecker;
 
   /**
    * `rebrickableDir`: where Rebrickable's data is downloaded to, used when no other is chosen;
@@ -50,6 +53,13 @@ export class LibraryHost {
     rebrickableFallback = "",
   ) {
     this.rebrickable = new RebrickableHost(rebrickableDir, rebrickableFallback);
+    this.updates = new UpdateChecker({
+      // A library of zips (an unzipped one can't be updated).
+      library: { folder: () => (this.service && this.status().zips.length ? this.service.libraryDir : null), downloads: this.downloads },
+      rebrickable: { folder: () => this.rebrickable.folder, downloads: this.rebrickable.downloads },
+    });
+    // Once downloaded, it is the latest: ask again, so the check says so.
+    this.rebrickable.onDownloaded = () => void this.updates.check(["rebrickable"]).catch(() => undefined);
     const dir = this.pick();
     if (dir) this.service = new LibraryService(dir, extraModelDirs);
   }
@@ -78,6 +88,7 @@ export class LibraryHost {
    */
   download(resolved: string, ids: string[]): string | null {
     return this.downloads.start(resolved, ids, (changed) => {
+      void this.updates.check(["library"]).catch(() => undefined);
       const inUse = this.service?.libraryDir === resolved;
       if (inUse && !changed) return null;
       if (inUse) {
@@ -118,6 +129,7 @@ export class LibraryHost {
 
   /** Handles a request under /api/. Null: not a library route. */
   async handle(route: string, search: URLSearchParams, method: string, body: () => Promise<string>): Promise<LibraryResponse | null> {
+    if (route === "library/updates") return updatesRoute(method, body, this.updates);
     if (route.startsWith("library/download"))
       return downloadRoute(route.slice("library/".length), search, method, body, this.downloads, (dir, ids) => this.download(dir, ids));
     if (route === "library") {

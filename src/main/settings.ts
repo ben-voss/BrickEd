@@ -18,8 +18,10 @@ import path from "node:path";
 export interface Settings {
   /** Folder of the LDraw library (contains parts/ and p/, or official/). */
   libraryPath?: string;
-  /** Rebrickable's data, when not the copy shipped with BrickEd: a zip, or a folder of its CSV files. */
+  /** Rebrickable's data, when not the default folder: its zip, a folder holding it, or a folder of its CSV files. */
   rebrickablePath?: string;
+  /** Ask LDraw's and Rebrickable's servers, once a day as the app starts, whether they have newer files (default on). */
+  checkPartUpdates?: boolean;
   /** Look for a new version on GitHub as the app starts, and each day it stays open (default on). */
   checkForUpdates?: boolean;
   /** A version the user chose to skip: not offered again unless they look for updates themselves. */

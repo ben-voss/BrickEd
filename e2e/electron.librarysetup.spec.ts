@@ -87,7 +87,11 @@ test("first use: set up the library and Rebrickable's data by downloading them, 
   const server = http.createServer((req, res) => {
     const body = served[req.url ?? ""];
     if (!body) return void res.writeHead(404).end();
-    res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": body.byteLength }).end(body);
+    // As LDraw's and Rebrickable's servers do: an ETag, and 304 when asked for what is already there.
+    const etag = `"${zlib.crc32(body).toString(16)}-${body.byteLength}"`;
+    if (req.headers["if-none-match"] === etag) return void res.writeHead(304, { ETag: etag }).end();
+    const headers = { "Content-Type": "application/octet-stream", "Content-Length": body.byteLength, ETag: etag };
+    res.writeHead(200, headers).end(req.method === "HEAD" ? undefined : body);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
@@ -163,14 +167,31 @@ test("first use: set up the library and Rebrickable's data by downloading them, 
     await setup.getByRole("button", { name: "Done" }).click();
     await expect(setup).toBeHidden();
 
-    // Settings > Library: the zips, and an update. The official one has changed; the old one is kept.
-    served["/complete.zip"] = await official("2");
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("menu", "settings"));
+    // Settings > Library: what is in use, checked once downloaded: the latest.
+    const openSettings = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("menu", "settings"));
+    await openSettings();
     const dialog = win.locator("dialog.settings[open]");
     await dialog.getByRole("tab", { name: "Library" }).click();
-    await expect(dialog.locator(".current .path")).toHaveText(libraryDir);
-    await expect(dialog.getByTestId("library-zips")).toContainText("complete.zip");
-    await expect(dialog.getByTestId("library-zips")).toContainText("ldrawunf.zip");
+    const libSettings = dialog.getByTestId("setup-library");
+    await expect(libSettings.getByTestId("setup-library-path")).toHaveText(libraryDir);
+    await expect(libSettings.getByTestId("library-stats")).toContainText("the latest");
+    await expect(libSettings.getByTestId("download-start")).toBeDisabled();
+    await expect(dialog.getByTestId("check-updates")).toBeChecked();
+
+    // The official zip has changed: Check Now says so (asking the server, not downloading).
+    served["/complete.zip"] = await official("2");
+    await dialog.getByTestId("check-now").click();
+    await expect(libSettings.getByTestId("library-update-available")).toBeVisible();
+    await expect(libSettings.getByTestId("library-newer")).toContainText("A newer complete.zip");
+    await expect(dialog.getByTestId("update-checks")).toContainText("Checked today at");
+    // So does the start page, until put off.
+    await win.keyboard.press("Escape");
+    const notice = win.getByTestId("update-notice");
+    await expect(notice).toContainText("Newer LDraw parts are on library.ldraw.org");
+    await notice.getByTestId("update-notice-open").click();
+    await expect(dialog.getByTestId("setup-library")).toBeVisible();
+
+    // Download the Latest: the official one is updated; the old one is kept.
     const updates = dialog.getByTestId("library-downloader");
     await updates.getByTestId("download-start").click();
     await expect(updates.getByTestId("progress-official")).toContainText("Updated", { timeout: 60_000 });
@@ -179,13 +200,24 @@ test("first use: set up the library and Rebrickable's data by downloading them, 
     expect(backups).toHaveLength(1);
     expect(fs.readdirSync(path.join(libraryDir, "backups", backups[0]))).toEqual(["complete.zip"]);
     expect(Buffer.compare(fs.readFileSync(path.join(libraryDir, "complete.zip")), Buffer.from(served["/complete.zip"]))).toBe(0);
+    // Checked again: the latest, and the notice is gone.
+    await expect(libSettings.getByTestId("library-update-available")).toBeHidden();
+    await expect(libSettings.getByTestId("library-stats")).toContainText("the latest");
+    await win.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(notice).toBeHidden();
 
-    // Rebrickable's data is in use, read from the zip; and it can't be downloaded again today.
-    await expect(dialog.locator(".current-data")).toContainText(rebrickableDir);
-    await expect(dialog.locator(".current-data")).toContainText("1 parts");
-    const rbUpdates = dialog.getByTestId("rebrickable-downloader");
-    await expect(rbUpdates.getByTestId("download-start")).toBeDisabled();
-    await expect(rbUpdates.getByTestId("download-later")).toContainText("at most once a day");
+    // Rebrickable's data is in use, read from the zip; it is the latest, and can't be downloaded again today anyway.
+    // (Its close event comes a moment after it is hidden: one sent before then is lost, so try again.)
+    await expect(async () => {
+      await openSettings();
+      await expect(dialog).toBeVisible({ timeout: 1000 });
+    }).toPass();
+    const rbSettings = dialog.getByTestId("setup-rebrickable");
+    await expect(rbSettings.getByTestId("setup-rebrickable-path")).toHaveText(rebrickableDir);
+    await expect(rbSettings.getByTestId("rebrickable-stats")).toContainText("1 parts");
+    await expect(rbSettings.getByTestId("rebrickable-stats")).toContainText("the latest");
+    await expect(rbSettings.getByTestId("download-start")).toBeDisabled();
     expect(errors).toEqual([]);
   } finally {
     await app.close();
@@ -227,7 +259,8 @@ test("first use with a library but no Rebrickable data: offered once, then not a
     await second.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("menu", "settings"));
     const dialog = second.win.locator("dialog.settings[open]");
     await dialog.getByRole("tab", { name: "Library" }).click();
-    await expect(dialog.getByTestId("rebrickable-none")).toContainText("None yet");
+    // Its three ways, open, as the setup has them.
+    await expect(dialog.getByTestId("setup-rebrickable-download")).toBeVisible();
     await second.app.close();
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

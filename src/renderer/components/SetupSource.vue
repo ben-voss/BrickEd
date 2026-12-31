@@ -6,6 +6,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { Folder } from "lucide-vue-next";
 import { DOWNLOADS, type Download, type DownloadSource } from "@shared/downloads";
 import { host } from "../host";
 import { useLibraryStore } from "../stores/library";
@@ -22,7 +23,9 @@ import Downloader from "./Downloader.vue";
  * - I'll download it myself: links to the pages it is offered on, and to
  *   its files; then choose where they were put.
  *
- * Once set up it folds to a line saying what is in use, with Change.
+ * Once set up it folds to a line saying what is in use (with a button to
+ * show it in Finder), with Change. Settings puts more there, in its
+ * `details` slot, which is given `change` to open the three ways.
  */
 type Way = "download" | "folder" | "manual";
 
@@ -106,10 +109,26 @@ function downloaded(d: Download) {
       {{ title }}
       <slot name="badge" />
     </h3>
-    <p class="intro"><slot /></p>
-    <p v-if="!open" class="in-use">
-      Using <code>{{ inUse }}</code>. <button class="link" :data-testid="`setup-${source}-change`" @click="changing = true">Change</button>
-    </p>
+    <p v-if="$slots.default" class="intro"><slot /></p>
+    <template v-if="!open">
+      <p class="in-use">
+        Using <code class="path" :data-testid="`setup-${source}-path`">{{ inUse }}</code>
+        <button
+          v-if="host.showInFolder && inUse"
+          class="reveal"
+          title="Show in Finder"
+          aria-label="Show in Finder"
+          :data-testid="`setup-${source}-reveal`"
+          @click="host.showInFolder(inUse)"
+        >
+          <Folder :size="14" />
+        </button>
+        <template v-if="!$slots.details"
+          >. <button class="link" :data-testid="`setup-${source}-change`" @click="changing = true">Change</button></template
+        >
+      </p>
+      <slot name="details" :change="() => (changing = true)" />
+    </template>
     <template v-else>
       <div class="ways" role="radiogroup" :aria-label="`How to set up ${title.toLowerCase()}`">
         <label :class="{ on: way === 'download' }">
@@ -190,6 +209,9 @@ function downloaded(d: Download) {
           <li><button class="link" :data-testid="`setup-${source}-choose`" @click="way = 'folder'">Choose that folder</button>.</li>
         </ol>
       </div>
+      <p v-if="ready" class="cancel">
+        <button class="link" :data-testid="`setup-${source}-cancel`" @click="changing = false">Cancel</button>
+      </p>
     </template>
   </section>
 </template>
@@ -217,6 +239,24 @@ h3 {
 }
 .in-use {
   margin: 0;
+  font-size: 12px;
+}
+.in-use .path {
+  user-select: text;
+}
+.reveal {
+  display: inline-grid;
+  place-items: center;
+  margin-left: 2px;
+  padding: 2px 4px;
+  vertical-align: -3px;
+  color: var(--muted);
+}
+.reveal:hover {
+  color: var(--text);
+}
+.cancel {
+  margin: 8px 0 0;
   font-size: 12px;
 }
 .ways {

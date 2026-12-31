@@ -101,6 +101,8 @@ export interface Settings {
   };
   /** The version whose release notes the Start page was told not to show ("" for none): a new version's show again. */
   releaseNotesHidden: string;
+  /** The newer files the Start page was told not to tell of ("" for none): newer ones still are told of again. */
+  updatesPutOff: string;
   calibration: CalibrationRecord;
 }
 
@@ -148,6 +150,7 @@ export const DEFAULTS: Readonly<Settings> = {
   imageTransparent: false,
   instructions: { format: "pdf", size: "A4", landscape: true, fade: true, cover: true, partsList: true, callouts: true },
   releaseNotesHidden: "",
+  updatesPutOff: "",
   calibration: { asked: false, gpu: "", at: "" },
 };
 
@@ -166,6 +169,7 @@ const STORAGE: Record<Key, string> = {
   imageTransparent: "bricked.image.transparent",
   instructions: "bricked.instructions",
   releaseNotesHidden: "bricked.start.notesHidden",
+  updatesPutOff: "bricked.start.updatesPutOff",
   calibration: "bricked.render.calibration",
 };
 
@@ -232,6 +236,7 @@ const CHECKS: { [K in Key]: Settings[K] extends object ? Record<keyof Settings[K
     callouts: isBool,
   },
   releaseNotesHidden: (v) => typeof v === "string",
+  updatesPutOff: (v) => typeof v === "string",
   calibration: { asked: isBool, gpu: (v) => typeof v === "string", at: (v) => typeof v === "string" },
 };
 

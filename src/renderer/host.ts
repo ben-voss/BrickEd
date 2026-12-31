@@ -15,7 +15,7 @@ import {
 } from "@shared/ipc";
 import { baseName, fillName } from "@shared/exportName";
 import type { PartColourData, RebrickableStatus } from "@shared/rebrickable";
-import type { Download, DownloadSource } from "@shared/downloads";
+import type { Download, DownloadSource, UpdatesStatus } from "@shared/downloads";
 import { findViewState, putViewState, type ViewState, type ViewStateEntry } from "@shared/viewState";
 import { addRecent, recentKey, setThumbnail, validRecent, validThumbnail, type RecentFile } from "@shared/recent";
 
@@ -57,6 +57,8 @@ export interface Host {
   onLibraryChanged(handler: (status: LibraryStatus) => void): void;
   /** A native picker for Rebrickable's data (Electron), or null (the browser can't name files on the server). */
   readonly chooseFile: ((title: string, start: string | null, filter: ExportFilter) => Promise<string | null>) | null;
+  /** Shows a file or folder in Finder, selected (Electron), or null where there is none (the browser can't). */
+  readonly showInFolder: ((path: string) => void) | null;
   /** Another window chose other Rebrickable data (Electron). */
   onRebrickableChanged(handler: (status: RebrickableStatus) => void): void;
   /** How a file was left, if its text is unchanged since (see shared/viewState). */
@@ -143,6 +145,25 @@ export async function startDownload(source: DownloadSource, path: string, files:
   return body;
 }
 
+/** The checks for newer files on LDraw's and Rebrickable's servers (asking starts those due, as BrickEd starts: see main/updates.ts). */
+export async function updatesStatus(): Promise<UpdatesStatus> {
+  const r = await fetch(`${LIBRARY_BASE}library/updates`);
+  if (!r.ok) throw new Error(`Couldn't read the checks for updates (${r.status})`);
+  return r.json();
+}
+
+/** Checks for updates now (`check`), or turns the checks as BrickEd starts on or off. */
+export async function setUpdates(request: { check?: true; enabled?: boolean }): Promise<UpdatesStatus> {
+  const r = await fetch(`${LIBRARY_BASE}library/updates`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+  const body = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+  if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
+  return body;
+}
+
 /** Stops a source's download under way. */
 export async function stopDownload(source: DownloadSource): Promise<Download> {
   const r = await fetch(`${LIBRARY_BASE}${source}/download/stop`, { method: "POST" });
@@ -213,6 +234,7 @@ function electronHost(api: NonNullable<Window["bricked"]>): Host {
     onCloseRequest: (h) => api.onCloseRequest(h),
     chooseFolder: (title, start) => api.chooseFolder(title, start),
     chooseFile: (title, start, filter) => api.chooseFile(title, start, filter),
+    showInFolder: (path) => api.showInFolder(path),
     onRebrickableChanged: (h) => api.onRebrickableChanged(h),
     onLibraryChanged: (h) => api.onLibraryChanged(h),
     getViewState: (key, hash) => api.getViewState(key, hash),
@@ -422,6 +444,7 @@ function webHost(): Host {
     },
     chooseFolder: null,
     chooseFile: null,
+    showInFolder: null,
     onRebrickableChanged: () => {},
     onLibraryChanged: () => {},
     getViewState: async (key, hash) => findViewState(webViewStates(), key, hash),

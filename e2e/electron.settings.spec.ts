@@ -62,13 +62,22 @@ test("Settings > Library switches the library, saves it, and redraws the open mo
     const dialog = win.locator("dialog.settings[open]");
     await expect(dialog).toBeVisible();
     await dialog.getByRole("tab", { name: "Library" }).click();
-    await expect(dialog.locator(".current .path")).toHaveText(shared);
-    await expect(dialog.getByRole("button", { name: "Browse…" })).toBeVisible();
+    // What is in use, with a button to show it in Finder, and how many parts it has.
+    const lib = dialog.getByTestId("setup-library");
+    await expect(lib.getByTestId("setup-library-path")).toHaveText(shared);
+    await expect(lib.getByTestId("setup-library-reveal")).toBeVisible();
+    await expect(lib.getByTestId("library-stats")).toContainText(/[\d,]+ parts · \d+ colours/);
 
-    await dialog.getByLabel("Library folder").fill(other);
-    await dialog.getByRole("button", { name: "Use this library" }).click();
-    await expect(dialog.locator("p.done")).toContainText(`Now using ${other}`, { timeout: 120_000 });
-    await expect(dialog.locator(".current")).toContainText("0 example models");
+    // Change… opens the setup's three ways; Cancel folds them again.
+    await lib.getByTestId("settings-library-change").click();
+    await lib.getByTestId("setup-library-cancel").click();
+    await expect(lib.getByTestId("setup-library-path")).toHaveText(shared);
+    await lib.getByTestId("settings-library-change").click();
+    await lib.getByTestId("setup-library-folder").check();
+    await expect(lib.getByRole("button", { name: "Browse…" })).toBeVisible();
+    await lib.getByLabel("Library folder").fill(other);
+    await lib.getByRole("button", { name: "Use this" }).click();
+    await expect(lib.getByTestId("setup-library-path")).toHaveText(other, { timeout: 120_000 });
     expect(JSON.parse(fs.readFileSync(settingsFile, "utf8"))).toEqual({ libraryPath: other });
 
     // The model is still open, redrawn from the new library.
@@ -95,7 +104,7 @@ test("Settings > Library switches the library, saves it, and redraws the open mo
   }
 });
 
-test("Settings > Rebrickable data: the development copy is read at startup; a fresher file is used and saved", async () => {
+test("Settings > Library > Rebrickable's part data: the development copy is read at startup; a fresher file is used and saved", async () => {
   test.skip(!fs.existsSync(path.join(root, "out/main/index.js")), "run npm run build first");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bricked-rb-"));
   const settingsFile = path.join(tmp, "settings.json");
@@ -134,19 +143,22 @@ test("Settings > Rebrickable data: the development copy is read at startup; a fr
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("menu", "settings"));
     const dialog = win.locator("dialog.settings[open]");
     await dialog.getByRole("tab", { name: "Library" }).click();
-    await expect(dialog.locator(".current-data")).toContainText("a copy for development");
-    await dialog.getByLabel("Rebrickable data file").fill(fresher);
-    await dialog.getByRole("button", { name: "Use this data" }).click();
-    await expect(dialog.getByRole("status")).toContainText(`Now using ${fresher}`);
-    await expect(dialog.locator(".current-data")).toContainText("saved in settings");
+    const rb = dialog.getByTestId("setup-rebrickable");
+    await expect(rb.getByTestId("rebrickable-stats")).toContainText("a copy for development");
+    // Updated by downloading into the default folder.
+    await expect(rb.getByTestId("rebrickable-downloader")).toBeVisible();
+    await rb.getByTestId("settings-rebrickable-change").click();
+    await rb.getByTestId("setup-rebrickable-folder").check();
+    await rb.getByLabel("Rebrickable data").fill(fresher);
+    await rb.getByRole("button", { name: "Use this" }).click();
+    await expect(rb.getByTestId("setup-rebrickable-path")).toHaveText(fresher);
+    await expect(rb.getByTestId("rebrickable-stats")).toContainText("1 parts");
+    await expect(rb.getByTestId("rebrickable-stats")).not.toContainText("a copy for development");
     expect((await data()).partColours["3001"]).toEqual([4]);
     expect(JSON.parse(fs.readFileSync(settingsFile, "utf8")).rebrickablePath).toBe(fresher);
-
-    // And back to the default (here, the development copy again).
-    await dialog.getByRole("button", { name: "Use the default folder" }).click();
-    await expect(dialog.locator(".current-data")).toContainText("a copy for development");
-    expect((await data()).partColours["3001"].length).toBeGreaterThan(20);
-    expect(JSON.parse(fs.readFileSync(settingsFile, "utf8")).rebrickablePath).toBeUndefined();
+    // Its tables unzipped: BrickEd can't update them.
+    await expect(rb.getByTestId("rebrickable-downloader")).toBeHidden();
+    await expect(rb).toContainText("BrickEd can only update Rebrickable's all_downloads.zip");
   } finally {
     await app.close();
   }

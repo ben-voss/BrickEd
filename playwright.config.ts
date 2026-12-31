@@ -4,6 +4,10 @@
 
 import { defineConfig } from "@playwright/test";
 
+// The tests never ask LDraw's or Rebrickable's servers for updates as BrickEd starts (see src/main/updates.ts):
+// the dev servers and the Electron apps they start inherit this.
+process.env.BRICKED_NO_UPDATE_CHECK = "1";
+
 // Render and editing checks, driven through the real app.
 // - "web" runs against the web dev server (started here if it isn't running).
 // - "electron" launches the built app (run `npm run build` first).

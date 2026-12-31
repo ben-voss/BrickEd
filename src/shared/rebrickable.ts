@@ -33,7 +33,13 @@ export interface RebrickableStatus {
   saved: string | null;
   /** The folder BrickEd downloads the data into, used when no other is chosen. */
   defaultPath: string;
-  /** Rebrickable's tables in the folder in use (none for a zip). */
+  /**
+   * The folder its zip is downloaded into to update it: the folder in use, or
+   * the one holding the all_downloads.zip in use. Null for other data (a zip
+   * of another name), which BrickEd can't update.
+   */
+  folder: string | null;
+  /** Rebrickable's zip in that folder, if there. */
   files: DownloadedFile[];
   /** `none`: there is no data yet (nothing chosen, nothing downloaded). */
   state: "none" | "loading" | "ready" | "error";

@@ -21,6 +21,10 @@ test("Settings: renderer and its parameters", async ({ page }) => {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const dialog = page.locator("dialog.settings[open]");
   await expect(dialog).toBeVisible();
+  // Library is the first tab, and the one shown first.
+  await expect(dialog.getByRole("tab").first()).toHaveText("Library");
+  await expect(dialog.getByRole("tab", { name: "Library" })).toHaveAttribute("aria-selected", "true");
+  await dialog.getByRole("tab", { name: "Rendering" }).click();
   await expect(dialog.getByRole("tab", { name: "Rendering" })).toHaveAttribute("aria-selected", "true");
 
   await dialog.getByRole("radio", { name: "Editor" }).click();
@@ -60,13 +64,23 @@ test("Settings: library tab shows the library in use and refuses folders that ar
   await dialog.getByRole("tab", { name: "Library" }).click();
 
   const status = await page.evaluate(() => fetch("/api/library").then((r) => r.json()));
-  await expect(dialog.locator(".current .path")).toHaveText(status.path);
-  await expect(dialog.locator(".current")).toContainText(/[\d,]+ parts · \d+ colours/);
+  const lib = dialog.getByTestId("setup-library");
+  await expect(lib.getByTestId("setup-library-path")).toHaveText(status.path);
+  await expect(lib.getByTestId("library-stats")).toContainText(/[\d,]+ parts · \d+ colours/);
+  // The browser can't show a folder in Finder.
+  await expect(lib.getByTestId("setup-library-reveal")).toHaveCount(0);
 
-  const input = dialog.getByLabel("Library folder");
-  await input.fill("/no/such/folder");
-  await dialog.getByRole("button", { name: "Use this library" }).click();
-  await expect(dialog.locator("p.error")).toContainText("doesn't exist");
+  await lib.getByTestId("settings-library-change").click();
+  await lib.getByTestId("setup-library-folder").check();
+  await lib.getByLabel("Library folder").fill("/no/such/folder");
+  await lib.getByRole("button", { name: "Use this" }).click();
+  await expect(lib.getByRole("alert")).toContainText("doesn't exist");
+  // Closing Settings cancels Change…: it opens again folded.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(lib.getByTestId("setup-library-path")).toHaveText(status.path);
+  await expect(lib.getByTestId("setup-library-folder")).toHaveCount(0);
   // Nothing changed.
   expect(await page.evaluate(() => fetch("/api/library").then((r) => r.json()))).toEqual(status);
 });
@@ -77,15 +91,16 @@ test("Settings: Rebrickable data shows what's in use and refuses a file that isn
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const dialog = page.locator("dialog.settings[open]");
   await dialog.getByRole("tab", { name: "Library" }).click();
-  const current = dialog.locator(".current-data");
-  await expect(current.locator(".path")).toHaveText(before.path);
-  await expect(current).toContainText(/made .+ · [\d,]+ parts/);
+  const rb = dialog.getByTestId("setup-rebrickable");
+  await expect(rb.getByTestId("setup-rebrickable-path")).toHaveText(before.path);
+  await expect(rb.getByTestId("rebrickable-stats")).toContainText(/[\d,]+ parts · made .+/);
 
   // A file that doesn't exist is refused, and nothing changes (nothing is saved either).
-  const input = dialog.getByLabel("Rebrickable data file");
-  await input.fill("/no/such/all_downloads.zip");
-  await dialog.getByRole("button", { name: "Use this data" }).click();
-  await expect(dialog.getByRole("status")).toContainText("doesn't exist");
+  await rb.getByTestId("settings-rebrickable-change").click();
+  await rb.getByTestId("setup-rebrickable-folder").check();
+  await rb.getByLabel("Rebrickable data").fill("/no/such/all_downloads.zip");
+  await rb.getByRole("button", { name: "Use this" }).click();
+  await expect(rb.getByRole("alert")).toContainText("doesn't exist");
   const after = await page.evaluate(() => fetch("/api/rebrickable").then((r) => r.json()));
   expect(after).toMatchObject({ path: before.path, saved: before.saved, generation: before.generation });
   await page.keyboard.press("Escape");

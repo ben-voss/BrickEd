@@ -81,7 +81,7 @@ function closeSetup() {
   // Set up now: the first-time offer of render settings follows.
   if (library.status?.path) offerCalibration();
 }
-const settingsTab = ref<SettingsTab>("rendering");
+const settingsTab = ref<SettingsTab>("library");
 /** Opens Settings (menu, toolbar, or the parts panel when there is no library); detail names the tab. */
 function openSettings(e: Event) {
   const tab = (e as CustomEvent<SettingsTab | undefined>).detail;
@@ -228,6 +228,8 @@ onMounted(async () => {
   // No usable library (the first time BrickEd is used), or no Rebrickable data (unless put off): set them up.
   const library = useLibraryStore();
   void library.load().then(async () => {
+    // Asking starts the day's check for newer files (unless turned off): the Start page says if there are.
+    void library.loadUpdates();
     if (library.status && !library.status.path) return openSetup();
     const rb = await rebrickableStatus().catch(() => null);
     if (rb?.state === "none" && !localStorage.getItem(REBRICKABLE_LATER)) return openSetup();

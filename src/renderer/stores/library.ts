@@ -15,9 +15,12 @@ import {
   rebrickableStatus,
   setLibrary,
   setRebrickable,
+  setUpdates,
+  updatesStatus,
   type ModelEntry,
 } from "../host";
 import type { PartColourData, RebrickableStatus } from "@shared/rebrickable";
+import type { UpdatesStatus } from "@shared/downloads";
 import { partNumber } from "@core/document/partsList";
 import type { Candidate } from "@core/flex/pathFile";
 import { resetPartGraphics } from "../thumbnails";
@@ -252,6 +255,37 @@ export const useLibraryStore = defineStore("library", () => {
     partData.value = await rebrickableData();
   }
 
+  /** Whether LDraw's or Rebrickable's servers have newer files (see main/updates.ts); null until asked. */
+  const updates = ref<UpdatesStatus | null>(null);
+  let updatesTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Reads the checks for updates (asking starts those due, as BrickEd starts), and again while one runs. */
+  async function loadUpdates() {
+    try {
+      updates.value = await updatesStatus();
+    } catch {
+      return;
+    }
+    if (updates.value.checking && !updatesTimer)
+      updatesTimer = setTimeout(() => {
+        updatesTimer = null;
+        void loadUpdates();
+      }, 1000);
+  }
+  /** Checks for updates now. Throws with the reason if it can't. */
+  async function checkUpdates() {
+    updates.value = { ...(updates.value ?? { enabled: true, library: null, rebrickable: null }), checking: true };
+    try {
+      updates.value = await setUpdates({ check: true });
+    } catch (err) {
+      await loadUpdates();
+      throw err;
+    }
+  }
+  /** Turns the checks as BrickEd starts on or off. */
+  async function setCheckUpdates(enabled: boolean) {
+    updates.value = await setUpdates({ enabled });
+  }
+
   const partKey = (file: string) => partNumber(file.trim().replace(/\\/g, "/")).toLowerCase();
   /** The colours a part was made in (LDraw codes), or null when Rebrickable doesn't know the part (or isn't read yet). */
   function madeIn(file: string): ReadonlySet<number> | null {
@@ -304,6 +338,10 @@ export const useLibraryStore = defineStore("library", () => {
     partData,
     changeRebrickable,
     refreshRebrickable,
+    updates,
+    loadUpdates,
+    checkUpdates,
+    setCheckUpdates,
     madeIn,
     partKey,
     partsMadeIn,

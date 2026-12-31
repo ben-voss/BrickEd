@@ -16,8 +16,12 @@ and [links](https://example.com) in them.
 
 - The first time BrickEd is used, it offers to download the LDraw library from library.ldraw.org (official and
   unofficial parts), to use a folder you have, or to link to LDraw's pages to download it yourself.
-- **Settings › Library › Download the Latest** updates the library's zips. A zip that has changed replaces the old one,
-  which is kept in `backups/`.
+- **Settings › Library**, now the first tab, shows each as the setup does: the folder in use (the folder button shows it in Finder), how
+  many parts it has, and **Change…** to choose again. **Download the Latest** updates the files there; one that has
+  changed replaces the old one, which is kept in `backups/`.
+- Once a day as BrickEd starts, it asks LDraw's and Rebrickable's servers whether they have newer files, without
+  downloading them. Settings shows **Update available**, and the Start page says so, until put off. **Check Now** asks
+  straight away, and a checkbox turns the check off.
 - Rebrickable's data no longer comes with BrickEd: the setup downloads it too (`all_downloads.zip`, about 21 MB),
   takes a zip or folder you have, or links to Rebrickable's page to download it yourself. Settings downloads the latest, at most once a
   day, as Rebrickable asks.
