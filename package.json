@@ -12,6 +12,8 @@
   "scripts": {
     "dev": "electron-vite dev",
     "dev:web": "vite --config vite.web.config.ts",
+    "dev:first-run": "electron-vite dev -- --first-run",
+    "dev:web:first-run": "vite --config vite.web.config.ts --port 5181 -- --first-run",
     "build": "npm run typecheck && electron-vite build",
     "build:web": "vite build --config vite.web.config.ts",
     "dist": "npm run build && electron-builder",

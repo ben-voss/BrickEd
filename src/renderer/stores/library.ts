@@ -15,9 +15,12 @@ import {
   rebrickableStatus,
   setLibrary,
   setRebrickable,
+  setUpdates,
+  updatesStatus,
   type ModelEntry,
 } from "../host";
 import type { PartColourData, RebrickableStatus } from "@shared/rebrickable";
+import type { UpdatesStatus } from "@shared/downloads";
 import { partNumber } from "@core/document/partsList";
 import type { Candidate } from "@core/flex/pathFile";
 import { resetPartGraphics } from "../thumbnails";
@@ -91,7 +94,7 @@ export const useLibraryStore = defineStore("library", () => {
         index.value = {};
         colors.value = [];
         examples.value = [];
-        error.value = "No LDraw library: choose one in Settings.";
+        error.value = "No LDraw library: set one up in Settings › Library.";
         loaded.value = true;
         return;
       }
@@ -206,6 +209,11 @@ export const useLibraryStore = defineStore("library", () => {
     await reload(await setLibrary(path));
   }
 
+  /** Reads which library is in use again, and reloads if it changed (after a download, say). */
+  async function refresh() {
+    await reload(await libraryStatus());
+  }
+
   host.onLibraryChanged((s) => void reload(s));
 
   // ---- Rebrickable's data ----
@@ -232,14 +240,50 @@ export const useLibraryStore = defineStore("library", () => {
     if (!partData.value) await (rebrickableLoad = loadRebrickable());
     return partData.value;
   }
+  /** Reads Rebrickable's data again (after a download, say): its status at once, then the data. */
+  async function refreshRebrickable() {
+    rebrickable.value = await rebrickableStatus();
+    await (rebrickableLoad = loadRebrickable());
+  }
   host.onRebrickableChanged((s) => {
     if (!rebrickable.value || s.generation > rebrickable.value.generation) rebrickableLoad = loadRebrickable();
   });
 
-  /** Uses the Rebrickable data in `path` from now on (null: the copy shipped with BrickEd). Throws with the reason if it can't. */
+  /** Uses the Rebrickable data in `path` from now on (null: the default folder). Throws with the reason if it can't. */
   async function changeRebrickable(path: string | null) {
     rebrickable.value = await setRebrickable(path);
     partData.value = await rebrickableData();
+  }
+
+  /** Whether LDraw's or Rebrickable's servers have newer files (see main/updates.ts); null until asked. */
+  const updates = ref<UpdatesStatus | null>(null);
+  let updatesTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Reads the checks for updates (asking starts those due, as BrickEd starts), and again while one runs. */
+  async function loadUpdates() {
+    try {
+      updates.value = await updatesStatus();
+    } catch {
+      return;
+    }
+    if (updates.value.checking && !updatesTimer)
+      updatesTimer = setTimeout(() => {
+        updatesTimer = null;
+        void loadUpdates();
+      }, 1000);
+  }
+  /** Checks for updates now. Throws with the reason if it can't. */
+  async function checkUpdates() {
+    updates.value = { ...(updates.value ?? { enabled: true, library: null, rebrickable: null }), checking: true };
+    try {
+      updates.value = await setUpdates({ check: true });
+    } catch (err) {
+      await loadUpdates();
+      throw err;
+    }
+  }
+  /** Turns the checks as BrickEd starts on or off. */
+  async function setCheckUpdates(enabled: boolean) {
+    updates.value = await setUpdates({ enabled });
   }
 
   const partKey = (file: string) => partNumber(file.trim().replace(/\\/g, "/")).toLowerCase();
@@ -286,12 +330,18 @@ export const useLibraryStore = defineStore("library", () => {
     substitutes,
     load,
     reload,
+    refresh,
     change,
     colorOf,
     describe,
     rebrickable,
     partData,
     changeRebrickable,
+    refreshRebrickable,
+    updates,
+    loadUpdates,
+    checkUpdates,
+    setCheckUpdates,
     madeIn,
     partKey,
     partsMadeIn,

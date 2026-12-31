@@ -29,6 +29,7 @@ import type { ViewStateEntry } from "@shared/viewState";
 import { ViewStates } from "./viewStates";
 import { htmlToPdf } from "./pdf";
 import { RecentFiles, type RecentNote } from "./recentFiles";
+import { defaultLibrary, defaultRebrickable, setUpFirstRun } from "./firstRun";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** Set by automated tests: keep windows off screen, and never ask anything on close. */
@@ -40,6 +41,9 @@ const OPEN_FILTERS = [
   { name: "LDraw Models", extensions: ["ldr", "mpd", "dat"] },
   { name: "Studio Models", extensions: ["io"] },
 ];
+
+// --first-run: as if BrickEd had never been used, in a new folder of its own (see firstRun.ts).
+setUpFirstRun();
 
 // Tests run with a data folder of their own (local storage, window layout), so they
 // neither wait on the lock of a copy of the app you have open nor change its settings.
@@ -55,12 +59,18 @@ const RESOURCES = app.isPackaged ? process.resourcesPath : path.join(app.getAppP
 /**
  * LDRAW_LIBRARY, then the folder saved in settings, then a default: the project's `library/` folder in development,
  * `library/` in the app's data folder once packaged (no library is shipped). With none of them usable the app still
- * starts, and the window opens Settings to choose one (as do the dev servers' pages).
+ * starts, and the window offers to set one up (as do the dev servers' pages): to download LDraw's zips into the default
+ * folder, say. BRICKED_DEFAULT_LIBRARY names another default (tests and --first-run use it, to start with none).
  */
 const library = new LibraryHost(
-  app.isPackaged ? path.join(app.getPath("userData"), "library") : path.join(app.getAppPath(), "library"),
+  defaultLibrary(app.isPackaged ? path.join(app.getPath("userData"), "library") : path.join(app.getAppPath(), "library")),
   [],
-  path.join(RESOURCES, "rebrickable/all_downloads.zip"),
+  // Rebrickable's data: downloaded into rebrickable/ in the app's data folder once packaged (none is shipped);
+  // in development, the project's rebrickable/ folder, else a zip of the tables in resources/rebrickable/.
+  ...defaultRebrickable(
+    app.isPackaged ? path.join(app.getPath("userData"), "rebrickable") : path.join(app.getAppPath(), "rebrickable"),
+    app.isPackaged ? "" : path.join(RESOURCES, "rebrickable/all_downloads.zip"),
+  ),
 );
 // Rebrickable's data is read as the app starts (a few seconds the first time; then from its summary).
 void library.rebrickable.load().catch(() => undefined);
@@ -358,6 +368,10 @@ ipcMain.handle(IPC.chooseFile, async (e, title: string, start: string | null, fi
   const win = senderWindow(e);
   const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
   return r.canceled ? null : (r.filePaths[0] ?? null);
+});
+
+ipcMain.on(IPC.showInFolder, (_e, file: unknown) => {
+  if (typeof file === "string" && path.isAbsolute(file) && fs.existsSync(file)) shell.showItemInFolder(file);
 });
 
 ipcMain.handle(IPC.chooseFolder, async (e, title: string, start: string | null) => {

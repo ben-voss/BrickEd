@@ -6,13 +6,14 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { Box, BookOpen, FilePlus, FolderOpen, X } from "lucide-vue-next";
+import { Box, BookOpen, Download, FilePlus, FolderOpen, X } from "lucide-vue-next";
 import iconUrl from "../../../resources/icon.svg?url";
 import changelog from "../../../CHANGELOG.md?raw";
 import { version } from "../../../package.json";
 import { releaseNotes } from "@shared/releaseNotes";
 import type { RecentFile } from "@shared/recent";
 import { useEditorStore } from "../stores/editor";
+import { useLibraryStore } from "../stores/library";
 import { useSetting } from "../settings";
 import { host } from "../host";
 
@@ -20,7 +21,9 @@ import { host } from "../host";
  * The Start page: what the window shows before a document is opened (and
  * once the last one is closed). It makes a new model or opens one, lists the
  * files opened lately, and shows this version's release notes until told not
- * to (a new version's notes show again).
+ * to (a new version's notes show again). When LDraw's or Rebrickable's
+ * servers have newer files (see main/updates.ts), it says so, until put off
+ * (it says so again for files newer still).
  */
 const store = useEditorStore();
 const mod = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl+";
@@ -52,6 +55,27 @@ function whenOf(at: number) {
   return dayFormat.format(at);
 }
 
+const library = useLibraryStore();
+/** The newer files worth telling about, of each source, as "source:file:date": the notice put off is the one for these. */
+const newer = computed(() => {
+  const u = library.updates;
+  const of = (source: "library" | "rebrickable") => (u?.[source]?.files ?? []).filter((f) => f.notify).map((f) => ({ source, ...f }));
+  return [...of("library"), ...of("rebrickable")];
+});
+const putOff = useSetting("updatesPutOff");
+const signature = computed(() => newer.value.map((f) => `${f.source}:${f.file}:${f.modified ?? ""}`).join("|"));
+const notice = computed(() => {
+  if (!newer.value.length || putOff.value === signature.value) return null;
+  const sources = new Set(newer.value.map((f) => f.source));
+  const latest = Math.max(...newer.value.map((f) => f.modified ?? 0));
+  const from = latest ? ` (from ${new Date(latest).toLocaleDateString(undefined, { day: "numeric", month: "long" })})` : "";
+  if (sources.size > 1) return "Newer LDraw parts and Rebrickable data are available.";
+  return sources.has("library")
+    ? `Newer LDraw parts are on library.ldraw.org${from}.`
+    : `Newer Rebrickable data is on rebrickable.com${from}.`;
+});
+const openUpdates = () => window.dispatchEvent(new CustomEvent("bricked:settings", { detail: "library" }));
+
 // Another window may have opened files meanwhile (Electron tells every window; this is for when it didn't).
 const refresh = () => void store.loadRecent();
 onMounted(() => {
@@ -75,6 +99,13 @@ onBeforeUnmount(() => window.removeEventListener("focus", refresh));
       <p v-if="store.error" class="error" role="alert">
         {{ store.error }}
         <button class="dismiss" aria-label="Dismiss" @click="store.error = null"><X :size="14" /></button>
+      </p>
+
+      <p v-if="notice" class="update" data-testid="update-notice">
+        <Download :size="16" class="icon" />
+        <span>{{ notice }}</span>
+        <button class="primary" data-testid="update-notice-open" @click="openUpdates">Update…</button>
+        <button class="link" data-testid="update-notice-later" @click="putOff = signature">Not now</button>
       </p>
 
       <div class="columns" :class="{ single: !notesShown }">
@@ -207,6 +238,30 @@ h1 {
   border-radius: 6px;
   color: var(--text);
   font-size: 13px;
+}
+.update {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 20px;
+  padding: 8px 10px;
+  border: 1px solid #e7b351;
+  border-radius: 6px;
+  background: rgba(231, 179, 81, 0.08);
+  font-size: 13px;
+}
+.update span {
+  flex: 1;
+}
+.update .icon {
+  color: #e7b351;
+}
+.update .primary {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+}
+.update .link {
+  color: var(--muted);
 }
 .dismiss {
   margin-left: auto;

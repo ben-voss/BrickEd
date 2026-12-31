@@ -161,7 +161,7 @@ describe("RebrickableHost", () => {
     return file;
   };
   const get = async <T>(host: RebrickableHost, route: string) => {
-    const r = (await host.handle(route, "GET", async () => ""))!;
+    const r = (await host.handle(route, new URLSearchParams(), "GET", async () => ""))!;
     return { status: r.status, body: JSON.parse(r.body) as T };
   };
 
@@ -189,10 +189,50 @@ describe("RebrickableHost", () => {
     fs.mkdirSync(dir);
     for (const [t, rows] of Object.entries(TABLES)) fs.writeFileSync(path.join(dir, `${t}.csv.gz`), zlib.gzipSync(csv(rows)));
     const host = new RebrickableHost(zip("shipped.zip", { ...TABLES, elements: TABLES.elements.slice(0, 1) }));
-    const r = (await host.handle("rebrickable", "POST", async () => JSON.stringify({ path: dir })))!;
+    const r = (await host.handle("rebrickable", new URLSearchParams(), "POST", async () => JSON.stringify({ path: dir })))!;
     expect(r.status).toBe(200);
     expect(JSON.parse(r.body)).toMatchObject({ path: dir, saved: dir, state: "ready" });
     expect((await get<PartColourData>(host, "rebrickable/data")).body.partColours["3001"]).toEqual([0, 4, 14, 256]);
+  });
+
+  it("has none until its folder has some, using a fallback zip meanwhile", async () => {
+    const folder = path.join(tmp, "rebrickable");
+    const none = await get<RebrickableStatus>(new RebrickableHost(folder), "rebrickable");
+    expect(none.body).toMatchObject({ path: folder, defaultPath: folder, state: "none", files: [] });
+    // In development: the zip in resources/, while the folder has nothing.
+    const fallback = zip("all_downloads.zip");
+    const host = new RebrickableHost(folder, fallback);
+    expect((await get<RebrickableStatus>(host, "rebrickable")).body.path).toBe(fallback);
+    // Once the folder has Rebrickable's zip (as BrickEd downloads it), it is used, and read from the zip.
+    fs.mkdirSync(folder);
+    fs.renameSync(zip("downloaded.zip"), path.join(folder, "all_downloads.zip"));
+    const status = (await get<RebrickableStatus>(host, "rebrickable")).body;
+    expect(status.path).toBe(folder);
+    expect(status.files.map((f) => f.file)).toEqual(["all_downloads.zip"]);
+    expect((await get<PartColourData>(host, "rebrickable/data")).body.partColours["3001"]).toEqual([0, 4, 14, 256]);
+  });
+
+  it("is updated in the folder in use, or the one holding the all_downloads.zip in use", async () => {
+    const folder = path.join(tmp, "default");
+    const status = async (host: RebrickableHost) => (await get<RebrickableStatus>(host, "rebrickable")).body;
+    // The development copy: updated by downloading into the default folder.
+    expect((await status(new RebrickableHost(folder, zip("all_downloads.zip")))).folder).toBe(folder);
+    // Rebrickable's zip, chosen where it was downloaded to: updated there.
+    const downloads = path.join(tmp, "Downloads");
+    fs.mkdirSync(downloads);
+    fs.renameSync(zip("x.zip"), path.join(downloads, "all_downloads.zip"));
+    const host = new RebrickableHost(folder);
+    await host.use(path.join(downloads, "all_downloads.zip"));
+    expect(await status(host)).toMatchObject({ folder: downloads, files: [{ id: "all", file: "all_downloads.zip" }] });
+    // A folder of the tables, unzipped: not updated.
+    const tables = path.join(tmp, "tables");
+    fs.mkdirSync(tables);
+    for (const [t, rows] of Object.entries(TABLES)) fs.writeFileSync(path.join(tables, `${t}.csv`), csv(rows));
+    await host.use(tables);
+    expect(await status(host)).toMatchObject({ path: tables, folder: null });
+    // A zip of another name: not updated.
+    await host.use(zip("mine.zip"));
+    expect(await status(host)).toMatchObject({ folder: null, files: [] });
   });
 
   it("refuses a file that isn't Rebrickable's, and keeps the data in use", async () => {
@@ -203,13 +243,13 @@ describe("RebrickableHost", () => {
     host.onChange = changed;
     const notZip = path.join(tmp, "notes.txt");
     fs.writeFileSync(notZip, "hello");
-    const bad = (await host.handle("rebrickable", "POST", async () => JSON.stringify({ path: notZip })))!;
+    const bad = (await host.handle("rebrickable", new URLSearchParams(), "POST", async () => JSON.stringify({ path: notZip })))!;
     expect(bad.status).toBe(400);
     expect(JSON.parse(bad.body).error).toMatch(/isn't a zip/);
     const partialTables: Partial<typeof TABLES> = { ...TABLES };
     delete partialTables.inventory_parts;
     const partial = zip("partial.zip", partialTables);
-    const r = (await host.handle("rebrickable", "POST", async () => JSON.stringify({ path: partial })))!;
+    const r = (await host.handle("rebrickable", new URLSearchParams(), "POST", async () => JSON.stringify({ path: partial })))!;
     expect(JSON.parse(r.body).error).toMatch(/no inventory_parts\.csv/);
     expect(changed).not.toHaveBeenCalled();
     expect(host.status()).toMatchObject({ path: shipped, state: "ready" });

@@ -22,6 +22,8 @@ BrickEd is MIT licensed (see [LICENCE](LICENCE)). It needs an [LDraw parts libra
 npm install
 npm run dev        # Electron, with hot reload
 npm run dev:web    # the same app in a browser, at http://localhost:5180
+npm run dev:first-run      # Electron, as if BrickEd had never been used (see below)
+npm run dev:web:first-run  # the same in a browser, at http://localhost:5181
 npm run build      # typecheck, then build the Electron app into out/
 npm run build:web  # static web build in dist/ (needs a server for /api/)
 npm run dist       # desktop packages for this platform, in release/ (see Packaging)
@@ -33,6 +35,8 @@ npm run format
 ```
 
 The Electron spec in `test:render` launches the built app, so run `npm run build` first.
+
+To see what a new user sees, such as setting up the library, run a **first run**: `npm run dev:first-run` (the same as `npm run dev -- -- --first-run`), or `npm run dev:web:first-run`. A built app takes `--first-run` too (`npx electron . --first-run`). Settings, the app's data (its pages' storage, recent files) and the default library and Rebrickable folders go in a new, empty folder in the system's temporary folder, named in the terminal, for that run only, and `LDRAW_LIBRARY` is ignored. Your own settings, library and recent files are left alone. A library downloaded there is gone when the system clears its temporary folder (`src/main/firstRun.ts`). The browser's first run has a port of its own, so the Playwright tests never use it, and it keeps the browser's own storage: only the server starts afresh.
 
 In `npm run dev`, the window reloads when it loses touch with the dev server, as after the computer sleeps, and open documents are lost. A built or packaged app has no dev server and doesn't reload. If the GPU drops the WebGL context (which sleep can also do), the views rebuild their lighting when it comes back.
 
@@ -58,7 +62,7 @@ The **Release** workflow (`.github/workflows/release.yml`) makes release builds 
 
 Packaged builds leave **View > Reload** and **Toggle Developer Tools** out of the menu, as reloading would throw away the open documents without asking. Start the app with `BRICKED_DEVTOOLS=1` to get them back, to look into a problem.
 
-The packages carry no LDraw library: on first launch BrickEd asks for the folder holding `complete.zip`. They include Rebrickable's data when `resources/rebrickable/all_downloads.zip` is there as they're built. The Release workflow downloads Rebrickable's tables and zips them as that file before it builds, so releases carry data as fresh as the release. Packages built from a clone without the file, and the Package workflow's, go without it.
+The packages carry no LDraw library and no Rebrickable data: on first launch BrickEd offers to download them, or asks where they are (see [The LDraw library](#the-ldraw-library) and [Rebrickable's data](#rebrickables-data)).
 
 ### Updates
 
@@ -78,7 +82,11 @@ The library is a folder holding LDraw's two downloads, as they are. There's no n
 - [`complete.zip`](https://library.ldraw.org/library/updates/complete.zip), the official parts, primitives and `LDConfig.ldr`;
 - [`ldrawunf.zip`](https://library.ldraw.org/library/unofficial/ldrawunf.zip), the unofficial parts (optional).
 
-Parts are read straight out of the zips, as a model needs them. Official parts come before unofficial ones of the same name. To update the library, download the zips again over the old ones.
+Parts are read straight out of the zips, as a model needs them. Official parts come before unofficial ones of the same name.
+
+With no usable library, BrickEd offers to set one up (`LibrarySetupDialog.vue`): it can download the zips itself, take a folder, or link to LDraw's pages to download them by hand. **Settings › Library › Download the Latest** updates a library of zips. Both download in the main process, or the dev server (`src/main/downloads.ts`, under `/api/library/download`), so a download goes on while its dialog is closed. Each zip is downloaded beside the one there as `<name>.download`, checked to be LDraw's (parts in it, and `LDConfig.ldr` in `complete.zip`), and compared with the old one: the same, it is dropped; different, the old one is moved into `backups/<date and time>/`, never overwritten. The server's ETag and Last-Modified are kept in `downloads.json`, so the next update asks for a zip only if it has changed. Then the folder is used, read again if it was in use.
+
+**Checking for updates** (`src/main/updates.ts`, under `/api/library/updates`): once a day, when the page first asks as BrickEd starts, the main process sends each file in use a `HEAD` request with the ETag and Last-Modified kept in `downloads.json`. A `304 Not Modified` means it is the latest; otherwise the server's date and size say what is newer, without downloading it. For a file BrickEd didn't download (no record of what was sent), it compares sizes the first time. LDraw's and Rebrickable's servers make their ETags from a file's date and size (nginx's `"<mtime>-<size>"`, in hex), not from its contents, so one can't be worked out from a zip downloaded by hand, whose date is when it was downloaded. Instead, once a file put there by hand is found to be the same size as the server's, it takes on the server's ETag (kept in `updates.json`, with the file's size and date, so a file put there since isn't taken for it), and from then on it is asked about as one BrickEd downloaded: even a newer file of the same size is told of. LDraw's unofficial zip changes almost daily, so it is only told of once a month behind. The results are kept in `updates.json` beside `settings.json` (nothing is written into the folders), and Settings and the Start page read them. `checkPartUpdates: false` in `settings.json` turns the start-up check off (Settings has a checkbox); `BRICKED_NO_UPDATE_CHECK=1` does too, and the Playwright configs set it, so tests never ask the real servers (Check Now still asks). `BRICKED_LDRAW_DOWNLOADS` downloads from another server (a URL the zips' names are added to), and `BRICKED_DEFAULT_LIBRARY` names another default folder: the tests use both.
 
 An unzipped library works too: a folder holding `LDConfig.ldr`, and `parts/` and `p/` (or `official/` and `unofficial/`), as other LDraw programs install it. When a folder has `complete.zip`, the zips are used and any unzipped folders beside them are ignored. Either kind of folder can also hold `models/` (example models) and `part-index.json` (see below).
 
@@ -104,14 +112,17 @@ Every part request goes to `/api/` on the page's own origin. That is the Vite mi
 - `models` and `model?id=`;
 - `part-index`;
 - `library`: which library is in use. POST `{ "path": "…" }` to change it.
-- `rebrickable`: which Rebrickable data is in use (below). POST `{ "path": "…" }` to change it, or `{ "path": null }` for the shipped copy;
-- `rebrickable/data`: its summary.
+- `rebrickable`: which Rebrickable data is in use (below). POST `{ "path": "…" }` to change it, or `{ "path": null }` for the default folder;
+- `rebrickable/data`: its summary;
+- `library/download` and `rebrickable/download`: downloading them (GET how it is going, POST `{ "path", "files" }` to start), and `…/download/stop`.
+- `library/updates`: whether their servers have newer files (GET the last checks, starting those due; POST `{ "check": true }` to check now, or `{ "enabled": false }` to stop checking as BrickEd starts).
 
 ### Rebrickable's data
 
-Which colours each part was made in, how many sets it was in and in which years, and BrickLink's numbers for LDraw's colours and parts, come from [Rebrickable's downloads](https://rebrickable.com/downloads/). A copy ships with BrickEd in `resources/rebrickable/all_downloads.zip`. That copy isn't in the Git repository: Rebrickable's data is theirs to hand out. To build from a clone, download the tables from Rebrickable's downloads page and zip them as that file (or choose them in Settings, below). Without it BrickEd works, but tooltips and the colour panel have no Rebrickable data, and the Parts panel can't filter by colour. The app reads it as it starts: it streams the four tables it needs (`elements`, `inventory_parts`, `color_mappings`, `part_mappings`) and three more for sets (`inventories`, `sets`, `inventory_minifigs`) out of the zip (`src/main/rebrickable`), and keeps the summary, about 4 MB, as `rebrickable-summary.json` beside `settings.json`. That takes about a second and a half; after that, the summary is reused until the file changes.
+Rebrickable's data covers the part colour availability, and BrickLink numbers for LEGO parts. The data comes from [Rebrickable's downloads](https://rebrickable.com/downloads/). Nothing of it ships with BrickEd, nor is in the Git repository: Rebrickable's data is theirs to hand out. Without it BrickEd works, but tooltips and the colour panel have no Rebrickable data, and the Parts panel can't filter by colour. The app reads it as it starts: it streams the four tables it needs (`elements`, `inventory_parts`, `color_mappings`, `part_mappings`) and three more for sets (`inventories`, `sets`, `inventory_minifigs`) out of Rebrickable's zip of all its tables, or a folder of them (`src/main/rebrickable`), and keeps the summary, about 4 MB, as `rebrickable-summary.json` beside `settings.json`. That takes about a second and a half; after that, the summary is reused until the files change.
 
-- **Fresher data:** BrickEd never downloads it. Rebrickable asks that its downloads be fetched at most once a day, so updating is left to you. Download the files there, then in **Settings > Library > Rebrickable data** choose the zip, or a folder holding the CSV files (`.csv` or `.csv.gz`, as Rebrickable serves them). The four are needed; without the three set tables, tooltips leave out the sets. The file is read before it is used, so a wrong one leaves the data in use alone. The choice is saved as `rebrickablePath` in `settings.json`, and **Use the data shipped with BrickEd** goes back.
+- **Getting it:** the first time BrickEd is used, the setup dialog offers to download `all_downloads.zip` (all Rebrickable's tables in one zip, about 21 MB; BrickEd reads it without unzipping it) into the default folder: `rebrickable/` in the app's data folder, or in development the project's `rebrickable/` (Git ignores it; while it has none, a copy at `resources/rebrickable/all_downloads.zip` is used, as before). It can also take a zip or folder you have, or link to Rebrickable's page to download it yourself. **Set Up Later** puts it off for good: it isn't offered by itself again.
+- **Fresher data:** **Settings > Library > Rebrickable data > Download the Latest** downloads the zip again, as the library's zips are (`src/main/downloads.ts`): if it has changed it replaces the old, which goes into `backups/`. Rebrickable asks that its downloads be fetched at most once a day, so a folder is downloaded into at most once a day (from `downloads.json`, unless the zip is missing). It is checked for updates with the library (see above), and updated where it is: the folder in use, or the one holding the `all_downloads.zip` in use (the development copy is updated by downloading into the default folder). **Change…** chooses a zip, a folder holding `all_downloads.zip`, or a folder of the CSV files (`.csv` or `.csv.gz`), which BrickEd can't update. The four are needed; without the three set tables, tooltips leave out the sets. The file is read before it is used, so a wrong one leaves the data in use alone. The choice is saved as `rebrickablePath` in `settings.json`.
 - **Matching LDraw:** Rebrickable's colour ids and part numbers are its own. Its `color_mappings` and `part_mappings` link them to LDraw's and BrickLink's. A part with no LDraw mapping has the same number in both, which is true of most parts.
 - **Sets:** a part's sets are those whose inventory lists it, or lists a minifigure that has it. Each set counts once, whatever the colours or numbers; a set's year is Rebrickable's. Sets within sets (`inventory_sets`, such as value packs) aren't followed.
 
@@ -121,7 +132,7 @@ Three environment variables are for tests:
 - In Electron, `BRICKED_USER_DATA` names a data folder for local storage and the window layout.
 - `BRICKED_HIDDEN=1` keeps windows off screen, and lets windows and document tabs close without asking to save (unsaved changes are discarded), since nobody is there to answer.
 
-The Electron specs set all three. So they never change your settings, never wait on the storage lock of a copy of the app you have open, and never put a dialog in front of you.
+The Electron specs set all three. So they never change your settings, never wait on the storage lock of a copy of the app you have open, and never put a dialog in front of you. The setup specs also set `BRICKED_DEFAULT_LIBRARY` and `BRICKED_DEFAULT_REBRICKABLE` (empty default folders), and `BRICKED_LDRAW_DOWNLOADS` and `BRICKED_REBRICKABLE_DOWNLOADS` (a server of their own to download from). The Playwright configs set `BRICKED_NO_UPDATE_CHECK=1`, so nothing asks LDraw's or Rebrickable's servers for updates as the app starts.
 
 ## Layout
 

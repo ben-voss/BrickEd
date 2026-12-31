@@ -215,6 +215,7 @@ function partTip(p: PartInfo): string {
 }
 
 const openSettings = () => window.dispatchEvent(new CustomEvent("bricked:settings", { detail: "library" }));
+const openSetup = () => window.dispatchEvent(new CustomEvent("bricked:library-setup"));
 
 function onDragStart(e: DragEvent, p: PartInfo) {
   // No model open (the Start page): nowhere to drop it.
@@ -292,7 +293,10 @@ function addToView(p: PartInfo) {
         <PartsViewMenu v-model="view" />
       </div>
     </div>
-    <p v-if="library.error" class="muted">{{ library.error }} <button class="link" @click="openSettings">Settings…</button></p>
+    <p v-if="library.status && !library.status.path" class="muted">
+      No LDraw library yet. <button class="link" data-testid="parts-setup" @click="openSetup">Set Up the Library…</button>
+    </p>
+    <p v-else-if="library.error" class="muted">{{ library.error }} <button class="link" @click="openSettings">Settings…</button></p>
     <p v-else-if="!library.loaded" class="muted">Loading the part index…</p>
     <p v-else-if="Object.keys(library.index).length === 0" class="muted">No part-index.json in the library.</p>
     <ul ref="list" class="results" :class="view">

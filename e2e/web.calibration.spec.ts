@@ -12,6 +12,7 @@ const saved = (page: Page, key: string) => page.evaluate((k) => JSON.parse(local
 async function openRendering(page: Page) {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const dialog = page.locator("dialog.settings[open]");
+  await dialog.getByRole("tab", { name: "Rendering" }).click();
   await expect(dialog.getByRole("tab", { name: "Rendering" })).toHaveAttribute("aria-selected", "true");
   return dialog;
 }

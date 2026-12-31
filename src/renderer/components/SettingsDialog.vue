@@ -5,10 +5,12 @@
 -->
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
-import { host } from "../host";
+import { computed, ref, watch } from "vue";
 import { useLibraryStore } from "../stores/library";
 import RenderSettings from "./RenderSettings.vue";
+import Downloader from "./Downloader.vue";
+import type { UpdateCheck } from "@shared/downloads";
+import SetupSource from "./SetupSource.vue";
 
 /**
  * Settings: the renderer and its parameters (applied as you change them,
@@ -23,114 +25,70 @@ const emit = defineEmits<{ close: []; "update:tab": [tab: SettingsTab] }>();
 
 const library = useLibraryStore();
 const dialog = ref<HTMLDialogElement>();
-const pathInput = ref<HTMLInputElement>();
-const path = ref("");
-const busy = ref(false);
-const message = ref<{ kind: "error" | "done"; text: string } | null>(null);
 
 const status = computed(() => library.status);
-const source = computed(() => {
-  const s = status.value;
-  if (!s?.path) return "none";
-  if (s.override && s.path === s.override) return "override";
-  if (s.saved && s.path === s.saved) return "saved";
-  return "default";
-});
+const rb = computed(() => library.rebrickable);
+const updates = computed(() => library.updates);
 const partCount = computed(() => Object.values(library.index).reduce((n, list) => n + list.length, 0));
-const changed = computed(() => path.value.trim() !== "" && path.value.trim() !== status.value?.path);
 
+/** Goes up each time it closes: the sections start again, folded (a Change… left open is cancelled). */
+const opened = ref(0);
 watch(
   () => props.open,
   async (open) => {
-    if (!open) return dialog.value?.close();
-    message.value = null;
-    await library.load();
-    path.value = status.value?.saved ?? status.value?.path ?? "";
+    if (!open) {
+      opened.value++;
+      return dialog.value?.close();
+    }
     dialog.value?.showModal();
-    await nextTick();
-    if (props.tab === "library") pathInput.value?.focus();
+    await library.load();
+    void library.loadUpdates();
   },
 );
 
-async function browse() {
-  if (!host.chooseFolder) return;
-  const dir = await host.chooseFolder("Choose the LDraw library folder", path.value || null);
-  if (dir) {
-    path.value = dir;
-    await apply();
-  }
-}
+const day = (t: number) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+const shortDay = (t: number) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "long" });
+const mb = (n: number) => `${Math.round(n / 1e6)} MB`;
 
-async function apply() {
-  if (busy.value) return;
-  busy.value = true;
-  message.value = null;
+/** The zips in the library folder (none for an unzipped library, which BrickEd can't update). */
+const zips = computed(() => status.value?.zips ?? []);
+/** When the library's official zip (else any) was saved. */
+const zipsDate = computed(() => {
+  const z = zips.value.find((f) => f.id === "official") ?? zips.value[0];
+  return z ? day(z.modified) : null;
+});
+/** Rebrickable's zip, where BrickEd can update it. */
+const rbFiles = computed(() => (rb.value?.folder ? rb.value.files : []));
+
+/** A source's last check, if of the files in use: whether it is the latest, and the newer files worth telling about. */
+function checked(check: UpdateCheck | null | undefined) {
+  if (!check) return null;
+  const newer = check.files.filter((f) => f.notify);
+  return {
+    newer,
+    latest: check.files.every((f) => f.state === "latest"),
+    errors: check.files.flatMap((f) => (f.error ? [f.error] : [])),
+  };
+}
+const libCheck = computed(() => (zips.value.length ? checked(updates.value?.library) : null));
+const rbCheck = computed(() => (rbFiles.value.length ? checked(updates.value?.rebrickable) : null));
+
+/** When the last check was: "today at 09:10", or a date. */
+const lastChecked = computed(() => {
+  const times = [updates.value?.library?.checkedAt, updates.value?.rebrickable?.checkedAt].filter((t): t is number => !!t);
+  if (!times.length) return null;
+  const t = new Date(Math.max(...times));
+  const time = t.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return t.toDateString() === new Date().toDateString() ? `today at ${time}` : `${shortDay(t.getTime())} at ${time}`;
+});
+const checkError = ref<string | null>(null);
+async function checkNow() {
+  checkError.value = null;
   try {
-    await library.change(path.value);
-    path.value = status.value?.saved ?? status.value?.path ?? path.value;
-    message.value = {
-      kind: "done",
-      text:
-        status.value?.override && status.value.path === status.value.override
-          ? "Saved. LDRAW_LIBRARY is set, so that library stays in use until it is unset."
-          : `Now using ${status.value?.path}.`,
-    };
+    await library.checkUpdates();
   } catch (err) {
-    message.value = { kind: "error", text: err instanceof Error ? err.message : String(err) };
-  } finally {
-    busy.value = false;
+    checkError.value = err instanceof Error ? err.message : String(err);
   }
-}
-
-// ---- Rebrickable's data ----
-const rb = computed(() => library.rebrickable);
-const rbPath = ref("");
-const rbBusy = ref(false);
-const rbMessage = ref<{ kind: "error" | "done"; text: string } | null>(null);
-const rbChanged = computed(() => rbPath.value.trim() !== "" && rbPath.value.trim() !== rb.value?.path);
-const rbDate = computed(() =>
-  rb.value?.modified ? new Date(rb.value.modified).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : null,
-);
-watch(
-  () => props.open,
-  (open) => {
-    if (!open) return;
-    rbMessage.value = null;
-    rbPath.value = rb.value?.saved ?? "";
-  },
-);
-
-async function useRebrickable(file: string | null) {
-  if (rbBusy.value) return;
-  rbBusy.value = true;
-  rbMessage.value = null;
-  try {
-    await library.changeRebrickable(file);
-    rbPath.value = rb.value?.saved ?? "";
-    rbMessage.value = { kind: "done", text: file ? `Now using ${rb.value?.path}.` : "Now using the data shipped with BrickEd." };
-  } catch (err) {
-    rbMessage.value = { kind: "error", text: err instanceof Error ? err.message : String(err) };
-  } finally {
-    rbBusy.value = false;
-  }
-}
-
-async function browseRebrickable() {
-  if (!host.chooseFile) return;
-  const file = await host.chooseFile("Choose Rebrickable's downloads", rbPath.value || null, {
-    name: "Rebrickable downloads (zip)",
-    extensions: ["zip"],
-  });
-  if (file) {
-    rbPath.value = file;
-    await useRebrickable(file);
-  }
-}
-
-function useDefault() {
-  if (!status.value) return;
-  path.value = status.value.defaultPath;
-  void apply();
 }
 </script>
 
@@ -141,11 +99,11 @@ function useDefault() {
       <button class="close" title="Close (Esc)" aria-label="Close" @click="emit('close')">✕</button>
     </header>
     <nav class="segmented tabs" role="tablist">
-      <button role="tab" :aria-selected="tab === 'rendering'" :class="{ on: tab === 'rendering' }" @click="emit('update:tab', 'rendering')">
-        Rendering
-      </button>
       <button role="tab" :aria-selected="tab === 'library'" :class="{ on: tab === 'library' }" @click="emit('update:tab', 'library')">
         Library
+      </button>
+      <button role="tab" :aria-selected="tab === 'rendering'" :class="{ on: tab === 'rendering' }" @click="emit('update:tab', 'rendering')">
+        Rendering
       </button>
     </nav>
 
@@ -154,97 +112,114 @@ function useDefault() {
       <RenderSettings detailed />
     </section>
 
-    <section v-else class="body" role="tabpanel">
-      <p class="intro">
-        The LDraw parts library: a folder holding LDraw's <code>complete.zip</code>, and optionally <code>ldrawunf.zip</code>
-        for the unofficial parts, as downloaded from
-        <a href="https://library.ldraw.org/" target="_blank" rel="noopener">library.ldraw.org</a> (no need to unzip them). An unzipped
-        library works too: <code>parts/</code> and <code>p/</code> (or <code>official/</code> and <code>unofficial/</code>), and
-        <code>LDConfig.ldr</code>.
-        <template v-if="host.kind === 'web'"> It is a folder on the computer running the dev server.</template>
-      </p>
-
-      <h3>In use</h3>
-      <div v-if="status?.path" class="current">
-        <code class="path">{{ status.path }}</code>
-        <span class="muted">
-          {{ source === "override" ? "from LDRAW_LIBRARY" : source === "saved" ? "saved in settings" : "the default library" }}
-          · {{ partCount.toLocaleString() }} parts · {{ library.colors.length }} colours · {{ library.examples.length }} example models
-        </span>
-      </div>
-      <p v-else class="error">No usable library. Choose its folder below.</p>
-      <p v-if="status?.override" class="note">
-        LDRAW_LIBRARY is set to <code>{{ status.override }}</code>. It is used instead of the folder saved here until it is unset.
-      </p>
-
-      <h3>Folder</h3>
-      <form class="choose" @submit.prevent="apply">
-        <input
-          ref="pathInput"
-          v-model="path"
-          type="text"
-          spellcheck="false"
-          autocomplete="off"
-          placeholder="/path/to/ldraw"
-          aria-label="Library folder"
-          :disabled="busy"
-        />
-        <button v-if="host.chooseFolder" type="button" :disabled="busy" @click="browse">Browse…</button>
-        <button type="submit" class="primary" :disabled="busy || !changed">{{ busy ? "Loading…" : "Use this library" }}</button>
-      </form>
-      <p v-if="message" :class="message.kind === 'error' ? 'error' : 'done'" role="status">{{ message.text }}</p>
-      <p class="note">
-        <button v-if="status && status.path !== status.defaultPath" class="link" :disabled="busy" @click="useDefault">
-          Use the default library
-        </button>
-        <template v-if="status && status.path !== status.defaultPath">
-          (<code>{{ status.defaultPath }}</code
-          >) ·
+    <section v-else class="body library" role="tabpanel">
+      <SetupSource
+        :key="`library-${opened}`"
+        source="library"
+        title="The LDraw parts library"
+        :ready="!!status?.path"
+        :in-use="status?.path ?? null"
+        :default-path="status?.defaultPath ?? ''"
+      >
+        <template #badge>
+          <span v-if="libCheck?.newer.length" class="new" data-testid="library-update-available">Update available</span>
         </template>
-        Saved in <code>{{ status?.settingsFile }}</code>. The open model stays open and is redrawn from the new library.
-      </p>
+        <template #details="{ change }">
+          <p class="stats" data-testid="library-stats">
+            <template v-if="status?.override && status.path === status.override">From LDRAW_LIBRARY · </template>
+            {{ partCount.toLocaleString() }} parts · {{ library.colors.length }} colours
+            <template v-if="zipsDate"> · zips from {{ zipsDate }}</template>
+            <span v-if="libCheck?.latest" class="done"> · the latest</span>
+          </p>
+          <p v-if="status?.override && status.path !== status.override" class="note">
+            LDRAW_LIBRARY is set to <code>{{ status.override }}</code>: it is used instead, until it is unset.
+          </p>
+          <p v-if="libCheck?.newer.length" class="newer" data-testid="library-newer">
+            <template v-for="(f, i) in libCheck.newer" :key="f.id"
+              >{{ i ? " and " : libCheck.newer.length > 1 ? "Newer " : "A newer " }}<code>{{ f.file }}</code
+              ><template v-if="f.modified"> (from {{ shortDay(f.modified) }}{{ f.size ? `, ${mb(f.size)}` : "" }})</template></template
+            >
+            {{ libCheck.newer.length > 1 ? "are" : "is" }} on library.ldraw.org. The old
+            {{ libCheck.newer.length > 1 ? "ones" : "one" }} will be kept in <code>backups/</code>.
+          </p>
+          <Downloader
+            v-if="zips.length && status?.path"
+            source="library"
+            :path="status.path"
+            :files="zips.map((z) => z.id)"
+            :up-to-date="libCheck?.latest"
+          >
+            <button data-testid="settings-library-change" @click="change">Change…</button>
+          </Downloader>
+          <template v-else>
+            <p class="note" data-testid="library-unzipped">
+              This library is unzipped, so BrickEd can't update it: update it as you installed it.
+            </p>
+            <button data-testid="settings-library-change" @click="change">Change…</button>
+          </template>
+        </template>
+      </SetupSource>
 
-      <h3 id="rebrickable-title">Rebrickable data</h3>
-      <p class="intro">
-        Which colours each part was made in (the Colours panel marks the others), and BrickLink's colour and part numbers for Wanted Lists:
-        from <a href="https://rebrickable.com/downloads/" target="_blank" rel="noopener">Rebrickable's downloads</a>. BrickEd ships with a
-        copy and never downloads it itself. For fresher data, download the CSV files there (Rebrickable asks that you do so at most once a
-        day) and choose the zip, or the folder holding <code>elements.csv</code>, <code>inventory_parts.csv</code>,
-        <code>color_mappings.csv</code> and <code>part_mappings.csv</code> (.csv or .csv.gz).
-      </p>
-      <div v-if="rb" class="current-data" aria-labelledby="rebrickable-title">
-        <code class="path">{{ rb.path }}</code>
+      <SetupSource
+        v-if="rb"
+        :key="`rebrickable-${opened}`"
+        source="rebrickable"
+        title="Rebrickable's part data"
+        :ready="rb.state !== 'none'"
+        :in-use="rb.state !== 'none' ? rb.path : null"
+        :default-path="rb.defaultPath"
+      >
+        <template #badge>
+          <span class="optional">optional</span>
+          <span v-if="rbCheck?.newer.length" class="new" data-testid="rebrickable-update-available">Update available</span>
+        </template>
+        <template #details="{ change }">
+          <p class="stats" data-testid="rebrickable-stats">
+            <template v-if="rb.state === 'ready'">
+              {{ rb.parts.toLocaleString() }} parts<template v-if="rb.modified"> · made {{ day(rb.modified) }}</template>
+            </template>
+            <template v-else-if="rb.state === 'loading'">Reading it…</template>
+            <template v-if="!rb.saved && rb.path !== rb.defaultPath"> · a copy for development</template>
+            <span v-if="rbCheck?.latest" class="done"> · the latest</span>
+          </p>
+          <p v-if="rb.state === 'error'" class="error">Couldn't read it: {{ rb.error }}</p>
+          <p v-if="rbCheck?.newer.length" class="newer" data-testid="rebrickable-newer">
+            A newer <code>{{ rbCheck.newer[0].file }}</code><template v-if="rbCheck.newer[0].modified">
+              (from {{ shortDay(rbCheck.newer[0].modified) }}{{ rbCheck.newer[0].size ? `, ${mb(rbCheck.newer[0].size)}` : "" }})</template
+            >
+            is on rebrickable.com. The old one will be kept in <code>backups/</code>.
+          </p>
+          <Downloader v-if="rb.folder" source="rebrickable" :path="rb.folder" :files="['all']" :up-to-date="rbCheck?.latest">
+            <button data-testid="settings-rebrickable-change" @click="change">Change…</button>
+          </Downloader>
+          <template v-else>
+            <p class="note">BrickEd can only update Rebrickable's <code>all_downloads.zip</code>, or a folder holding it.</p>
+            <button data-testid="settings-rebrickable-change" @click="change">Change…</button>
+          </template>
+        </template>
+      </SetupSource>
+
+      <footer v-if="zips.length || rbFiles.length" class="checks" data-testid="update-checks">
+        <label>
+          <input
+            type="checkbox"
+            data-testid="check-updates"
+            :checked="updates?.enabled ?? true"
+            @change="library.setCheckUpdates(($event.target as HTMLInputElement).checked)"
+          />
+          Check for updates when BrickEd starts
+        </label>
         <span class="muted">
-          {{ rb.saved ? "saved in settings" : "shipped with BrickEd" }}
-          <template v-if="rb.state === 'ready'"> · made {{ rbDate }} · {{ rb.parts.toLocaleString() }} parts</template>
-          <template v-else-if="rb.state === 'loading'"> · reading…</template>
+          <template v-if="updates?.checking">Checking…</template>
+          <template v-else>
+            {{ lastChecked ? `Checked ${lastChecked}` : "Not checked yet" }} ·
+            <button class="link" data-testid="check-now" @click="checkNow">Check Now</button>
+          </template>
         </span>
-      </div>
-      <p v-if="rb?.state === 'error'" class="error">Couldn't read it: {{ rb.error }}</p>
-      <form class="choose" @submit.prevent="useRebrickable(rbPath.trim() || null)">
-        <input
-          v-model="rbPath"
-          type="text"
-          spellcheck="false"
-          autocomplete="off"
-          :placeholder="rb?.defaultPath ?? '/path/to/all_downloads.zip'"
-          aria-label="Rebrickable data file"
-          :disabled="rbBusy"
-        />
-        <button
-          v-if="host.chooseFile"
-          type="button"
-          aria-label="Browse for Rebrickable data…"
-          :disabled="rbBusy"
-          @click="browseRebrickable"
-        >
-          Browse…
-        </button>
-        <button type="submit" class="primary" :disabled="rbBusy || !rbChanged">{{ rbBusy ? "Reading…" : "Use this data" }}</button>
-      </form>
-      <p v-if="rbMessage" :class="rbMessage.kind === 'error' ? 'error' : 'done'" role="status">{{ rbMessage.text }}</p>
-      <p v-if="rb?.saved" class="note">
-        <button class="link" :disabled="rbBusy" @click="useRebrickable(null)">Use the data shipped with BrickEd</button>
+      </footer>
+      <p v-if="checkError" class="error" role="alert">{{ checkError }}</p>
+      <p v-else-if="[...(libCheck?.errors ?? []), ...(rbCheck?.errors ?? [])].length" class="note" data-testid="check-errors">
+        {{ [...(libCheck?.errors ?? []), ...(rbCheck?.errors ?? [])].join(" ") }}
       </p>
     </section>
   </dialog>
@@ -294,29 +269,60 @@ h2 {
 .intro {
   color: var(--muted);
 }
-.current,
-.current-data {
-  display: grid;
-  gap: 4px;
-}
-.path,
 code {
   word-break: break-all;
   font-size: 12px;
 }
-.choose {
-  display: flex;
-  gap: 6px;
+.body.library {
+  padding-top: 14px;
 }
-.choose input {
-  flex: 1;
-  min-width: 0;
-  font-family: ui-monospace, monospace;
+.library :deep(h3) {
+  font-size: 14px;
+}
+.stats {
+  margin: 2px 0 8px;
+  color: var(--muted);
   font-size: 12px;
 }
-.primary:not(:disabled) {
-  background: var(--accent-dim);
-  border-color: var(--accent);
+.new {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #e7b351;
+  color: #1a1d27;
+  font-size: 11px;
+  font-weight: 600;
+}
+.optional {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: normal;
+}
+.newer {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-left: 3px solid #e7b351;
+  border-radius: 4px;
+  background: rgba(231, 179, 81, 0.1);
+  font-size: 12px;
+}
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+.checks label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.muted {
+  color: var(--muted);
 }
 .error {
   color: var(--danger);

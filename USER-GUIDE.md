@@ -447,10 +447,22 @@ BrickLink Studio's `.io` files open with **File › Open**, and **File › Expor
 
 ## Settings and rendering
 
-**Settings** (⌘, or the ⚙ button) has two tabs:
+**Settings** (⌘, or the ⚙ button) has two tabs. It opens at the one used last (Library, the first time):
 
+- **Library:** the LDraw parts library and Rebrickable's part data, each as the setup shows them (see the [README](README.md#the-ldraw-library)): the folder in use (the folder button shows it in Finder), how many parts it has, and whether it is the latest. **Change…** opens the setup's three ways to choose again. **Download the Latest** downloads the files again into the folder in use: one that has changed replaces the one there, which is moved into `backups/<date and time>/`, and one that hasn't is left alone. It is there for a library of zips (an unzipped one is updated as it was installed) and for Rebrickable's `all_downloads.zip` or a folder holding it.
 - **Rendering:** the renderer and all its settings, each with a description. The **Render** panel has the same controls in compact form, with **Reset to defaults**.
-- **Library:** the LDraw library folder and Rebrickable's data (see the [README](README.md#the-ldraw-library)).
+
+**Check for updates when BrickEd starts** (on unless turned off) asks LDraw's and Rebrickable's servers, once a day, whether they have newer files than those in use, without downloading them. A newer one shows **Update available** here, with its date and size, and the Start page says so too, with **Update…** (to here) and **Not now** (until there are newer files still). LDraw's unofficial parts change almost every day, so they are only told of once those in use are a month behind. **Check Now** asks straight away. Rebrickable's zip can be downloaded at most once a day, as Rebrickable asks.
+
+### Setting up BrickEd
+
+When there is no usable library (the first time BrickEd is used), or no Rebrickable data, **Set up BrickEd** opens. It has a part for each, the LDraw parts library and Rebrickable's part data (optional), each with three ways to set it up:
+
+- **Download it for me:** downloads the files into a folder (the default one to start with), shows how far it has got, and uses the folder once they are in. For the library: `complete.zip` and (unless unticked) `ldrawunf.zip` from library.ldraw.org, about 210 MB. For Rebrickable: `all_downloads.zip`, all its tables in one zip, about 21 MB. **Stop** stops it, leaving nothing half-downloaded.
+- **I have it already:** a folder holding the zips, or an unzipped library; or Rebrickable's zip, a folder holding it, or a folder of its tables. Each is checked as Settings checks it.
+- **I'll download it myself:** links to the pages they are offered on (LDraw Parts Updates and Parts Tracker; Rebrickable Downloads), and to the files, to download in the browser; then choose the folder.
+
+A part set up shows what it uses, with **Change**. **Set Up Later** (or Esc) closes it; the Parts panel's **Set Up the Library…** and Settings › Library open it again. Without a library it opens each time; without Rebrickable's data, only until it is put off. A download goes on in the background if it is closed, and shows again when it is opened.
 
 Settings apply as you change them and are kept for next time.
 

@@ -38,6 +38,7 @@ const api: BrickedApi = {
   },
   chooseFolder: (title: string, start: string | null) => ipcRenderer.invoke(IPC.chooseFolder, title, start),
   chooseFile: (title: string, start: string | null, filter: ExportFilter) => ipcRenderer.invoke(IPC.chooseFile, title, start, filter),
+  showInFolder: (path: string) => ipcRenderer.send(IPC.showInFolder, path),
   onRebrickableChanged: (handler: (status: RebrickableStatus) => void) => {
     ipcRenderer.on(IPC.rebrickableChanged, (_e, status: RebrickableStatus) => handler(status));
   },

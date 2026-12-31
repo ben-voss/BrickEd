@@ -35,6 +35,28 @@ This manual shows you how. The pictures use **Lighthouse Point**, the example mo
 
 ## Getting started
 
+BrickEd builds with the **LDraw parts library**: free files of LEGO parts, made by LDraw's volunteers. It can also use **Rebrickable's part data**, which says which colours each part was made in, and which sets it came in. The first time you use BrickEd, it asks how to get them.
+
+<img src="images/manual/library-setup.png" alt="Set up BrickEd: the LDraw parts library and Rebrickable's part data, each with Download it for me, I have it already, or I'll download it myself" width="500">
+
+- **Download it for me:** press **Download**, and BrickEd fetches them for you. The library is about 210 MB, so it can take a few minutes.
+- **I have it already:** choose the folder it is in.
+- **I'll download it myself:** links to the web pages, where you download the files in your browser. Put them in one folder (don't unzip them), then choose that folder.
+
+Rebrickable's data is optional: BrickEd works without it. If you press **Set Up Later**, it won't ask again.
+
+New parts come out often. Each day, when BrickEd starts, it asks LDraw and Rebrickable if they have newer files. It doesn't download them yet. If there are newer files, the Start page says so:
+
+<img src="images/manual/update-notice.png" alt="The Start page says newer LDraw parts are available, with Update… and Not now" width="600">
+
+Press **Update…** to open **Settings › Library**. It shows **Update available**. Press **Download the Latest** to get the new files. Your old files are kept in a `backups` folder.
+
+<img src="images/manual/library-updates.png" alt="Settings › Library: the LDraw parts library with Update available and Download the Latest, and Rebrickable's part data, the latest" width="500">
+
+- **The folder button** next to a folder's name shows it in Finder.
+- **Change…** lets you choose other files, in the same three ways as at the start.
+- **Check Now** asks for updates straight away. Untick **Check for updates when BrickEd starts** if you don't want BrickEd to ask.
+
 When BrickEd opens, you see the **Start page**.
 
 ![The Start page, with New Model, Open and the models opened lately](images/manual/start-page.png)

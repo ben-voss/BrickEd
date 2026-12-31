@@ -2,6 +2,7 @@
 // Licensed under the MIT License. See LICENCE in the project root.
 // SPDX-License-Identifier: MIT
 
+import type { DownloadedFile } from "./downloads";
 import type { PanelCommand } from "./panels";
 import type { RebrickableStatus } from "./rebrickable";
 import type { RecentFile } from "./recent";
@@ -152,6 +153,8 @@ export interface BrickedApi {
   chooseFolder(title: string, start: string | null): Promise<string | null>;
   /** A native picker for a file or a folder: Rebrickable's data. Resolves to the one chosen, or null. */
   chooseFile(title: string, start: string | null, filter: ExportFilter): Promise<string | null>;
+  /** Shows a file or folder in Finder (Explorer, the file manager), selected. */
+  showInFolder(path: string): void;
   /** Another window chose other Rebrickable data. */
   onRebrickableChanged(handler: (status: RebrickableStatus) => void): void;
   /** The library was changed (by this window or another one). */
@@ -186,6 +189,8 @@ export interface LibraryStatus {
   generation: number;
   /** Where the choice is saved. */
   settingsFile: string;
+  /** LDraw's zips in the folder in use (none for an unzipped library). */
+  zips: DownloadedFile[];
 }
 
 export const IPC = {
@@ -204,6 +209,7 @@ export const IPC = {
   chooseFolder: "dialog:choose-folder",
   libraryChanged: "library:changed",
   chooseFile: "dialog:choose-file",
+  showInFolder: "shell:show-in-folder",
   rebrickableChanged: "rebrickable:changed",
   viewStateGet: "view-state:get",
   viewStatePut: "view-state:put",

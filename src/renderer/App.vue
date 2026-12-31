@@ -14,6 +14,7 @@ import ExportImageDialog from "./components/ExportImageDialog.vue";
 import ExportInstructionsDialog from "./components/ExportInstructionsDialog.vue";
 import SubstitutesDialog from "./components/SubstitutesDialog.vue";
 import CalibrationDialog from "./components/CalibrationDialog.vue";
+import LibrarySetupDialog from "./components/LibrarySetupDialog.vue";
 import ContextMenu from "./components/ContextMenu.vue";
 import DocumentsPanel from "./panels/DocumentsPanel.vue";
 import ModelTreePanel from "./panels/ModelTreePanel.vue";
@@ -28,7 +29,7 @@ import { useEditorStore } from "./stores/editor";
 import { useViewStore } from "./stores/view";
 import { useLibraryStore } from "./stores/library";
 import { useCalibrationStore } from "./stores/calibration";
-import { host, readExample } from "./host";
+import { host, readExample, rebrickableStatus } from "./host";
 import type { MenuCommand } from "@shared/ipc";
 import { buildWindow, loadWindow, openPanels, saveWindow, togglePanel } from "./layouts";
 import type { ToolPanelId } from "@shared/panels";
@@ -65,7 +66,22 @@ const exportImageOpen = ref(false);
 const openExportImage = () => {
   if (store.editor) exportImageOpen.value = true;
 };
-const settingsTab = ref<SettingsTab>("rendering");
+/** Setting up the library: the first time (when there is none), the Parts panel, or Settings. */
+const setupOpen = ref(false);
+const openSetup = () => {
+  settingsOpen.value = false;
+  setupOpen.value = true;
+};
+/** Set to put setting up Rebrickable's data off: it isn't offered by itself again (Settings still has it). */
+const REBRICKABLE_LATER = "bricked.setup.rebrickableLater";
+function closeSetup() {
+  setupOpen.value = false;
+  const library = useLibraryStore();
+  if (library.rebrickable?.state === "none") localStorage.setItem(REBRICKABLE_LATER, "1");
+  // Set up now: the first-time offer of render settings follows.
+  if (library.status?.path) offerCalibration();
+}
+const settingsTab = ref<SettingsTab>("library");
 /** Opens Settings (menu, toolbar, or the parts panel when there is no library); detail names the tab. */
 function openSettings(e: Event) {
   const tab = (e as CustomEvent<SettingsTab | undefined>).detail;
@@ -197,6 +213,7 @@ onMounted(async () => {
   window.addEventListener("bricked:reset-layout", resetLayout);
   window.addEventListener("bricked:toggle-panel", onTogglePanel);
   window.addEventListener("bricked:settings", openSettings);
+  window.addEventListener("bricked:library-setup", openSetup);
   window.addEventListener("bricked:help", openHelp);
   window.addEventListener("bricked:export-image", openExportImage);
   window.addEventListener("bricked:export-instructions", openExportInstructions);
@@ -208,11 +225,15 @@ onMounted(async () => {
   window.addEventListener("pointerdown", onAltPointer, true);
   window.addEventListener("wheel", onAltPointer, { capture: true, passive: true });
   for (const t of MOUSE_NAV_EVENTS) window.addEventListener(t, onNavButton, true);
-  // No usable library: say so, and ask for one.
+  // No usable library (the first time BrickEd is used), or no Rebrickable data (unless put off): set them up.
   const library = useLibraryStore();
-  void library.load().then(() => {
-    if (library.status && !library.status.path) window.dispatchEvent(new CustomEvent("bricked:settings", { detail: "library" }));
-    else offerCalibration();
+  void library.load().then(async () => {
+    // Asking starts the day's check for newer files (unless turned off): the Start page says if there are.
+    void library.loadUpdates();
+    if (library.status && !library.status.path) return openSetup();
+    const rb = await rebrickableStatus().catch(() => null);
+    if (rb?.state === "none" && !localStorage.getItem(REBRICKABLE_LATER)) return openSetup();
+    offerCalibration();
   });
   // Start with an example (?model=part-of-its-name, handy for tests), else the Start page.
   // (A file opened from the system as the app starts takes the Start page's place.)
@@ -227,6 +248,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("bricked:reset-layout", resetLayout);
   window.removeEventListener("bricked:toggle-panel", onTogglePanel);
   window.removeEventListener("bricked:settings", openSettings);
+  window.removeEventListener("bricked:library-setup", openSetup);
   window.removeEventListener("bricked:help", openHelp);
   window.removeEventListener("bricked:export-image", openExportImage);
   window.removeEventListener("bricked:export-instructions", openExportInstructions);
@@ -250,6 +272,7 @@ onBeforeUnmount(() => {
     <ExportInstructionsDialog :open="exportInstructionsOpen" @close="exportInstructionsOpen = false" />
     <SubstitutesDialog />
     <CalibrationDialog />
+    <LibrarySetupDialog :open="setupOpen" @close="closeSetup" />
     <ContextMenu />
     <div class="dock">
       <DockviewVue style="height: 100%" :theme="themeDark" @ready="onReady">

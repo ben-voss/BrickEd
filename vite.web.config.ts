@@ -8,10 +8,17 @@ import { aliases } from "./build/aliases.ts";
 import { ldrawLibrary } from "./build/ldrawLibraryPlugin.ts";
 import { defaultLibraryDir, modelDirs } from "./build/devPaths.ts";
 import { LibraryHost } from "./src/main/library/LibraryHost.ts";
+import { defaultLibrary, defaultRebrickable, setUpFirstRun } from "./src/main/firstRun.ts";
 
 /** The editor as a plain web app (development, headless render tests). */
 const root = import.meta.dirname;
-const library = new LibraryHost(defaultLibraryDir, modelDirs, `${root}/resources/rebrickable/all_downloads.zip`);
+// BRICKED_FIRST_RUN=1: as if BrickEd had never been used (see src/main/firstRun.ts), without the extra example models.
+const firstRun = setUpFirstRun();
+const library = new LibraryHost(
+  defaultLibrary(defaultLibraryDir),
+  firstRun ? [] : modelDirs,
+  ...defaultRebrickable(`${root}/rebrickable`, `${root}/resources/rebrickable/all_downloads.zip`),
+);
 
 export default defineConfig({
   root: "src/renderer",
