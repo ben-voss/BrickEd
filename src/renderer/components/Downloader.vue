@@ -188,19 +188,19 @@ const fraction = (f: DownloadProgress) =>
   background: var(--accent-dim);
   border-color: var(--accent);
 }
+/* One grid for all the rows, so the names' column fits the longest (all_downloads.zip) and the bars line up. */
 .progress {
   display: grid;
-  gap: 4px;
+  grid-template-columns: max-content 120px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
   margin: 10px 0 0;
   padding: 0;
   list-style: none;
   font-size: 12px;
 }
 .progress li {
-  display: grid;
-  grid-template-columns: 90px 120px 1fr;
-  align-items: center;
-  gap: 8px;
+  display: contents;
 }
 .progress progress {
   width: 100%;
