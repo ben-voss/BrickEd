@@ -7,6 +7,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { DockviewVue, themeDark, type DockviewApi, type DockviewReadyEvent } from "dockview-vue";
+import TitleBar from "./components/TitleBar.vue";
 import Toolbar from "./components/Toolbar.vue";
 import SettingsDialog, { type SettingsTab } from "./components/SettingsDialog.vue";
 import HelpDialog, { type HelpTab } from "./components/HelpDialog.vue";
@@ -265,6 +266,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app">
+    <TitleBar v-if="host.ownTitleBar" />
     <Toolbar />
     <SettingsDialog v-model:tab="settingsTab" :open="settingsOpen" @close="settingsOpen = false" />
     <HelpDialog v-model:tab="helpTab" :open="helpOpen" @close="helpOpen = false" />

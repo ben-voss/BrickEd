@@ -121,7 +121,8 @@ async function createWindow(): Promise<BrowserWindow> {
     paintWhenInitiallyHidden: true,
     title: app.name,
     backgroundColor: "#1e2329",
-    ...(process.platform === "darwin" ? {} : { icon: ICON }),
+    // On a Mac the page draws the title bar (components/TitleBar.vue), with the traffic lights in it.
+    ...(process.platform === "darwin" ? { titleBarStyle: "hidden" as const, trafficLightPosition: { x: 12, y: 11 } } : { icon: ICON }),
     webPreferences: {
       preload: path.join(here, "../preload/index.cjs"),
       contextIsolation: true,
@@ -134,6 +135,8 @@ async function createWindow(): Promise<BrowserWindow> {
   const info: WindowInfo = { state: { title: "Untitled", dirty: false, path: null, unsaved: [] }, allowClose: false, menu: {} };
   windows.set(win, info);
   win.on("focus", () => setMenuState(info.menu));
+  win.on("enter-full-screen", () => win.webContents.send(IPC.fullScreen, true));
+  win.on("leave-full-screen", () => win.webContents.send(IPC.fullScreen, false));
   if (!HIDDEN) win.once("ready-to-show", () => win.show());
   win.on("closed", () => {
     windows.delete(win);

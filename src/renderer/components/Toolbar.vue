@@ -45,7 +45,8 @@ import markUrl from "../../../resources/icon-mark.svg?url";
 /**
  * The toolbar: file, undo, the selection's moves, grid, view and layout, and
  * the renderer. In the browser the File/Edit/View menus sit in front of it
- * (Electron has them natively). Every button names its key in its tooltip.
+ * (Electron has them natively). BrickEd's name and Settings are in it unless
+ * the window's title bar has them (TitleBar.vue). Every button names its key in its tooltip.
  */
 const store = useEditorStore();
 const library = useLibraryStore();
@@ -80,7 +81,7 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
 
 <template>
   <header class="toolbar">
-    <strong class="brand"><img :src="markUrl" alt="" width="18" height="18" />BrickEd</strong>
+    <strong v-if="!host.ownTitleBar" class="brand"><img :src="markUrl" alt="" width="18" height="18" />BrickEd</strong>
     <MenuBar v-if="web" />
     <span v-if="web" class="sep" />
 
@@ -233,7 +234,9 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
     </div>
 
     <span class="spacer" />
-    <button class="tool" :title="`Settings (${mod},)`" aria-label="Settings" @click="cmd('settings')"><Settings :size="17" /></button>
+    <button v-if="!host.ownTitleBar" class="tool" :title="`Settings (${mod},)`" aria-label="Settings" @click="cmd('settings')">
+      <Settings :size="17" />
+    </button>
   </header>
 </template>
 

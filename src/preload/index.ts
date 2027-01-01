@@ -54,6 +54,9 @@ const api: BrickedApi = {
   onRecentChanged: (handler: () => void) => {
     ipcRenderer.on(IPC.recentChanged, () => handler());
   },
+  onFullScreen: (handler: (full: boolean) => void) => {
+    ipcRenderer.on(IPC.fullScreen, (_e, full: boolean) => handler(full));
+  },
 };
 
 contextBridge.exposeInMainWorld("bricked", api);

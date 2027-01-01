@@ -77,6 +77,13 @@ export interface Host {
   forgetRecent(key?: string): Promise<void>;
   /** The recent files changed (in this window or, in Electron, another). */
   onRecentChanged(handler: () => void): void;
+  /**
+   * BrickEd draws the window's title bar itself (Electron on a Mac, beside the
+   * traffic lights): its name, the open file's and Settings go there, not in the toolbar.
+   */
+  readonly ownTitleBar: boolean;
+  /** The window went into or out of full screen (Electron). */
+  onFullScreen(handler: (full: boolean) => void): void;
 }
 
 /** Which Rebrickable data is in use, and whether it has been read yet. */
@@ -256,6 +263,8 @@ function electronHost(api: NonNullable<Window["bricked"]>): Host {
     },
     forgetRecent: (key) => api.forgetRecent(key),
     onRecentChanged: (h) => api.onRecentChanged(h),
+    ownTitleBar: navigator.platform.startsWith("Mac"),
+    onFullScreen: (h) => api.onFullScreen(h),
   };
 }
 
@@ -411,6 +420,8 @@ function webHost(): Host {
   });
   return {
     kind: "web",
+    ownTitleBar: false,
+    onFullScreen: () => {},
     open: () =>
       new Promise((resolve) => {
         const input = document.createElement("input");

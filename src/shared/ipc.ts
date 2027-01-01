@@ -174,6 +174,8 @@ export interface BrickedApi {
   forgetRecent(key?: string): Promise<void>;
   /** The recent files changed (in this window or another). */
   onRecentChanged(handler: () => void): void;
+  /** The window went into or out of full screen (the title bar's traffic lights hide there). */
+  onFullScreen(handler: (full: boolean) => void): void;
 }
 
 /** Which LDraw library is in use: GET /api/library (POST { path } to change it). */
@@ -219,6 +221,7 @@ export const IPC = {
   recentForget: "recent:forget",
   recentThumbnail: "recent:thumbnail",
   recentChanged: "recent:changed",
+  fullScreen: "window:full-screen",
 } as const;
 
 /**

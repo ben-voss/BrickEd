@@ -121,6 +121,7 @@ and [links](https://example.com) in them.
 
 - `.ldr`, `.mpd` and `.io` files show BrickEd's icon on a page, with their type beneath it, once the app is installed.
 - The toolbar shows the app icon's brick, in its selection corners, beside BrickEd's name.
+- On a Mac the app draws its own title bar: BrickEd's mark and name beside the traffic lights, a dash and the document in front's name (with Edited when it has unsaved changes), and Settings at the right. The toolbar no longer repeats the name or Settings there.
 - The Settings dialog and the library setup use the same mark beside the headings for the LDraw parts library and Rebrickable's part data.
 
 ### Views

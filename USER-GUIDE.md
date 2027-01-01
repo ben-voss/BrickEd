@@ -59,7 +59,9 @@ The toolbar, left to right (each button's tooltip names its key):
 - **Grid:** Stud, Plate or LDU (keys 1, 2, 3), snapping on or off (the magnet), and the grid settings (the arrow beside it).
 - **View:** Frame Model (⇧F), the layout presets, and Add 3D view.
 - **Renderer:** Editor or Realistic.
-- Settings.
+- Settings (⚙).
+
+In the app on a Mac, BrickEd draws the window's title bar itself. Beside the traffic lights it shows BrickEd's mark and name, then a dash and the name of the document in front, with **Edited** when it has unsaved changes. ⚙ Settings is at the bar's right, not the toolbar's. Drag the bar to move the window, or double-click it to zoom.
 
 In the app the menus are the native ones. In the browser, the same menus sit at the left of the toolbar: File, Edit, Model, View, Steps and Help. There ⌘O, ⌘S, ⇧⌘S, ⌘Z, ⇧⌘Z, ⌘A, ⇧⌘A and ⌘I work too, but ⌘N belongs to the browser. ⌘Y redoes in both. View keys go by the Shift key, not the letter's case, so Caps Lock doesn't turn R into ⇧R.
 

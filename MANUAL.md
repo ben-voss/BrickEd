@@ -297,7 +297,7 @@ The two square buttons near the right of the toolbar change the views. The secon
 
 ![Three views: the 3D view, the top and the side](images/manual/layout.jpg)
 
-The ⚙ button opens **Settings**. There you can change shadows, reflections, sunshine and more. Each setting says what it does.
+The ⚙ button opens **Settings**. It is at the right of the toolbar, or at the top right of the window in the app on a Mac. There you can change shadows, reflections, sunshine and more. Each setting says what it does.
 
 <img src="images/manual/settings.png" alt="The Settings box, open at Rendering" width="400">
 

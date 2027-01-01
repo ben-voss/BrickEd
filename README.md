@@ -116,7 +116,7 @@ An unzipped library works too: a folder holding `LDConfig.ldr`, and `parts/` and
 
 For development, the simplest place is this project's `library/` folder (or a link to a folder elsewhere: `ln -s /path/to/ldraw library`); Git ignores it.
 
-To choose the library, open **Settings** (⌘, or the settings button at the right of the toolbar) and go to the **Library** tab. Type a folder, or use **Browse…** in Electron, then **Use this library**. The folder is checked first. If it is a library, it is saved, and the parts, colours, thumbnails and the open model reload straight away; the model's unsaved changes and undo history are kept. In Electron, every open window switches together.
+To choose the library, open **Settings** (⌘, or the ⚙ button at the right of the toolbar, or of the title bar in the app on a Mac) and go to the **Library** tab. Type a folder, or use **Browse…** in Electron, then **Use this library**. The folder is checked first. If it is a library, it is saved, and the parts, colours, thumbnails and the open model reload straight away; the model's unsaved changes and undo history are kept. In Electron, every open window switches together.
 
 The Electron app and the dev servers (`dev`, `dev:web`) choose the library the same way, in this order:
 
