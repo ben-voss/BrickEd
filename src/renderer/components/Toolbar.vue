@@ -40,6 +40,7 @@ import { useLibraryStore } from "../stores/library";
 import { useViewStore } from "../stores/view";
 import type { LayoutPreset } from "../layouts";
 import MenuBar from "./MenuBar.vue";
+import markUrl from "../../../resources/icon-mark.svg?url";
 
 /**
  * The toolbar: file, undo, the selection's moves, grid, view and layout, and
@@ -79,7 +80,7 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
 
 <template>
   <header class="toolbar">
-    <strong class="brand">BrickEd</strong>
+    <strong class="brand"><img :src="markUrl" alt="" width="18" height="18" />BrickEd</strong>
     <MenuBar v-if="web" />
     <span v-if="web" class="sep" />
 
@@ -252,7 +253,14 @@ const LAYOUTS: { id: LayoutPreset; label: string; title: string; icon: typeof Sq
   white-space: nowrap;
 }
 .brand {
-  margin: 0 4px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 4px 0 0;
+}
+/* The app icon's brick and corners, without its tile (resources/icon-mark.svg). */
+.brand img {
+  display: block;
 }
 .group {
   display: flex;

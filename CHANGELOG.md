@@ -120,6 +120,7 @@ and [links](https://example.com) in them.
 ### File icons
 
 - `.ldr`, `.mpd` and `.io` files show BrickEd's icon on a page, with their type beneath it, once the app is installed.
+- The toolbar shows the app icon's brick, in its selection corners, beside BrickEd's name.
 
 ### Views
 

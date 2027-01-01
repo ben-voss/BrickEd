@@ -10,6 +10,7 @@
  *   resources/icon.png    1024 px, for Linux windows and the Mac dock in development
  *   resources/icon.icns   macOS (made with iconutil, so on a Mac only)
  *   resources/icon.ico    Windows: 16–256 px, PNG-compressed
+ *   resources/icon-mark.svg   the brick and the corners alone, without the tile: beside the name in the toolbar
  *
  * and the icons of the files BrickEd opens (electron-builder.yml's
  * fileAssociations), the app icon on a page above the file's type:
@@ -154,6 +155,22 @@ function svg(): string {
 `;
 }
 
+/**
+ * The brick and its selection corners without the tile, cropped to the corners: for beside the app's
+ * name, on the app's own dark toolbar.
+ */
+function markSvg(): string {
+  const full = svg();
+  const defs = full.slice(full.indexOf("<defs>"), full.indexOf("</defs>") + 7);
+  const brick = full.slice(full.indexOf('<g stroke-linejoin="round">'), full.lastIndexOf("</svg>"));
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="192 190 640 640" width="640" height="640">
+  <title>BrickEd</title>
+  ${defs}
+  ${brick.trim()}
+</svg>
+`;
+}
+
 /** The file types with icons of their own (electron-builder.yml's fileAssociations), by extension: their labels. */
 const FILE_TYPES = { ldr: "LDR", mpd: "MPD", io: "IO" };
 
@@ -252,6 +269,7 @@ async function main() {
   const drawing = header + svg();
   fs.mkdirSync(path.join(root, "src/renderer/public"), { recursive: true });
   fs.writeFileSync(path.join(root, "src/renderer/public/icon.svg"), drawing);
+  fs.writeFileSync(path.join(out, "icon-mark.svg"), header + markSvg());
 
   const browser = await chromium.launch({ channel: "chrome" }); // the installed Chrome, as the tests use
   const page = await browser.newPage({ deviceScaleFactor: 1 });
@@ -262,7 +280,9 @@ async function main() {
 
   if (process.platform !== "darwin") console.log("Not on a Mac: the .icns files were left as they were.");
   const kinds = `{svg,ico${process.platform === "darwin" ? ",icns" : ""}}`;
-  console.log(`Wrote ${path.relative(root, out)}/icon.${kinds}, icon.png and file-{${Object.keys(FILE_TYPES).join(",")}}.${kinds}`);
+  console.log(
+    `Wrote ${path.relative(root, out)}/icon.${kinds}, icon.png, icon-mark.svg and file-{${Object.keys(FILE_TYPES).join(",")}}.${kinds}`,
+  );
 }
 
 await main();
