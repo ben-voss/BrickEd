@@ -11,6 +11,7 @@ import { DOWNLOADS, type Download, type DownloadSource } from "@shared/downloads
 import { host } from "../host";
 import { useLibraryStore } from "../stores/library";
 import Downloader from "./Downloader.vue";
+import markUrl from "../../../resources/icon-mark.svg?url";
 
 /**
  * Setting up one thing BrickEd reads (the LDraw library, or Rebrickable's
@@ -90,22 +91,8 @@ function downloaded(d: Download) {
 <template>
   <section class="source" :data-testid="`setup-${source}`">
     <h3>
-      <!-- The brick of BrickEd's logo (resources/icon.svg), as a bullet. -->
-      <svg class="brick" viewBox="250 312 524 474" aria-hidden="true">
-        <g stroke-linejoin="round">
-          <polygon points="255.7,456.0 512.0,604.0 512.0,781.6 255.7,633.6" fill="#d8552c" />
-          <polygon points="512.0,604.0 768.3,456.0 768.3,633.6 512.0,781.6" fill="#a93d1f" />
-          <polygon points="512.0,308.0 768.3,456.0 512.0,604.0 255.7,456.0" fill="#f47a45" />
-          <path d="M 457.6 348.7 L 457.6 382.0 A 54.4 31.4 0 0 0 566.4 382.0 L 566.4 348.7 Z" fill="#c94f25" />
-          <ellipse cx="512.0" cy="348.7" rx="54.4" ry="31.4" fill="#f8925f" />
-          <path d="M 585.8 422.7 L 585.8 456.0 A 54.4 31.4 0 0 0 694.6 456.0 L 694.6 422.7 Z" fill="#c94f25" />
-          <ellipse cx="640.2" cy="422.7" rx="54.4" ry="31.4" fill="#f8925f" />
-          <path d="M 329.4 422.7 L 329.4 456.0 A 54.4 31.4 0 0 0 438.2 456.0 L 438.2 422.7 Z" fill="#c94f25" />
-          <ellipse cx="383.8" cy="422.7" rx="54.4" ry="31.4" fill="#f8925f" />
-          <path d="M 457.6 496.7 L 457.6 530.0 A 54.4 31.4 0 0 0 566.4 530.0 L 566.4 496.7 Z" fill="#c94f25" />
-          <ellipse cx="512.0" cy="496.7" rx="54.4" ry="31.4" fill="#f8925f" />
-        </g>
-      </svg>
+      <!-- BrickEd's mark (resources/icon-mark.svg), as in the toolbar, as a bullet. -->
+      <img class="brick" :src="markUrl" alt="" width="18" height="18" />
       {{ title }}
       <slot name="badge" />
     </h3>
@@ -229,8 +216,7 @@ h3 {
   margin: 0 0 4px;
 }
 .brick {
-  width: 18px;
-  height: 18px;
+  display: block;
   flex: none;
 }
 .intro {
