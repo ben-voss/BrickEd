@@ -49,6 +49,24 @@ mac:
   identity: "-"
   hardenedRuntime: false
   icon: icon.icns
+  # The LDraw formats' type identifiers, so macOS knows .ldr and .mpd files as LDraw models
+  # (3D content, in plain text) and shows them with BrickEd's icons. Imported, not exported:
+  # the formats are LDraw.org's, not BrickEd's. Studio's .io is left to Studio to declare.
+  # The icons are the ones the file associations above copy into the app's Resources.
+  extendInfo:
+    UTImportedTypeDeclarations:
+      - UTTypeIdentifier: org.ldraw.ldr
+        UTTypeDescription: LDraw Model
+        UTTypeConformsTo: [public.plain-text, public.3d-content]
+        UTTypeIconFile: file-ldr.icns
+        UTTypeTagSpecification:
+          public.filename-extension: [ldr]
+      - UTTypeIdentifier: org.ldraw.mpd
+        UTTypeDescription: LDraw Multi-Part Model
+        UTTypeConformsTo: [public.plain-text, public.3d-content]
+        UTTypeIconFile: file-mpd.icns
+        UTTypeTagSpecification:
+          public.filename-extension: [mpd]
   target:
     - target: dmg
       arch: [arm64, x64]
