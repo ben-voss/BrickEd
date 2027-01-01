@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 /**
@@ -26,6 +27,13 @@ function findRoot(dir: string): string {
 
 /** The library used when none is saved in settings: the project's `library/` folder. */
 export const defaultLibraryDir = path.join(projectRoot, "library");
+
+/**
+ * The settings the Playwright tests' web server keeps (BRICKED_SETTINGS), not yours: so it reads the
+ * test library above and none you have chosen in Settings. Emptied each time the server starts
+ * (build/testData.ts), as tests change settings.
+ */
+export const testSettingsFile = path.join(os.tmpdir(), "bricked-web-tests", "settings.json");
 
 /** The library the tests read: LDRAW_LIBRARY, else the default. */
 export const testLibraryDir = process.env.LDRAW_LIBRARY || defaultLibraryDir;

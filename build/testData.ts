@@ -7,7 +7,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebStream } from "node:stream/web";
-import { defaultLibraryDir, projectRoot, testLibraryDir } from "./devPaths.ts";
+import { defaultLibraryDir, projectRoot, testLibraryDir, testSettingsFile } from "./devPaths.ts";
 import { LIBRARY_ZIPS, REBRICKABLE_ZIP } from "../src/shared/downloads.ts";
 
 /**
@@ -67,4 +67,8 @@ export async function ensureTestData(): Promise<void> {
   await ensureRebrickable();
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) await ensureTestData();
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
+  // Before the Playwright tests' web server starts: settings of its own, from none (see testSettingsFile).
+  if (process.env.BRICKED_SETTINGS === testSettingsFile) fs.rmSync(testSettingsFile, { force: true });
+  await ensureTestData();
+}
