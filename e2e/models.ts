@@ -23,12 +23,12 @@ const file = (name: string, steps: string[][]) => [
 
 /**
  * Steps in submodels. The main model has 9 steps: 5 bricks in the first, 6 in the second (so that, it
- * unfolded, the Model Tree has rows to scroll), one in each of the next six, and Mechanism.ldr in the
- * last. Mechanism has 7: Leg.ldr in its first, a brick in its second, another Leg and a brick in its
- * third, a brick in each of the rest. Leg (first in the file, as submodels are listed) has 5, a plate
+ * unfolded, the Model Tree has rows to scroll), one in each of the next six, and Outer.ldr in the
+ * last. Outer has 7: Inner.ldr in its first, a brick in its second, another Inner and a brick in its
+ * third, a brick in each of the rest. Inner (first in the file, as submodels are listed) has 5, a plate
  * in each. In
- * build order: the main model's steps 1-8, Leg's (9-13), Mechanism's (14-20), and the main model's
- * step 9, which places the Mechanism (21).
+ * build order: the main model's steps 1-8, Inner's (9-13), Outer's (14-20), and the main model's
+ * step 9, which places the Outer (21).
  */
 export const STEPPED = {
   name: "stepped.ldr",
@@ -38,16 +38,16 @@ export const STEPPED = {
         [-80, -40, 0, 40, 80].map((x) => ref(4, x, 0, 0, "3004.dat")),
         [-100, -60, -20, 20, 60, 100].map((x) => ref(1, x, 0, -40, "3005.dat")),
         ...[-120, -80, -40, 0, 40, 80].map((x, i) => [ref([2, 14, 15, 25, 0, 71][i], x, -24, 0, "3004.dat")]),
-        [ref(7, 0, 0, 60, "Mechanism.ldr")],
+        [ref(7, 0, 0, 60, "Outer.ldr")],
       ]),
       ...file(
-        "Leg.ldr",
+        "Inner.ldr",
         [0, -8, -16, -24, -32].map((y) => [ref(16, 0, y, 0, "3024.dat")]),
       ),
-      ...file("Mechanism.ldr", [
-        [ref(16, -80, 0, 0, "Leg.ldr")],
+      ...file("Outer.ldr", [
+        [ref(16, -80, 0, 0, "Inner.ldr")],
         [ref(14, -40, 0, 0, "3004.dat")],
-        [ref(16, 80, 0, 0, "Leg.ldr"), ref(14, 0, 0, 0, "3004.dat")],
+        [ref(16, 80, 0, 0, "Inner.ldr"), ref(14, 0, 0, 0, "3004.dat")],
         ...[40, 120, 160, 200].map((x) => [ref(14, x, 0, 0, "3004.dat")]),
       ]),
     ].join("\n") + "\n",

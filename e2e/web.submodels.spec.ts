@@ -151,40 +151,40 @@ test("a model's submodels: edit one, add a copy, delete one with its copies", as
   const errors = await openText(page, STEPPED);
   const before = await doc(page);
   expect(before.submodels.map((s) => [s.name, s.uses])).toEqual([
-    ["Leg.ldr", 2],
-    ["Mechanism.ldr", 1],
+    ["Inner.ldr", 2],
+    ["Outer.ldr", 1],
   ]);
 
-  // Double-clicking Mechanism's row edits it; its Legs show in the tree below it.
+  // Double-clicking Outer's row edits it; its Inner copies show in the tree below it.
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
-  await reveal(page, "mechanism.ldr");
-  await row(page, "mechanism.ldr").dblclick();
+  await reveal(page, "outer.ldr");
+  await row(page, "outer.ldr").dblclick();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await expect.poll(async () => page.evaluate(() => (window as any).brickedStore.contextFile)).toBe("mechanism.ldr");
-  await expect(row(page, "mechanism.ldr")).toHaveClass(/editing/);
-  await expect(list(page).locator('[data-key="leg.ldr"]')).toHaveCount(2);
+  await expect.poll(async () => page.evaluate(() => (window as any).brickedStore.contextFile)).toBe("outer.ldr");
+  await expect(row(page, "outer.ldr")).toHaveClass(/editing/);
+  await expect(list(page).locator('[data-key="inner.ldr"]')).toHaveCount(2);
 
-  // Edit Leg: in its first copy (inside Mechanism).
+  // Edit Inner: in its first copy (inside Outer).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await page.evaluate(() => (window as any).brickedStore.editor.editSubmodel("leg.ldr"));
+  await page.evaluate(() => (window as any).brickedStore.editor.editSubmodel("inner.ldr"));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await expect.poll(async () => page.evaluate(() => (window as any).brickedStore.contextFile)).toBe("leg.ldr");
-  await reveal(page, "leg.ldr");
-  await expect(row(page, "leg.ldr")).toHaveClass(/editing/);
+  await expect.poll(async () => page.evaluate(() => (window as any).brickedStore.contextFile)).toBe("inner.ldr");
+  await reveal(page, "inner.ldr");
+  await expect(row(page, "inner.ldr")).toHaveClass(/editing/);
 
-  // Add a copy of Leg into Mechanism (the file being edited one level out).
+  // Add a copy of Inner into Outer (the file being edited one level out).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await page.evaluate(() => (window as any).brickedStore.editor.leaveSubmodel());
   const parts = (await state(page)).placements;
-  await (await tool(page, "leg.ldr", "Add a copy of Leg.ldr")).click();
-  await reveal(page, "leg.ldr");
-  await expect(row(page, "leg.ldr")).toContainText("3 copies");
+  await (await tool(page, "inner.ldr", "Add a copy of Inner.ldr")).click();
+  await reveal(page, "inner.ldr");
+  await expect(row(page, "inner.ldr")).toContainText("3 copies");
   await expect.poll(async () => (await state(page)).placements).toBeGreaterThan(parts);
 
-  // Deleting Mechanism removes its copy too (and so the Legs in it): one undo puts it all back.
-  await (await tool(page, "mechanism.ldr", "Delete Mechanism.ldr")).click();
-  await expect(list(page).locator('[data-key="mechanism.ldr"]')).toHaveCount(0);
-  expect((await doc(page)).text).not.toContain("Mechanism.ldr");
+  // Deleting Outer removes its copy too (and so the Inner copies in it): one undo puts it all back.
+  await (await tool(page, "outer.ldr", "Delete Outer.ldr")).click();
+  await expect(list(page).locator('[data-key="outer.ldr"]')).toHaveCount(0);
+  expect((await doc(page)).text).not.toContain("Outer.ldr");
   await command(page, "undo");
   await command(page, "undo");
   await expect.poll(async () => (await doc(page)).text).toBe(before.text);
@@ -197,42 +197,42 @@ test("cloning a copy of a submodel makes it a submodel of its own, to change apa
   const shown = await drawn(page);
   const menu = page.getByRole("menu", { name: "Context menu" });
 
-  // In Mechanism (double-click to edit it), right-click its second Leg, and Clone it.
+  // In Outer (double-click to edit it), right-click its second Inner, and Clone it.
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
-  await reveal(page, "mechanism.ldr");
-  await row(page, "mechanism.ldr").dblclick();
+  await reveal(page, "outer.ldr");
+  await row(page, "outer.ldr").dblclick();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await expect.poll(async () => page.evaluate(() => (window as any).brickedStore.contextFile)).toBe("mechanism.ldr");
-  await reveal(page, "leg.ldr");
-  const legs = list(page).locator('[data-key="leg.ldr"]');
-  await expect(legs).toHaveCount(2);
-  const id = (await refs(page, "mechanism.ldr")).filter((r) => r.file === "Leg.ldr")[1].id;
-  await legs.nth(1).click({ button: "right" });
+  await expect.poll(async () => page.evaluate(() => (window as any).brickedStore.contextFile)).toBe("outer.ldr");
+  await reveal(page, "inner.ldr");
+  const inners = list(page).locator('[data-key="inner.ldr"]');
+  await expect(inners).toHaveCount(2);
+  const id = (await refs(page, "outer.ldr")).filter((r) => r.file === "Inner.ldr")[1].id;
+  await inners.nth(1).click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Clone", exact: true }).click();
 
   await expect
     .poll(async () => (await doc(page)).submodels.map((s) => [s.name, s.uses]))
     .toEqual([
-      ["Leg.ldr", 1],
-      ["Mechanism.ldr", 1],
-      ["Leg (2).ldr", 1],
+      ["Inner.ldr", 1],
+      ["Outer.ldr", 1],
+      ["Inner (2).ldr", 1],
     ]);
   // The same copy, where it was, now of the clone: the model looks the same.
-  expect(await refs(page, "mechanism.ldr")).toContainEqual(expect.objectContaining({ id, file: "Leg (2).ldr" }));
+  expect(await refs(page, "outer.ldr")).toContainEqual(expect.objectContaining({ id, file: "Inner (2).ldr" }));
   expect(await drawn(page)).toEqual(shown);
 
-  // Changing the clone leaves the original Leg as it was.
-  const leg = (await refs(page, "leg.ldr")).map((r) => r.id);
-  const clone = (await refs(page, "leg (2).ldr")).map((r) => r.id);
+  // Changing the clone leaves the original Inner as it was.
+  const inner = (await refs(page, "inner.ldr")).map((r) => r.id);
+  const clone = (await refs(page, "inner (2).ldr")).map((r) => r.id);
   await page.evaluate((ids) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const e = (window as any).brickedStore.editor;
-    e.editSubmodel("leg (2).ldr");
+    e.editSubmodel("inner (2).ldr");
     e.select(ids);
   }, clone);
   await command(page, "delete");
-  await expect.poll(async () => (await refs(page, "leg (2).ldr")).length).toBe(0);
-  expect((await refs(page, "leg.ldr")).map((r) => r.id)).toEqual(leg);
+  await expect.poll(async () => (await refs(page, "inner (2).ldr")).length).toBe(0);
+  expect((await refs(page, "inner.ldr")).map((r) => r.id)).toEqual(inner);
 
   // Two undos: the deletion, then the clone.
   await command(page, "undo");
@@ -269,24 +269,22 @@ test("dragging parts onto a submodel's row in the tree moves them into it, hidde
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
   const before = await doc(page);
   const shape = await drawn(page);
-  const inMechanism = async () => (await refs(page, "mechanism.ldr")).length;
-  const count = await inMechanism();
+  const inOuter = async () => (await refs(page, "outer.ldr")).length;
+  const count = await inOuter();
 
-  // Hide the Mechanism copy: it still takes a drop.
-  await reveal(page, "mechanism.ldr");
-  const copy = (await refs(page, null)).find((l) => /mechanism/i.test(l.file))!.id;
+  // Hide the Outer copy: it still takes a drop.
+  await reveal(page, "outer.ldr");
+  const copy = (await refs(page, null)).find((l) => /outer/i.test(l.file))!.id;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await page.evaluate((id) => (window as any).brickedStore.editor.setHidden(String(id), true), copy);
 
-  // A part of the main model near Mechanism's row (the tree draws only rows in sight), dropped on the middle of it.
-  await reveal(page, "mechanism.ldr");
-  const near = row(page, "mechanism.ldr").locator("xpath=following-sibling::li[@data-id and not(@data-key)][1]");
-  const part = (await near.count())
-    ? near
-    : row(page, "mechanism.ldr").locator("xpath=preceding-sibling::li[@data-id and not(@data-key)][1]");
+  // A part of the main model near Outer's row (the tree draws only rows in sight), dropped on the middle of it.
+  await reveal(page, "outer.ldr");
+  const near = row(page, "outer.ldr").locator("xpath=following-sibling::li[@data-id and not(@data-key)][1]");
+  const part = (await near.count()) ? near : row(page, "outer.ldr").locator("xpath=preceding-sibling::li[@data-id and not(@data-key)][1]");
   const id = Number(await part.getAttribute("data-id"));
-  await part.dragTo(row(page, "mechanism.ldr"), { targetPosition: { x: 60, y: 10 } });
-  await expect.poll(inMechanism).toBe(count + 1);
+  await part.dragTo(row(page, "outer.ldr"), { targetPosition: { x: 60, y: 10 } });
+  await expect.poll(inOuter).toBe(count + 1);
   expect((await refs(page, null)).some((l) => l.id === id)).toBe(false);
   expect((await state(page)).undoLabel).toBe("Move Part to Submodel");
 
@@ -305,9 +303,9 @@ test("dragging parts onto a step header of another submodel moves them into that
   const errors = await openText(page, STEPPED);
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
   const shape = await drawn(page);
-  // Open Mechanism's copy in the tree: its own steps show under it.
-  await reveal(page, "mechanism.ldr");
-  await row(page, "mechanism.ldr").getByRole("button", { name: "Open Mechanism.ldr" }).click();
+  // Open Outer's copy in the tree: its own steps show under it.
+  await reveal(page, "outer.ldr");
+  await row(page, "outer.ldr").getByRole("button", { name: "Open Outer.ldr" }).click();
   const header = list(page).locator("li.step.inner").first();
   await expect(header).toBeVisible();
   // In the middle of the list, so hovering it doesn't scroll rows in or out.
@@ -319,11 +317,11 @@ test("dragging parts onto a step header of another submodel moves them into that
   const part = header.locator("xpath=preceding-sibling::li[@data-id and not(@data-key)][1]");
   const id = Number(await part.getAttribute("data-id"));
   const file = (await refs(page, null)).find((l) => l.id === id)!.file;
-  const before = (await refs(page, "mechanism.ldr")).map((l) => l.id);
+  const before = (await refs(page, "outer.ldr")).map((l) => l.id);
   await part.dragTo(header, { targetPosition: { x: 60, y: 10 } });
   await expect.poll(async () => (await refs(page, null)).some((l) => l.id === id)).toBe(false);
-  // In Mechanism now, at the end of its first step (the header dropped on): before its first STEP line.
-  const mech = await lines(page, "mechanism.ldr");
+  // In Outer now, at the end of its first step (the header dropped on): before its first STEP line.
+  const mech = await lines(page, "outer.ldr");
   const added = mech.findIndex((l) => l.kind === "ref" && !before.includes(l.id));
   expect(added).toBeGreaterThan(-1);
   expect((mech[added] as { file: string }).file).toBe(file);
@@ -339,12 +337,12 @@ test("a submodel's step header's delete button deletes that step from the submod
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
   const before = await doc(page);
   const shape = await drawn(page);
-  // Each of Mechanism's parts with its step (a STEP line ends one), and how many STEP lines it has.
-  const mechanism = async () => {
+  // Each of Outer's parts with its step (a STEP line ends one), and how many STEP lines it has.
+  const outer = async () => {
     let step = 1;
     const parts: { id: number; step: number }[] = [];
     let steps = 0;
-    for (const l of await lines(page, "mechanism.ldr")) {
+    for (const l of await lines(page, "outer.ldr")) {
       if (l.kind === "ref") parts.push({ id: l.id, step });
       else if (/^0\s+(ROT)?STEP\b/i.test(l.text.trim())) {
         step++;
@@ -353,29 +351,29 @@ test("a submodel's step header's delete button deletes that step from the submod
     }
     return { parts, steps };
   };
-  const start = await mechanism();
+  const start = await outer();
   const mainBefore = (await refs(page, null)).map((r) => r.id);
 
-  // Open Mechanism's copy: its second step's header.
-  await reveal(page, "mechanism.ldr");
-  await row(page, "mechanism.ldr").getByRole("button", { name: "Open Mechanism.ldr" }).click();
+  // Open Outer's copy: its second step's header.
+  await reveal(page, "outer.ldr");
+  await row(page, "outer.ldr").getByRole("button", { name: "Open Outer.ldr" }).click();
   const header = list(page).locator("li.step.inner").nth(1);
   await expect(header).toBeVisible();
   await header.evaluate((el) => el.scrollIntoView({ block: "center" }));
   const button = header.locator("button.step-delete"); // (hidden until hovered: no role to find it by)
   const global = Number((await button.getAttribute("aria-label"))!.match(/(\d+)$/)![1]);
   const info = await page.evaluate((k) => (window as any).brickedStore.editor.stepInfo(k), global); // eslint-disable-line @typescript-eslint/no-explicit-any
-  expect(info.file).toBe("mechanism.ldr");
+  expect(info.file).toBe("outer.ldr");
   expect(info.step).toBe(2);
   const gone = start.parts.filter((p) => p.step === 2).map((p) => p.id);
   expect(gone.length).toBeGreaterThan(0);
   // It says the submodel's file changes, so every copy of it.
-  await expect(button).toHaveAttribute("title", /from Mechanism \(in every copy of it\)$/);
+  await expect(button).toHaveAttribute("title", /from Outer \(in every copy of it\)$/);
 
   await header.hover();
   await button.click();
-  await expect.poll(async () => (await mechanism()).parts.length).toBe(start.parts.length - gone.length);
-  const end = await mechanism();
+  await expect.poll(async () => (await outer()).parts.length).toBe(start.parts.length - gone.length);
+  const end = await outer();
   expect(end.parts.some((p) => gone.includes(p.id))).toBe(false);
   expect(end.steps).toBe(start.steps - 1);
   // Its third step's parts are its second now; the main model is as it was.

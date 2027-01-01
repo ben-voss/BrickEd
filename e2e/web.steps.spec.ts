@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { command, openText, state } from "./helpers.ts";
 import { STEPPED } from "./models.ts";
 
-// STEPPED (models.ts): 21 steps in build order, in the main model, its Mechanism submodel and the Leg inside it.
+// STEPPED (models.ts): 21 steps in build order, in the main model, its Outer submodel and the Inner inside it.
 
 /** The steps of the document in front, what is drawn, and the file's text. */
 const steps = (page: Page) =>
@@ -124,46 +124,46 @@ test("a submodel's steps come before the step that places it, and showing one ed
   expect(await editing(page)).toBe(null);
   const whole = (await steps(page)).shown;
 
-  // The step before builds the Mechanism (its last step): it is edited, in its copy.
+  // The step before builds the Outer (its last step): it is edited, in its copy.
   await bar(page).getByRole("button", { name: "Previous step" }).click();
-  await expect(bar(page).getByTestId("step-building")).toHaveText("· Mechanism 7/7");
-  expect(await editing(page)).toBe("mechanism.ldr");
+  await expect(bar(page).getByTestId("step-building")).toHaveText("· Outer 7/7");
+  expect(await editing(page)).toBe("outer.ldr");
   expect((await steps(page)).shown).toBe(whole);
 
-  // Leg's first step: the Leg inside the Mechanism, being built.
+  // Inner's first step: the Inner inside the Outer, being built.
   await bar(page).getByRole("slider", { name: "Step" }).fill("9");
-  await expect(bar(page).getByTestId("step-building")).toHaveText("· Leg 1/5");
-  expect(await editing(page)).toBe("leg.ldr");
-  const leg = (await steps(page)).shown;
-  expect(leg).toBeLessThan(whole);
+  await expect(bar(page).getByTestId("step-building")).toHaveText("· Inner 1/5");
+  expect(await editing(page)).toBe("inner.ldr");
+  const inner = (await steps(page)).shown;
+  expect(inner).toBeLessThan(whole);
 
-  // A step inserted there is the Leg's.
+  // A step inserted there is the Inner's.
   await bar(page).getByRole("button", { name: "Insert step after" }).click();
   await expect(bar(page).getByText("Step 10 of 22")).toBeVisible();
-  await expect(bar(page).getByTestId("step-building")).toHaveText("· Leg 2/6");
+  await expect(bar(page).getByTestId("step-building")).toHaveText("· Inner 2/6");
   await command(page, "undo");
   await expect(bar(page).getByText("of 21")).toBeVisible();
 
   // Back to the main model's step 8.
   await bar(page).getByRole("slider", { name: "Step" }).fill("8");
   await expect.poll(async () => editing(page)).toBe(null);
-  expect((await steps(page)).shown).toBeLessThan(leg);
+  expect((await steps(page)).shown).toBeLessThan(inner);
 
-  // Entering the Mechanism at step 8 shows its first step (built after 8); leaving it, the step that places it.
+  // Entering the Outer at step 8 shows its first step (built after 8); leaving it, the step that places it.
   await page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const e = (window as any).brickedStore.editor;
-    const m = e.doc.files[0].lines.find((l: { kind: string; file?: string }) => l.kind === "ref" && /mechanism\.ldr$/i.test(l.file ?? ""));
+    const m = e.doc.files[0].lines.find((l: { kind: string; file?: string }) => l.kind === "ref" && /outer\.ldr$/i.test(l.file ?? ""));
     e.enterSubmodel(m.id);
   });
   await expect.poll(async () => (await steps(page)).current).toBe(14);
-  await expect(bar(page).getByTestId("step-building")).toHaveText("· Mechanism 1/7");
+  await expect(bar(page).getByTestId("step-building")).toHaveText("· Outer 1/7");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await page.evaluate(() => (window as any).brickedStore.editor.leaveSubmodel());
   await expect.poll(async () => (await steps(page)).current).toBe(21);
 
-  // Dot notation numbers a submodel's steps under the step that places it: the Leg's third step
-  // is under the Mechanism's step that places it, under the main model's step 9.
+  // Dot notation numbers a submodel's steps under the step that places it: the Inner's third step
+  // is under the Outer's step that places it, under the main model's step 9.
   const sliderWidth = async () => (await bar(page).getByRole("slider", { name: "Step" }).boundingBox())!.width;
   await bar(page).getByRole("button", { name: "All" }).click();
   const width = await sliderWidth();
