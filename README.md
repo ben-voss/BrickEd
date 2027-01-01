@@ -285,7 +285,7 @@ Every preference, with its default, is in `src/renderer/settings.ts`: the render
 
 ### The app icon
 
-The icon is a 2×2 brick in isometric view, held in the teal selection corners the editor uses, on the app's dark panel colour. `build/icon/makeIcon.ts` draws it from LDraw sizes and writes `resources/icon.svg`, `icon.png` (1024 px), `icon.icns` (macOS, made with `iconutil`, so only on a Mac) and `icon.ico` (16 to 256 px), plus `src/renderer/public/icon.svg` for the page's favicon. To change it, edit the script and run `node build/icon/makeIcon.ts`.
+The icon is a 2×2 brick in isometric view, held in the teal selection corners the editor uses, on the app's dark panel colour. `build/icon/makeIcon.ts` draws it from LDraw sizes and writes `resources/icon.svg`, `icon.png` (1024 px), `icon.icns` (macOS, made with `iconutil`, so only on a Mac) and `icon.ico` (16 to 256 px), plus `src/renderer/public/icon.svg` for the page's favicon. The files BrickEd opens have icons of their own, made from it: the app icon on a white page, above the file's type (LDR, MPD or IO) on a band of the same teal, written as `resources/file-<ext>.svg`, `.icns` and `.ico`, which `fileAssociations` in `electron-builder.yml` names. To change them, edit the script and run `node build/icon/makeIcon.ts`.
 
 ## Licence
 

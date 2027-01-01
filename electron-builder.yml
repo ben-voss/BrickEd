@@ -27,16 +27,20 @@ extraResources:
   - from: resources/icon.png
     to: icon.png
 
+# Each with its icon (resources/file-<ext>.icns on macOS, .ico on Windows; see build/icon/makeIcon.ts).
 fileAssociations:
   - ext: ldr
     name: LDraw Model
     role: Editor
+    icon: file-ldr
   - ext: mpd
     name: LDraw Multi-Part Model
     role: Editor
+    icon: file-mpd
   - ext: io
     name: BrickLink Studio Model
     role: Editor
+    icon: file-io
 
 mac:
   category: public.app-category.graphics-design

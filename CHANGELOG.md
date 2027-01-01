@@ -117,6 +117,10 @@ and [links](https://example.com) in them.
 - **Export Image** with a transparent background: a glossy part reflecting the outline of another (or its own studs') is the same
   colour as in a picture with the background; the background no longer tinted the reflection.
 
+### File icons
+
+- `.ldr`, `.mpd` and `.io` files show BrickEd's icon on a page, with their type beneath it, once the app is installed.
+
 ### Views
 
 - Scrolling or pinching zooms toward the pointer, not the middle of the view: what is under the pointer stays there.

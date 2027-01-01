@@ -11,6 +11,13 @@
  *   resources/icon.icns   macOS (made with iconutil, so on a Mac only)
  *   resources/icon.ico    Windows: 16–256 px, PNG-compressed
  *
+ * and the icons of the files BrickEd opens (electron-builder.yml's
+ * fileAssociations), the app icon on a page above the file's type:
+ *
+ *   resources/file-ldr.{svg,icns,ico}   LDraw models
+ *   resources/file-mpd.{svg,icns,ico}   LDraw multi-part models
+ *   resources/file-io.{svg,icns,ico}    BrickLink Studio models
+ *
  * Run: node build/icon/makeIcon.ts
  *
  * The drawing: a 2×2 brick in isometric view, on the app's dark panel colour
@@ -22,7 +29,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { chromium } from "@playwright/test";
+import { chromium, type Page } from "@playwright/test";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const out = path.join(root, "resources");
@@ -147,6 +154,43 @@ function svg(): string {
 `;
 }
 
+/** The file types with icons of their own (electron-builder.yml's fileAssociations), by extension: their labels. */
+const FILE_TYPES = { ldr: "LDR", mpd: "MPD", io: "IO" };
+
+/** A page with its top-right corner folded over (1024 x 1024), and the fold. */
+const PAGE = "M234 50 H634 L834 250 V930 a44 44 0 0 1 -44 44 H234 a44 44 0 0 1 -44 -44 V94 a44 44 0 0 1 44 -44 Z";
+const FOLD = "M634 50 V210 a40 40 0 0 0 40 40 H834 Z";
+
+/**
+ * A file's icon: a white page, the app icon on it, and below that the file's type on a band of the
+ * icons' teal, so the file is plainly BrickEd's and plainly which kind.
+ */
+function fileSvg(label: string): string {
+  const app = svg()
+    .replace(/^<svg[^>]*>\s*<title>[^<]*<\/title>/, "")
+    .replace(/<\/svg>\s*$/, "");
+  // The app icon, 0.56 of its size, above the middle.
+  const size = 1024 * 0.56;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>BrickEd ${label} file</title>
+  <defs>
+    <filter id="pageShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#000" flood-opacity="0.28"/>
+    </filter>
+    <linearGradient id="foldShade" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#c9cfda"/>
+    </linearGradient>
+  </defs>
+  <path d="${PAGE}" fill="#f7f8fa" stroke="#c3c9d4" stroke-width="14" stroke-linejoin="round" filter="url(#pageShadow)"/>
+  <path d="${FOLD}" fill="url(#foldShade)" stroke="#c3c9d4" stroke-width="14" stroke-linejoin="round"/>
+  <svg x="${(512 - size / 2).toFixed(1)}" y="${(450 - size / 2).toFixed(1)}" width="${size.toFixed(1)}" height="${size.toFixed(1)}" viewBox="0 0 1024 1024">${app}</svg>
+  <rect x="250" y="740" width="524" height="150" rx="28" fill="${COLOURS.accent}"/>
+  <text x="512" y="846" font-family="Helvetica, Arial, sans-serif" font-weight="800" font-size="110" fill="#ffffff" text-anchor="middle" letter-spacing="8">${label}</text>
+</svg>
+`;
+}
+
 /** A Windows .ico holding PNGs (Vista and later read PNG entries). */
 function ico(pngs: { size: number; data: Buffer }[]): Buffer {
   const header = Buffer.alloc(6 + 16 * pngs.length);
@@ -175,16 +219,9 @@ const LICENCE_HEADER = [
   "SPDX-License-Identifier: MIT",
 ];
 
-async function main() {
-  fs.mkdirSync(out, { recursive: true });
-  // The same licence header as every source file (the drawing is committed).
-  const drawing = `<!--\n  ${LICENCE_HEADER.join("\n  ")}\n-->\n${svg()}`;
-  fs.writeFileSync(path.join(out, "icon.svg"), drawing);
-  fs.mkdirSync(path.join(root, "src/renderer/public"), { recursive: true });
-  fs.writeFileSync(path.join(root, "src/renderer/public/icon.svg"), drawing);
-
-  const browser = await chromium.launch({ channel: "chrome" }); // the installed Chrome, as the tests use
-  const page = await browser.newPage({ deviceScaleFactor: 1 });
+/** Writes a drawing as resources/<name>.svg, .ico and (on a Mac) .icns, and returns its PNGs by size. */
+async function writeIcon(page: Page, name: string, drawing: string): Promise<Map<number, Buffer>> {
+  fs.writeFileSync(path.join(out, `${name}.svg`), drawing);
   const render = async (size: number) => {
     await page.setViewportSize({ width: size, height: size });
     await page.setContent(
@@ -195,21 +232,37 @@ async function main() {
   const sizes = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
   const png = new Map<number, Buffer>();
   for (const s of sizes) png.set(s, await render(s));
-  await browser.close();
-
-  fs.writeFileSync(path.join(out, "icon.png"), png.get(1024)!);
-  fs.writeFileSync(path.join(out, "icon.ico"), ico([16, 24, 32, 48, 64, 128, 256].map((size) => ({ size, data: png.get(size)! }))));
-
+  fs.writeFileSync(path.join(out, `${name}.ico`), ico([16, 24, 32, 48, 64, 128, 256].map((size) => ({ size, data: png.get(size)! }))));
   if (process.platform === "darwin") {
-    const set = fs.mkdtempSync(path.join(os.tmpdir(), "bricked-icon-")) + "/icon.iconset";
+    const set = fs.mkdtempSync(path.join(os.tmpdir(), "bricked-icon-")) + `/${name}.iconset`;
     fs.mkdirSync(set);
     for (const s of [16, 32, 128, 256, 512]) {
       fs.writeFileSync(path.join(set, `icon_${s}x${s}.png`), png.get(s)!);
       fs.writeFileSync(path.join(set, `icon_${s}x${s}@2x.png`), png.get(s * 2)!);
     }
-    execFileSync("iconutil", ["-c", "icns", set, "-o", path.join(out, "icon.icns")]);
-  } else console.log("Not on a Mac: icon.icns left as it was.");
-  console.log(`Wrote ${path.relative(root, out)}/icon.{svg,png,ico${process.platform === "darwin" ? ",icns" : ""}}`);
+    execFileSync("iconutil", ["-c", "icns", set, "-o", path.join(out, `${name}.icns`)]);
+  }
+  return png;
+}
+
+async function main() {
+  fs.mkdirSync(out, { recursive: true });
+  // The same licence header as every source file (the drawings are committed).
+  const header = `<!--\n  ${LICENCE_HEADER.join("\n  ")}\n-->\n`;
+  const drawing = header + svg();
+  fs.mkdirSync(path.join(root, "src/renderer/public"), { recursive: true });
+  fs.writeFileSync(path.join(root, "src/renderer/public/icon.svg"), drawing);
+
+  const browser = await chromium.launch({ channel: "chrome" }); // the installed Chrome, as the tests use
+  const page = await browser.newPage({ deviceScaleFactor: 1 });
+  const png = await writeIcon(page, "icon", drawing);
+  fs.writeFileSync(path.join(out, "icon.png"), png.get(1024)!);
+  for (const [ext, label] of Object.entries(FILE_TYPES)) await writeIcon(page, `file-${ext}`, header + fileSvg(label));
+  await browser.close();
+
+  if (process.platform !== "darwin") console.log("Not on a Mac: the .icns files were left as they were.");
+  const kinds = `{svg,ico${process.platform === "darwin" ? ",icns" : ""}}`;
+  console.log(`Wrote ${path.relative(root, out)}/icon.${kinds}, icon.png and file-{${Object.keys(FILE_TYPES).join(",")}}.${kinds}`);
 }
 
 await main();
