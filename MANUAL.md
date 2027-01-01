@@ -89,13 +89,13 @@ You can drag a panel by its name to move it. **View › Reset Layout** puts ever
 
 Use the mouse in the 3D view:
 
-| To do this                | Do this                          |
-| ------------------------- | -------------------------------- |
-| Turn the model round      | Drag with the left mouse button  |
-| Slide the view sideways   | Drag with the right mouse button |
-| Zoom in and out           | Scroll the mouse wheel, or pinch |
-| Look at one part closely  | Double-click it                  |
-| See the whole model again | Press **Shift+F**                |
+| To do this                | Do this                                                     |
+| ------------------------- | ----------------------------------------------------------- |
+| Turn the model round      | Drag with the left mouse button                             |
+| Slide the view sideways   | Drag with the right mouse button                            |
+| Zoom in and out           | Scroll the mouse wheel, or pinch. It zooms toward the mouse |
+| Look at one part closely  | Double-click it                                             |
+| See the whole model again | Press **Shift+F**                                           |
 
 The little red brick in the top-right corner shows which way you are looking. Click **Top**, **Front**, **Right** or another label to look from that side.
 

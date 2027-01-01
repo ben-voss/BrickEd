@@ -121,7 +121,7 @@ These go to the active view. ⇧ means more: with a move or turn, everything con
 | click; ⇧- or ⌘-click       | select; add to or take from the selection                                        |
 | drag or ⌥-drag             | orbit                                                                            |
 | right-drag or ⌘-drag       | pan                                                                              |
-| scroll or pinch            | zoom                                                                             |
+| scroll or pinch            | zoom, toward the pointer: what is under it stays there                           |
 | ⇧-drag                     | box select: rightwards what's inside, leftwards what it touches                  |
 | ⇧⌥-drag                    | box: take out of the selection (Shift+Alt-drag, or Ctrl+Shift-drag on Linux)     |
 | drag a selected part       | move the selection alone: onto studs or a joint, else level                      |

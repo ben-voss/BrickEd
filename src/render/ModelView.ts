@@ -98,6 +98,8 @@ export class ModelView {
     // No damping: each frame shows the camera where the pointer has put it, and it stops when the
     // pointer does. (Damping eases out by a share a frame: the slower the frames, the longer it glides.)
     this.controls.enableDamping = false;
+    // The wheel zooms toward the pointer, not the middle of the view: what is under it stays there (and the orbit centre moves with it).
+    this.controls.zoomToCursor = true;
     this.controls.addEventListener("start", () => (this.turn = null));
     this.controls.addEventListener("change", () => this.wake());
     // Turning goes over the top (OrbitControls keeps +Y up, and stops at the poles): see onSpinStart.
