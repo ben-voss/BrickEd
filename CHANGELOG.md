@@ -121,6 +121,8 @@ and [links](https://example.com) in them.
 
 - A part goes under another as well as on top: pointed at a part's underside from below, a new, pasted or dragged
   part goes under it, its studs up in the underside.
+- Offset plates and jumpers (a 1 x 3 plate with two studs, a 1 x 2 or 2 x 2 jumper) go on the studs their footprint
+  covers, in line with the plate below, not half a stud along in line with their own studs.
 
 ### Faster drawing
 

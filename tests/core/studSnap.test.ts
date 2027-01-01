@@ -43,6 +43,12 @@ describe("socketsOf", () => {
     const s = socketsOf([-20, -4, -10], [26, 8, 10], [at(-10, 0, 0), at(10, 0, 0)]);
     expect(s.xs).toEqual([-10, 10]);
   });
+  it("fills a footprint a whole number of studs across, where the studs are half a stud off it (a jumper)", () => {
+    // A 1 x 3 plate with two studs, between the three places studs go in underneath.
+    expect(socketsOf([-30, -4, -10], [30, 8, 10], [at(-10, 0, 0), at(10, 0, 0)])).toEqual({ xs: [-20, 0, 20], zs: [0], y: 8 });
+    // A 1 x 2 plate with one stud in the middle: on two studs.
+    expect(socketsOf([-20, -4, -10], [20, 8, 10], [at(0, 0, 0)]).xs).toEqual([-10, 10]);
+  });
   it("puts them at the open ends of the tubes underneath, where something hangs below them", () => {
     // A 2 x 2 plate with a towball 4 below its underside: its tube drawn down from y 4, 4 long.
     const studs = [at(-10, 0, -10), at(10, 0, -10), at(-10, 0, 10), at(10, 0, 10)];
@@ -75,6 +81,22 @@ describe("sockets of library parts", () => {
       }
     return { sockets: socketsOf(min, max, unpack(g.connectors), unpack(g.tubes)), bottom: max[1] };
   };
+
+  it("offset plates and jumpers: on the studs their footprints cover, not in line with their own studs", async () => {
+    const parts = {
+      "34103.dat": [[-20, 0, 20], [0]],
+      "3794b.dat": [[-10, 10], [0]],
+      "87580.dat": [
+        [-10, 10],
+        [-10, 10],
+      ],
+    };
+    const geometry = await geometriesOf(Object.keys(parts));
+    for (const [part, [xs, zs]] of Object.entries(parts)) {
+      const { sockets } = underside(geometry.get(part)!);
+      expect([sockets.xs, sockets.zs], part).toEqual([xs, zs]);
+    }
+  });
 
   it("Duplo's: a Duplo brick's studs, a Duplo stud apart, and none of them ordinary ones; its underside's lattice the same", async () => {
     const brick = (await geometriesOf(["3437.dat"])).get("3437.dat")!;

@@ -87,9 +87,12 @@ export interface Sockets {
 
 /**
  * A part's sockets from its bounds (part space, studs included), its studs
- * and its tubes (part space, as drawn: see isTube). The lattice lines up with
- * its upright studs (those pointing up the part's -Y); without any, with its
- * bounds' edges. It is at the open ends of its upright tubes (those reaching
+ * and its tubes (part space, as drawn: see isTube). Along each way, the
+ * lattice fills its bounds where they are a whole number of studs across
+ * (within 1 LDU), so an offset plate or jumper, its studs half a stud off,
+ * goes on the studs its footprint covers; where they aren't, it lines up with
+ * its upright studs (those pointing up the part's -Y), and without any, with
+ * its bounds' edges. It is at the open ends of its upright tubes (those reaching
  * down its +Y), the lowest of them; without any, at its bottom. `pitch`:
  * how far apart they are (Duplo's: DUPLO_STUD, with its Duplo studs).
  */
@@ -105,8 +108,12 @@ export function socketsOf(
     return len > 0 && s[4] / len > 0.99;
   });
   const mod = (v: number) => ((v % pitch) + pitch) % pitch;
-  const phaseX = upright ? mod(upright[9]) : mod(min[0] + pitch / 2);
-  const phaseZ = upright ? mod(upright[11]) : mod(min[2] + pitch / 2);
+  // A footprint a whole number of studs across is filled, whatever its studs do: a jumper's are half a stud
+  // off it. One that isn't follows the studs: a plate with a clip sticking out at the side.
+  const whole = (lo: number, hi: number) => Math.abs((hi - lo) / pitch - Math.round((hi - lo) / pitch)) <= 1 / pitch;
+  const phase = (lo: number, hi: number, at: number | undefined) => (at === undefined || whole(lo, hi) ? mod(lo + pitch / 2) : mod(at));
+  const phaseX = phase(min[0], max[0], upright?.[9]);
+  const phaseZ = phase(min[2], max[2], upright?.[11]);
   const axis = (lo: number, hi: number, phase: number) => {
     const out: number[] = [];
     // Socket centres half a stud in from the edges (1 LDU of slack for parts a little under size).
