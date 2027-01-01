@@ -960,6 +960,21 @@ float ambientOcclusion(vec3 P, vec3 N) {
   return mix(1.0, clamp(1.0 - 2.2 * occlusion / float(AO_SAMPLES), 0.0, 1.0), fade);
 }
 
+// Whether a pixel is next to the background (or the shadow-catching ground, drawn over it):
+// antialiased, a part's silhouette pixel is partly the background's colour, so what a ray
+// hitting it reflected would depend on the background. Drawn on black and on grey for a
+// transparent picture, the two then differed there, and it didn't match the opaque one.
+bool besideBackground(vec2 uv) {
+  vec2 px = 1.0 / uResolution;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 suv = uv + vec2(float(x), float(y)) * px;
+      if (texture2D(tDepth, suv).x >= 1.0 || texture2D(tInfo, suv).a > 0.99) return true;
+    }
+  }
+  return false;
+}
+
 void main() {
   vec4 result = vec4(0.0);
   outHit = vec4(0.0, 0.0, 1.0, 0.0);
@@ -1012,7 +1027,8 @@ void main() {
         float facing = smoothstep(0.0, 0.2, -dot(hn, R)); // reject back-facing hits
         vec2 edge = smoothstep(vec2(0.0), vec2(0.08), huv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - huv);
         // How sure the hit is: the environment is blocked there, however far away.
-        float blocked = edge.x * edge.y * facing;
+        // Not at all on a silhouette: its colour is partly the background's.
+        float blocked = edge.x * edge.y * facing * (besideBackground(huv) ? 0.0 : 1.0);
         // The reflection fades out over the last fifth of the ray's reach (no hard
         // cut-off), and only there: a mirror shows what is near it at full strength.
         float w = blocked * (1.0 - smoothstep(0.8, 1.0, hitT / uMaxDistance)) * gloss;

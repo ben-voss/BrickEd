@@ -107,6 +107,22 @@ test("a transparent export's opaque pixels match the opaque export, at a part's 
   expect(errors).toEqual([]);
 });
 
+// One red 2 x 4 brick: its top reflects its back studs, whose outlines are against the background. A ray hitting a
+// stud's outline took its colour, partly the background's (antialiased), so the reflection there was tinted by the
+// background, and the transparent picture (drawn on black and on grey) didn't match the opaque one.
+test("a transparent export's opaque pixels match the opaque export where a part reflects an outline", async ({ page }) => {
+  const errors = await openText(page, { name: "reflect.ldr", text: "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n" });
+  await page.waitForTimeout(500);
+  const opaque = await exportImage(page, 640, 400, false);
+  const clear = await exportImage(page, 640, 400, true);
+  const solid = [];
+  for (let i = 0; i < clear.data.length; i += 4) if (clear.data[i + 3] === 255) solid.push(i);
+  expect(solid.length).toBeGreaterThan(640 * 400 * 0.1); // the brick fills much of the picture
+  const off = solid.filter((i) => [0, 1, 2].some((c) => Math.abs(clear.data[i + c] - opaque.data[i + c]) > 6));
+  expect(off.length).toBe(0);
+  expect(errors).toEqual([]);
+});
+
 test("the dialog keeps the view's shape, and refuses sizes the GPU can't draw", async ({ page }) => {
   await openModel(page, "pyramid4");
   await command(page, "export-image");
