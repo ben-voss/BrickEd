@@ -6,10 +6,11 @@
 // distance to what casts them. Drawn with it and without it (a point sun), only the shadows' edges
 // differ; and the same frame drawn twice is the same picture.
 import { expect, test } from "@playwright/test";
-import { openModel } from "./helpers.ts";
+import { openText } from "./helpers.ts";
+import { OVERHANG } from "./models.ts";
 
 test("the realistic sun's shadows soften with distance", async ({ page }) => {
-  const errors = await openModel(page, "duck", "realistic");
+  const errors = await openText(page, OVERHANG, "realistic");
   const changed = await page.evaluate(async () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const v = (window as any).brickedStore.editor.viewer;

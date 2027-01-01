@@ -64,16 +64,16 @@ test("each document has a tab, with its own views and layout", async ({ page }) 
 test("opening a file replaces the Start page or an untouched new document, and otherwise gets a tab", async ({ page }) => {
   await page.goto("/");
   await expect(tabs(page)).toHaveText(["Start"]);
-  const openExample = async (name: string) => {
+  const openExample = async (folder: string, name: string) => {
     await page.getByRole("menuitem", { name: "File" }).click();
     await page.getByRole("menuitem", { name: "Open Example" }).hover();
-    await page.getByRole("menu", { name: "Open Example" }).getByRole("menuitem", { name: "Library" }).hover();
-    await page.getByRole("menu", { name: "Library" }).getByRole("menuitem", { name }).click();
+    await page.getByRole("menu", { name: "Open Example" }).getByRole("menuitem", { name: folder }).hover();
+    await page.getByRole("menu", { name: folder }).getByRole("menuitem", { name }).click();
   };
-  await openExample("plate.ldr");
+  await openExample("Library", "plate.ldr");
   await expect(tabs(page)).toHaveText(["plate.ldr"]);
-  await openExample("duck.ldr");
-  await expect(tabs(page)).toHaveText(["plate.ldr", "duck.ldr"]);
+  await openExample("buildinginstructions.js", "pyramid4.ldr");
+  await expect(tabs(page)).toHaveText(["plate.ldr", "pyramid4.ldr"]);
 });
 
 test("a view moves by dragging its name: beside another view, or swapping with it", async ({ page }) => {

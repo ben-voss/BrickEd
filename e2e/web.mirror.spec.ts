@@ -3,15 +3,16 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test } from "@playwright/test";
-import { openModel } from "./helpers.ts";
+import { openText } from "./helpers.ts";
+import { OVERHANG } from "./models.ts";
 
 // A copy placed mirrored (a transform with a negative determinant) must still light as its outside.
 // Every tube under a brick or plate (stud3, stud4) is drawn as a mirrored stud copy, and its
 // normals once pointed into the plastic: lit from inside, its ring mirrored the sky (silver grey
-// on an orange plate). duck.ldr's feet are upside-down orange plates, tubes up.
+// on an orange plate). OVERHANG (models.ts) has an upside-down orange plate, tubes up.
 
 test("tubes under a plate (mirrored stud copies) light like the plate around them", async ({ page }) => {
-  const errors = await openModel(page, "duck", "realistic");
+  const errors = await openText(page, OVERHANG, "realistic");
   const points = await page.evaluate(async () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const e = (window as any).brickedStore.editor;
@@ -19,7 +20,7 @@ test("tubes under a plate (mirrored stud copies) light like the plate around the
     v.setDepthOfField(false);
     v.setColorVariation(0);
     v.setReflections(false); // what's left is the plain lighting, where the fault showed most
-    // A foot's 2 x 4 plate alone (the rest hidden: nothing shades it), seen from straight above.
+    // The 2 x 4 plate alone (the rest hidden: nothing shades it), seen from straight above.
     const plate = e.sync.placements.find((p: { part: string }) => p.part === "3020.dat");
     for (const p of e.sync.placements) if (p.key !== plate.key) e.hidden.add(p.key);
     e.hiddenChanged();

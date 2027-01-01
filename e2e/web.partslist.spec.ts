@@ -4,7 +4,8 @@
 
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { command, openModel, state } from "./helpers.ts";
+import { command, openText, state } from "./helpers.ts";
+import { STEPPED } from "./models.ts";
 
 /** Counts of drawn copies by "part colour", from the scene itself. */
 const counted = (page: Page) =>
@@ -25,7 +26,7 @@ async function download(page: Page, button: string) {
 }
 
 test("the parts list counts the model, the selection and the step, selects, and exports", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   await page.getByRole("tab", { name: "Parts List" }).click();
 
   // Whole model: one row per part and colour, matching what is drawn.
@@ -68,14 +69,14 @@ test("the parts list counts the model, the selection and the step, selects, and 
   // Exports: CSV and a BrickLink Wanted List of the whole model.
   await scope.selectOption("model");
   const csv = await download(page, "Export CSV…");
-  expect(csv.name).toBe("duck parts.csv");
+  expect(csv.name).toBe("stepped parts.csv");
   const lines = csv.text.trimEnd().split("\r\n");
   expect(lines[0]).toBe("Part,Description,Colour,Colour name,Quantity");
   expect(lines).toHaveLength(Object.keys(expected).length + 1);
   expect(lines.slice(1).reduce((n, l) => n + Number(l.split(",").at(-1)), 0)).toBe(total);
 
   const xml = await download(page, "BrickLink Wanted List…");
-  expect(xml.name).toBe("duck wanted list.xml");
+  expect(xml.name).toBe("stepped wanted list.xml");
   expect(xml.text).toMatch(/^<INVENTORY>/);
   expect(xml.text.match(/<ITEM>/g)).toHaveLength(Object.keys(expected).length);
   const quantities = [...xml.text.matchAll(/<MINQTY>(\d+)<\/MINQTY>/g)].reduce((n, m) => n + Number(m[1]), 0);

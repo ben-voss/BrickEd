@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test } from "@playwright/test";
-import { openModel, state } from "./helpers.ts";
+import { openModel, openText, state } from "./helpers.ts";
+import { STEPPED } from "./models.ts";
 
 test("Caps Lock doesn't shift the view keys; ⇧⌘A selects none; ⌘Y redoes", async ({ page }) => {
   const errors = await openModel(page, "pyramid4");
@@ -54,7 +55,7 @@ test("Caps Lock doesn't shift the view keys; ⇧⌘A selects none; ⌘Y redoes",
 test("on Windows and Linux, Alt+← and Alt+→ never reach the browser as Back and Forward; [ and ] change the step", async ({ page }) => {
   // As a Windows browser: navigator.platform is all the app goes by.
   await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "platform", { get: () => "Win32" }));
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   const url = page.url();
   // Whether the last keydown was stopped from doing what the browser does with it.
   await page.evaluate(() =>

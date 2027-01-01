@@ -14,8 +14,8 @@ const notes = (page: Page) => start(page).getByRole("region", { name: /What's ne
 async function openExample(page: Page, name: string) {
   await page.getByRole("menuitem", { name: "File" }).click();
   await page.getByRole("menuitem", { name: "Open Example" }).hover();
-  await page.getByRole("menu", { name: "Open Example" }).getByRole("menuitem", { name: "Library" }).hover();
-  await page.getByRole("menu", { name: "Library" }).getByRole("menuitem", { name }).click();
+  await page.getByRole("menu", { name: "Open Example" }).getByRole("menuitem", { name: "buildinginstructions.js" }).hover();
+  await page.getByRole("menu", { name: "buildinginstructions.js" }).getByRole("menuitem", { name }).click();
 }
 
 const loaded = (page: Page) =>
@@ -80,8 +80,8 @@ test("the Start page shows first, makes a new model, and comes back from the Hel
 
 test("recent files are listed, open again, and can be taken off the list", async ({ page }) => {
   await page.goto("/");
-  await openExample(page, "duck.ldr");
-  await expect(tabs(page)).toHaveText(["duck.ldr"]);
+  await openExample(page, "pyramid4.ldr");
+  await expect(tabs(page)).toHaveText(["pyramid4.ldr"]);
   await loaded(page);
 
   // A file of the user's own: the browser keeps its contents to open it again.
@@ -90,18 +90,18 @@ test("recent files are listed, open again, and can be taken off the list", async
   await page.getByRole("menuitem", { name: "File" }).click();
   await page.getByRole("menuitem", { name: "Open…" }).click();
   await (await chooser).setFiles({ name: "mine.ldr", mimeType: "text/plain", buffer: Buffer.from(text) });
-  await expect(tabs(page)).toHaveText(["duck.ldr", "mine.ldr"]);
+  await expect(tabs(page)).toHaveText(["pyramid4.ldr", "mine.ldr"]);
   // A file is listed once it has opened: closed while still loading, it wouldn't be.
   await loaded(page);
 
   // Closing both leaves the Start page, listing them newest first.
   await page.getByRole("button", { name: "Close mine.ldr" }).click();
-  await page.getByRole("button", { name: "Close duck.ldr" }).click();
+  await page.getByRole("button", { name: "Close pyramid4.ldr" }).click();
   await expect(tabs(page)).toHaveText(["Start"]);
   await expect(recent(page).getByRole("listitem")).toHaveCount(2);
   await expect(recent(page).getByRole("listitem").nth(0)).toContainText("mine.ldr");
   await expect(recent(page).getByRole("listitem").nth(0)).toContainText("Kept by the browser");
-  await expect(recent(page).getByRole("listitem").nth(1)).toContainText("duck.ldr");
+  await expect(recent(page).getByRole("listitem").nth(1)).toContainText("pyramid4.ldr");
   await expect(recent(page).getByRole("listitem").nth(1)).toContainText("Library example");
   // Each with a picture of its main 3D view.
   await expect(recent(page).locator(".thumb img")).toHaveCount(2);
@@ -119,16 +119,16 @@ test("recent files are listed, open again, and can be taken off the list", async
   await page.getByRole("menuitem", { name: "Help" }).click();
   await page.getByRole("menuitem", { name: "Start Page" }).click();
   await recent(page)
-    .getByRole("button", { name: /^duck\.ldr/ })
+    .getByRole("button", { name: /^pyramid4\.ldr/ })
     .click();
-  await expect(tabs(page)).toHaveText(["mine.ldr", "duck.ldr"]);
+  await expect(tabs(page)).toHaveText(["mine.ldr", "pyramid4.ldr"]);
   await loaded(page);
 
   // Taking them off the list: one, then the rest.
   await page.getByRole("menuitem", { name: "Help" }).click();
   await page.getByRole("menuitem", { name: "Start Page" }).click();
-  await expect(recent(page).getByRole("listitem").nth(0)).toContainText("duck.ldr");
-  await recent(page).getByRole("button", { name: "Remove duck.ldr from the list" }).click();
+  await expect(recent(page).getByRole("listitem").nth(0)).toContainText("pyramid4.ldr");
+  await recent(page).getByRole("button", { name: "Remove pyramid4.ldr from the list" }).click();
   await expect(recent(page).getByRole("listitem")).toHaveCount(1);
   await start(page).getByRole("button", { name: "Clear" }).click();
   await expect(start(page).getByText("The models you open and save will be listed here.")).toBeVisible();

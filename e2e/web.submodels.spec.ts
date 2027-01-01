@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, type Page } from "@playwright/test";
-import { command, openModel, state } from "./helpers.ts";
+import { command, openModel, openText, state } from "./helpers.ts";
+import { STEPPED } from "./models.ts";
 
 /** Every drawn copy as "part @ matrix" (rounded), sorted: the model as drawn, whatever its structure. */
 const drawn = (page: Page) =>
@@ -147,7 +148,7 @@ test("move parts into a new submodel, rename it, inline it, delete it, and undo 
 });
 
 test("a model's submodels: edit one, add a copy, delete one with its copies", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   const before = await doc(page);
   expect(before.submodels.map((s) => [s.name, s.uses])).toEqual([
     ["Leg.ldr", 2],
@@ -191,7 +192,7 @@ test("a model's submodels: edit one, add a copy, delete one with its copies", as
 });
 
 test("cloning a copy of a submodel makes it a submodel of its own, to change apart from the others", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   const before = await doc(page);
   const shown = await drawn(page);
   const menu = page.getByRole("menu", { name: "Context menu" });
@@ -241,7 +242,7 @@ test("cloning a copy of a submodel makes it a submodel of its own, to change apa
 });
 
 test("a submodel's row shows its own name, whatever case the reference spells it in, as renaming starts from", async ({ page }) => {
-  await openModel(page, "duck");
+  await openText(page, STEPPED);
   const text = [
     "0 FILE Main.ldr",
     "1 4 0 0 0 1 0 0 0 1 0 0 0 1 wing.ldr",
@@ -264,7 +265,7 @@ test("a submodel's row shows its own name, whatever case the reference spells it
 });
 
 test("dragging parts onto a submodel's row in the tree moves them into it, hidden or not, where they were", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
   const before = await doc(page);
   const shape = await drawn(page);
@@ -301,7 +302,7 @@ test("dragging parts onto a submodel's row in the tree moves them into it, hidde
 });
 
 test("dragging parts onto a step header of another submodel moves them into that step of it", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
   const shape = await drawn(page);
   // Open Mechanism's copy in the tree: its own steps show under it.
@@ -334,7 +335,7 @@ test("dragging parts onto a step header of another submodel moves them into that
 });
 
 test("a submodel's step header's delete button deletes that step from the submodel's file, one undo step", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
   const before = await doc(page);
   const shape = await drawn(page);

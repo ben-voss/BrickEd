@@ -7,14 +7,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { testLibraryDir } from "../build/devPaths.ts";
+import { STEPPED } from "./models.ts";
 
 // Launches the built app (npm run build), opens a model, selects a part, closes the window: the
 // selection is kept in view-state.json in the app's data folder, and comes back when the app opens
 // the file again.
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const source = path.join(testLibraryDir, "models/duck.ldr");
 
 async function launch(data: string): Promise<{ app: ElectronApplication; win: Page }> {
   const env: Record<string, string> = {
@@ -42,8 +41,8 @@ async function open(app: ElectronApplication, win: Page, file: string) {
 
 test("a document reopens with what was selected, after the window closed", async () => {
   test.skip(!fs.existsSync(path.join(root, "out/main/index.js")), "run npm run build first");
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bricked-")), "duck.ldr");
-  fs.copyFileSync(source, file);
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bricked-")), "stepped.ldr");
+  fs.writeFileSync(file, STEPPED.text);
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "bricked-data-"));
   const kept = path.join(data, "view-state.json");
 
@@ -70,9 +69,9 @@ test("a document reopens with what was selected, after the window closed", async
   try {
     await second.win
       .getByRole("list", { name: "Recent" })
-      .getByRole("button", { name: /^duck\.ldr/ })
+      .getByRole("button", { name: /^stepped\.ldr/ })
       .click();
-    await expect(second.win.getByRole("tablist", { name: "Documents" }).getByRole("tab")).toHaveText(["duck.ldr"], { timeout: 60_000 });
+    await expect(second.win.getByRole("tablist", { name: "Documents" }).getByRole("tab")).toHaveText(["stepped.ldr"], { timeout: 60_000 });
     await second.win.waitForFunction(() => !document.querySelector(".overlay"), null, { timeout: 60_000 });
     await expect(second.win.locator(".tree li.selected")).toHaveCount(1);
   } finally {

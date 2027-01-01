@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, type Page } from "@playwright/test";
-import { command, openModel, state } from "./helpers.ts";
+import { command, openModel, openText, state } from "./helpers.ts";
+import { STEPPED } from "./models.ts";
 
 const tree = (page: Page) => page.getByRole("list", { name: "Model tree" });
 const scroller = (page: Page) => page.locator(".tree .scroller");
@@ -74,7 +75,7 @@ test("selecting parts scrolls the first of them into view, unfolding the steps t
 });
 
 test("step headers: show a step, later steps dimmed, a later row shows its step", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
   const headers = tree(page).locator("li.step");
   await expect(headers.first()).toHaveText(/Step 1$/);
@@ -98,7 +99,7 @@ test("step headers: show a step, later steps dimmed, a later row shows its step"
 });
 
 test("steps start folded; they unfold by hand, all at once, or to show a part or the step shown", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   const step1 = tree(page).locator("li.step").first();
   const inStep1 = (await mainRefs(page)).filter((r) => r.step === 1);
   // Steps start folded: only their headers, each saying how many parts it adds.
@@ -135,7 +136,7 @@ test("steps start folded; they unfold by hand, all at once, or to show a part or
 });
 
 test("the delete button beside a row's eye deletes that part, one undo step", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
   const before = await mainRefs(page);
   const row = tree(page).locator(`li[data-id="${before[0].id}"]`);
@@ -156,7 +157,7 @@ test("the delete button beside a row's eye deletes that part, one undo step", as
 });
 
 test("dragging rows reorders them, or moves them into another step, one undo step each", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
   const before = await mainRefs(page);
   const text = await page.evaluate(() => (window as unknown as { brickedStore: { editor: { text: string } } }).brickedStore.editor.text);
@@ -179,7 +180,7 @@ test("dragging rows reorders them, or moves them into another step, one undo ste
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await page.evaluate((ids) => (window as any).brickedStore.editor.select(ids), ids);
   await row(ids[0]).dragTo(row(before[0].id), { targetPosition: { x: 40, y: 3 } });
-  // Step 1 was [2, 0, 3, 4, 5, 6] (part 1 went to step 2): 3 and 4 go before 0.
+  // Step 1 was [2, 0, 3, 4] (part 1 went to step 2): 3 and 4 go before 0.
   await expect
     .poll(async () => (await mainRefs(page)).slice(0, 4).map((r) => r.id))
     .toEqual([before[2].id, before[3].id, before[4].id, before[0].id]);
@@ -193,7 +194,7 @@ test("dragging rows reorders them, or moves them into another step, one undo ste
 });
 
 test("a row's menu moves the selection to the top or bottom of its step, when it is all in one step", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
   const before = await mainRefs(page);
   // A step with at least three parts.
@@ -283,7 +284,7 @@ test("moving the selection to the top or bottom of its step scrolls the list to 
 });
 
 test("a step header's delete button deletes the step and its parts, one undo step", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
   const text = () => page.evaluate(() => (window as any).brickedStore.editor.text as string); // eslint-disable-line @typescript-eslint/no-explicit-any
   const stepLines = (t: string) => t.split("\n").filter((l) => /^0\s+(ROT)?STEP\b/i.test(l.trim())).length;

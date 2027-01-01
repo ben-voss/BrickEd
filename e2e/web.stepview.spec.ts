@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, type Page } from "@playwright/test";
-import { command, openModel, state } from "./helpers.ts";
+import { command, openText, state } from "./helpers.ts";
+import { STEPPED } from "./models.ts";
 
-// duck.ldr: the main model's steps 1-8 come first in build order (see web.steps.spec.ts).
+// STEPPED (models.ts): the main model's steps 1-8 come first in build order.
 
 /** The active view's direction (orbit centre to camera) and up, world space. */
 const camera = (page: Page) =>
@@ -48,7 +49,7 @@ async function orbit(page: Page, dx: number, dy: number) {
 }
 
 test("a step's view: use the view for it, move the view freely, and look from it again", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   const panel = page.getByTestId("step-view");
   // With every step shown, there is no step to set.
   await expect(panel).toHaveCount(0);

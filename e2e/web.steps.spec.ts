@@ -3,11 +3,10 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, type Page } from "@playwright/test";
-import { command, openModel, state } from "./helpers.ts";
+import { command, openText, state } from "./helpers.ts";
+import { STEPPED } from "./models.ts";
 
-// duck.ldr: the main model has 9 steps (ending with a STEP line); its Mechanism submodel has 7, and the
-// Leg inside it 5. In build order: the main model's steps 1-8, Leg's (9-13), Mechanism's (14-20), and
-// the main model's step 9, which places the Mechanism (21).
+// STEPPED (models.ts): 21 steps in build order, in the main model, its Mechanism submodel and the Leg inside it.
 
 /** The steps of the document in front, what is drawn, and the file's text. */
 const steps = (page: Page) =>
@@ -28,7 +27,7 @@ const steps = (page: Page) =>
 const bar = (page: Page) => page.getByRole("toolbar", { name: "Steps" });
 
 test("steps: step through, insert, remove, add parts into the step shown, and undo it all", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   const original = await steps(page);
   expect(original).toMatchObject({ count: 21, current: null, faded: false });
   await expect(bar(page).getByText("21 steps")).toBeVisible();
@@ -118,7 +117,7 @@ test("steps: step through, insert, remove, add parts into the step shown, and un
 const editing = (page: Page) => page.evaluate(() => (window as any).brickedStore.contextFile as string | null);
 
 test("a submodel's steps come before the step that places it, and showing one edits it", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   await bar(page).getByRole("button", { name: "Last step" }).click();
   await expect(bar(page).getByText("Step 21 of 21")).toBeVisible();
   await expect(bar(page).getByTestId("step-building")).toHaveCount(0);

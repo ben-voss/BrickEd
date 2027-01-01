@@ -3,11 +3,12 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, type Page } from "@playwright/test";
-import { openModel } from "./helpers.ts";
+import { openText } from "./helpers.ts";
+import { OVERHANG } from "./models.ts";
 
 // Sky occlusion (volume/SkyProbes.ts, or SkyOcclusion.ts): the environment map lights every surface as if the sky were
-// open, so a hollow under an overhang was lit like an open face. duck.ldr's feet are upside-down
-// plates under the body: their hollows face up, into the duck. With the model's sky occlusion
+// open, so a hollow under an overhang was lit like an open face. OVERHANG (models.ts) is an upside-down
+// plate under a wider plate: its hollow faces up, into the cover. With the model's sky occlusion
 // they must come out darker than without it, while a face with open sky above stays as it was.
 
 /** The mean colour of a 3 x 3 patch around each point (CSS pixels) of a screenshot. */
@@ -34,7 +35,7 @@ async function sample(page: Page, points: number[][]): Promise<number[][]> {
 }
 
 test("a hollow under the model is shaded from the sky; an open face is not", async ({ page }) => {
-  const errors = await openModel(page, "duck", "realistic");
+  const errors = await openText(page, OVERHANG, "realistic");
   const found = await page.evaluate(async () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const e = (window as any).brickedStore.editor;
@@ -43,7 +44,7 @@ test("a hollow under the model is shaded from the sky; an open face is not", asy
     v.setColorVariation(0);
     v.setReflections(false);
     v.setLightFollowsView(false); // the sun where the style puts it, whichever way the view turns
-    // A foot's 2 x 4 plate (upside down under the body), seen from the side and above.
+    // The 2 x 4 plate (upside down under the cover), seen from the side and above.
     const plate = e.sync.placements.find((p: { part: string }) => p.part === "3020.dat");
     const view = v.active;
     const t = view.controls.target;
@@ -55,7 +56,7 @@ test("a hollow under the model is shaded from the sky; an open face is not", asy
     v.invalidate();
     await new Promise((r) => setTimeout(r, 3000));
     // Plate space: the floor of its hollow (the underside of its top, y 4) between the end tube
-    // and the end wall, which is under the body; and the top of that end wall (x -40), with open
+    // and the end wall, which is under the cover; and the top of that end wall (x -40), with open
     // sky above it.
     const m = plate.m as number[];
     const canvas = document.querySelector('.viewport-host[data-view="viewport"] canvas') as HTMLCanvasElement;
@@ -91,7 +92,7 @@ test("a hollow under the model is shaded from the sky; an open face is not", asy
 });
 
 test("Render > Sky shading turns the sky shading off and on", async ({ page }) => {
-  const errors = await openModel(page, "duck", "realistic");
+  const errors = await openText(page, OVERHANG, "realistic");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const skyOn = () => page.evaluate(() => (window as any).brickedStore.editor.viewer.updateSky() as boolean);
   expect(await skyOn()).toBe(true);

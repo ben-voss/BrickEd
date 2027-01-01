@@ -21,6 +21,27 @@ export async function openModel(page: Page, model: string, style: "editor" | "re
   return errors;
 }
 
+/** Opens the web app on a model's text (see models.ts) and waits until it has loaded and drawn. */
+export async function openText(page: Page, model: { name: string; text: string }, style: "editor" | "realistic" = "editor") {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(`/?style=${style}`);
+  await page.waitForFunction(() => !!(window as unknown as { brickedStore?: unknown }).brickedStore);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await page.evaluate((m) => (window as any).brickedStore.openFile({ path: null, name: m.name, text: m.text }), model);
+  await page.waitForFunction(
+    (name) => {
+      const w = window as unknown as { brickedStore?: { editor?: { name?: string; loading?: boolean; lastSync?: unknown } } };
+      const e = w.brickedStore?.editor;
+      return !document.querySelector(".overlay") && e?.name === name && !e.loading && !!e.lastSync;
+    },
+    model.name,
+    { timeout: 120_000 },
+  );
+  await page.waitForTimeout(500);
+  return errors;
+}
+
 /** A snapshot of the editor state, read through the dev-only store handle. */
 export function state(page: Page) {
   return page.evaluate(() => {

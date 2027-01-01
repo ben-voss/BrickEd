@@ -4,7 +4,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { expect, test, type Page } from "@playwright/test";
-import { command, openModel } from "./helpers.ts";
+import { command, openText } from "./helpers.ts";
+import { STEPPED } from "./models.ts";
 
 /** The view states the browser kept (newest first). */
 const kept = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("bricked.viewStates") ?? "[]"));
@@ -13,7 +14,7 @@ const kept = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem
 const close = (page: Page) => page.evaluate(() => (window as any).brickedStore.closeDocument());
 
 test("a document reopens as it was left: tree, hidden, selected, step and camera", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   await page.evaluate(() => {
     const s = (window as any).brickedStore;
     const e = s.editor;
@@ -44,7 +45,7 @@ test("a document reopens as it was left: tree, hidden, selected, step and camera
   });
   await close(page);
   const [first] = await kept(page);
-  expect(first.key).toBe("name:duck.ldr");
+  expect(first.key).toBe("name:stepped.ldr");
   const left = first.state;
   expect(left.hidden).toEqual(["0"]);
   expect(left.selection.length).toBe(1);
@@ -55,7 +56,7 @@ test("a document reopens as it was left: tree, hidden, selected, step and camera
   expect(Object.keys(left.cameras).length).toBeGreaterThan(0);
 
   // Open it again: as it was left.
-  await openModel(page, "duck");
+  await openText(page, STEPPED);
   const back = await page.evaluate(() => {
     const s = (window as any).brickedStore;
     const e = s.editor;
@@ -90,7 +91,7 @@ test("a document reopens as it was left: tree, hidden, selected, step and camera
 });
 
 test("a file changed since it was left opens fresh", async ({ page }) => {
-  const errors = await openModel(page, "duck");
+  const errors = await openText(page, STEPPED);
   await page.evaluate(() => {
     const e = (window as any).brickedStore.editor;
     const refs = e.doc.files[0].lines.filter((l: any) => l.kind === "ref");
@@ -104,7 +105,7 @@ test("a file changed since it was left opens fresh", async ({ page }) => {
   // The same file, with a line added at the top: positions may mean other parts now.
   await page.evaluate((text) => {
     const changed = text.replace(/\n/, "\n0 // changed elsewhere\n");
-    return (window as any).brickedStore.openFile({ path: null, name: "duck.ldr", text: changed });
+    return (window as any).brickedStore.openFile({ path: null, name: "stepped.ldr", text: changed });
   }, text);
   const fresh = await page.evaluate(() => {
     const s = (window as any).brickedStore;
@@ -113,7 +114,7 @@ test("a file changed since it was left opens fresh", async ({ page }) => {
   expect(fresh).toEqual({ selection: 0, hidden: 0 });
 
   // The unchanged text still finds it.
-  await page.evaluate((text) => (window as any).brickedStore.openFile({ path: null, name: "duck.ldr", text }), text);
+  await page.evaluate((text) => (window as any).brickedStore.openFile({ path: null, name: "stepped.ldr", text }), text);
   await expect.poll(() => page.evaluate(() => (window as any).brickedStore.editor.hiddenCount)).toBe(1);
   expect(errors).toEqual([]);
 });
