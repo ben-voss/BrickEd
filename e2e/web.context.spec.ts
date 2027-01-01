@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, type Page } from "@playwright/test";
-import { openModel } from "./helpers.ts";
+import { openText } from "./helpers.ts";
+import { NESTED } from "./models.ts";
 
 // Editing inside submodels: double-click to enter (recursively), edit, double-click outside to leave.
-// train.ldr: main model -> Engine.ldr -> Train Roof.ldr (twice).
+// NESTED (models.ts): the main model -> Sub A.ldr -> Sub B.ldr (twice).
 
 /** Ids of interest in the open document. */
 function ids(page: Page) {
@@ -18,10 +19,10 @@ function ids(page: Page) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const file = (name: string) => doc.files.find((f: any) => f.key === name);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const engine = refs(doc.files[0]).find((r: any) => /engine/i.test(r.file)).id as number;
+    const subA = refs(doc.files[0]).find((r: any) => /sub a/i.test(r.file)).id as number;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const roof = refs(file("engine.ldr")).find((r: any) => /train roof/i.test(r.file)).id as number;
-    return { engine, roof };
+    const subB = refs(file("sub a.ldr")).find((r: any) => /sub b/i.test(r.file)).id as number;
+    return { subA, subB };
   });
 }
 
@@ -58,39 +59,39 @@ const editorState = (page: Page) =>
   });
 
 test("double-click enters submodels, recursively, and edits happen inside them", async ({ page }) => {
-  expect(await openModel(page, "train")).toEqual([]);
-  const { engine, roof } = await ids(page);
+  expect(await openText(page, NESTED)).toEqual([]);
+  const { subA, subB } = await ids(page);
   const before = (await editorState(page)).text;
 
-  // Into the engine...
-  let at = (await pointOn(page, String(engine)))!;
+  // Into Sub A...
+  let at = (await pointOn(page, String(subA)))!;
   expect(at).not.toBeNull();
   await page.mouse.dblclick(at.x, at.y);
-  await expect.poll(async () => (await editorState(page)).context).toEqual([engine]);
-  await expect(page.locator(".viewport .context").first()).toContainText("Engine");
+  await expect.poll(async () => (await editorState(page)).context).toEqual([subA]);
+  await expect(page.locator(".viewport .context").first()).toContainText("Sub A");
 
-  // ...and into one of its roofs.
-  at = (await pointOn(page, `${engine}/${roof}`))!;
+  // ...and into one of its Sub B copies.
+  at = (await pointOn(page, `${subA}/${subB}`))!;
   expect(at).not.toBeNull();
   await page.mouse.dblclick(at.x, at.y);
-  await expect.poll(async () => (await editorState(page)).context).toEqual([engine, roof]);
-  await expect(page.locator(".viewport .context").first()).toContainText("Train Roof");
+  await expect.poll(async () => (await editorState(page)).context).toEqual([subA, subB]);
+  await expect(page.locator(".viewport .context").first()).toContainText("Sub B");
 
-  // Select a part of the roof and raise it: only Train Roof.ldr changes.
+  // Select a part of Sub B and raise it: only Sub B.ldr changes.
   await page.mouse.click(at.x, at.y);
   await expect.poll(async () => (await editorState(page)).selection.length).toBe(1);
   await page.keyboard.press("PageUp");
   await expect.poll(async () => (await editorState(page)).text).not.toBe(before);
   const after = (await editorState(page)).text;
   const section = (t: string, name: string) => t.split(/^0 FILE /im).find((s) => s.toLowerCase().startsWith(name)) ?? "";
-  expect(section(after, "train roof.ldr")).not.toBe(section(before, "train roof.ldr"));
-  for (const other of ["untitled model.ldr", "engine.ldr", "carriage 1.ldr"]) expect(section(after, other)).toBe(section(before, other));
+  expect(section(after, "sub b.ldr")).not.toBe(section(before, "sub b.ldr"));
+  for (const other of ["top.ldr", "sub a.ldr", "sub d.ldr"]) expect(section(after, other)).toBe(section(before, other));
 
-  // Double-click outside the roof (empty space): back to the engine, with the roof selected.
+  // Double-click outside Sub B (empty space): back to Sub A, with Sub B selected.
   const box = (await page.locator('.viewport-host[data-view="viewport"] canvas').boundingBox())!;
   await page.mouse.dblclick(box.x + 30, box.y + box.height - 30);
-  await expect.poll(async () => (await editorState(page)).context).toEqual([engine]);
-  expect((await editorState(page)).selection).toEqual([roof]);
+  await expect.poll(async () => (await editorState(page)).context).toEqual([subA]);
+  expect((await editorState(page)).selection).toEqual([subB]);
 
   // Esc: nothing selected, then out to the whole model.
   await page.keyboard.press("Escape");
@@ -98,21 +99,21 @@ test("double-click enters submodels, recursively, and edits happen inside them",
   await expect.poll(async () => (await editorState(page)).context).toEqual([]);
   await expect(page.locator(".viewport .context")).toHaveCount(0);
 
-  // Undo works from the main model too: the roof goes back.
+  // Undo works from the main model too: Sub B goes back.
   await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
   await expect.poll(async () => (await editorState(page)).text).toBe(before);
 });
 
 test("the model tree enters submodels too, and the breadcrumb leaves them", async ({ page }) => {
-  expect(await openModel(page, "train")).toEqual([]);
-  const { engine } = await ids(page);
+  expect(await openText(page, NESTED)).toEqual([]);
+  const { subA } = await ids(page);
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
-  await page.locator(".tree li", { hasText: "Engine" }).first().dblclick();
-  await expect.poll(async () => (await editorState(page)).context).toEqual([engine]);
-  // The engine's rows are now the selectable ones, scrolled into view (only the rows in sight are drawn).
+  await page.locator(".tree li", { hasText: "Sub A" }).first().dblclick();
+  await expect.poll(async () => (await editorState(page)).context).toEqual([subA]);
+  // Sub A's rows are now the selectable ones, scrolled into view (only the rows in sight are drawn).
   const firstTop = page.locator(".tree li.part:not(.inner)").first();
   await expect(firstTop).toBeInViewport();
-  const inEngine = await page.evaluate(
+  const inSubA = await page.evaluate(
     (id) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const e = (window as any).brickedStore.editor;
@@ -121,8 +122,8 @@ test("the model tree enters submodels too, and the breadcrumb leaves them", asyn
     },
     await firstTop.getAttribute("data-id"),
   );
-  expect(inEngine).toBe(true);
+  expect(inSubA).toBe(true);
   await page.locator(".viewport .context").first().getByRole("button", { name: "Done" }).click();
   await expect.poll(async () => (await editorState(page)).context).toEqual([]);
-  expect((await editorState(page)).selection).toEqual([engine]);
+  expect((await editorState(page)).selection).toEqual([subA]);
 });

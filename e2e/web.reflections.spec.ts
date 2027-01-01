@@ -5,7 +5,8 @@
 // Reflections traced against a depth pyramid (src/render/hiZ.ts), the same every frame: in the
 // realistic style the first frame after a change is final, and a still view stops drawing.
 import { expect, test, type Page } from "@playwright/test";
-import { openModel } from "./helpers.ts";
+import { openModel, openText } from "./helpers.ts";
+import { NESTED } from "./models.ts";
 
 /** WebGL's own complaints (an incomplete framebuffer, say), which aren't page errors. */
 function glErrors(page: Page): string[] {
@@ -66,7 +67,7 @@ test("each level of the depth pyramid holds the nearest of the level below", asy
 
 test("in the realistic style a still view draws once, and that frame is final", async ({ page }) => {
   const gl = glErrors(page);
-  const errors = await openModel(page, "train", "realistic");
+  const errors = await openText(page, NESTED, "realistic");
   await page.waitForTimeout(500);
   const result = await page.evaluate(async () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

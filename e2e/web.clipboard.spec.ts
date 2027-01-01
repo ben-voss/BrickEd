@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, type Page } from "@playwright/test";
-import { openModel } from "./helpers.ts";
+import { openModel, openText } from "./helpers.ts";
+import { NESTED } from "./models.ts";
 
 // Copy, cut and paste of parts: the real shortcuts (the page's clipboard events), the toolbar
 // (the async clipboard API), where pasted parts land, and inside a submodel.
@@ -92,25 +93,25 @@ test("text fields keep their own copy and paste", async ({ page }) => {
 });
 
 test("pasting inside a submodel adds to its file, and never a submodel into itself", async ({ page }) => {
-  expect(await openModel(page, "train")).toEqual([]);
+  expect(await openText(page, NESTED)).toEqual([]);
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
-  // Copy the engine (a submodel), then edit it and paste: it can't go inside itself.
-  await page.locator(".tree li", { hasText: "Engine" }).first().click();
+  // Copy Sub A (a submodel), then edit it and paste: it can't go inside itself.
+  await page.locator(".tree li", { hasText: "Sub A" }).first().click();
   await page.keyboard.press(`${mod}+c`);
-  const engineLine = await page.evaluate(() => navigator.clipboard.readText());
-  expect(engineLine).toMatch(/engine\.ldr/i);
-  await page.locator(".tree li", { hasText: "Engine" }).first().dblclick();
+  const subALine = await page.evaluate(() => navigator.clipboard.readText());
+  expect(subALine).toMatch(/sub a\.ldr/i);
+  await page.locator(".tree li", { hasText: "Sub A" }).first().dblclick();
   await expect.poll(async () => (await info(page)).context.length).toBe(1);
   await page.getByRole("button", { name: "Paste", exact: true }).click();
   await expect(page.locator(".viewport .error").first()).toContainText("Nothing to paste");
 
-  // A part of the engine, copied and pasted: Engine.ldr gets one more line.
+  // A part of Sub A, copied and pasted: Sub A.ldr gets one more line.
   const lines = () =>
     page.evaluate(() => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const doc = (window as any).brickedStore.editor.doc;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return doc.files.find((f: any) => f.key === "engine.ldr").lines.length as number;
+      return doc.files.find((f: any) => f.key === "sub a.ldr").lines.length as number;
     });
   const n = await lines();
   await page.locator(".tree li.part:not(.inner)").first().click();
@@ -131,16 +132,16 @@ test("a submodel pasted into another model brings its files, at every depth", as
         missing: s.editor.lastSync?.missing ?? [],
       };
     });
-  // Copy the train's engine (Engine.ldr, with Train Roof.ldr and Train Wheels 2.ldr inside it).
-  expect(await openModel(page, "train")).toEqual([]);
+  // Copy Sub A (with Sub B.ldr and Sub C.ldr inside it).
+  expect(await openText(page, NESTED)).toEqual([]);
   await page.getByRole("button", { name: "Unfold all steps", exact: true }).click();
-  await page.locator(".tree li", { hasText: "Engine" }).first().click();
+  await page.locator(".tree li", { hasText: "Sub A" }).first().click();
   await page.keyboard.press(`${mod}+c`);
   const text = await page.evaluate(() => navigator.clipboard.readText());
-  expect(text).toMatch(/^0 FILE engine\.ldr$/im);
-  expect(text).toMatch(/^0 FILE train roof\.ldr$/im);
-  // How many part copies one engine is.
-  const enginePlacements = await page.evaluate(() => {
+  expect(text).toMatch(/^0 FILE sub a\.ldr$/im);
+  expect(text).toMatch(/^0 FILE sub b\.ldr$/im);
+  // How many part copies one Sub A is.
+  const subAPlacements = await page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const ed = (window as any).brickedStore.editor;
     const id = [...ed.selection][0];
@@ -148,18 +149,18 @@ test("a submodel pasted into another model brings its files, at every depth", as
     return ed.sync.placements.filter((p: any) => p.top === id).length as number;
   });
 
-  // Into another model: the engine arrives whole, nothing missing.
+  // Into another model: Sub A arrives whole, nothing missing.
   expect(await openModel(page, "pyramid4")).toEqual([]);
   const before = await files();
   await page.getByRole("button", { name: "Paste", exact: true }).click();
-  await expect.poll(async () => (await files()).placements).toBe(before.placements + enginePlacements);
+  await expect.poll(async () => (await files()).placements).toBe(before.placements + subAPlacements);
   const after = await files();
-  expect(after.keys).toEqual(expect.arrayContaining(["engine.ldr", "train roof.ldr", "train wheels 2.ldr"]));
+  expect(after.keys).toEqual(expect.arrayContaining(["sub a.ldr", "sub b.ldr", "sub c.ldr"]));
   expect(after.missing).toEqual(before.missing);
 
   // Again: the files are now this model's own, so no copies of them.
   await page.getByRole("button", { name: "Paste", exact: true }).click();
-  await expect.poll(async () => (await files()).placements).toBe(before.placements + 2 * enginePlacements);
+  await expect.poll(async () => (await files()).placements).toBe(before.placements + 2 * subAPlacements);
   expect((await files()).keys).toEqual(after.keys);
 
   // Undo both: back to the model as it was, files and all.

@@ -4,7 +4,8 @@
 
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { command, openModel } from "./helpers.ts";
+import { command, openModel, openText } from "./helpers.ts";
+import { NESTED } from "./models.ts";
 
 const dialog = (page: Page) => page.getByRole("dialog", { name: "Export Image" });
 
@@ -41,10 +42,10 @@ const pixel = (img: { width: number; data: number[] }, x: number, y: number) =>
 
 for (const style of ["editor", "realistic"] as const) {
   test(`export the view as a PNG, opaque and with a transparent background (${style})`, async ({ page }) => {
-    const errors = await openModel(page, "train", style);
+    const errors = await openText(page, NESTED, style);
 
     const opaque = await exportImage(page, 640, 400, false);
-    expect(opaque.name).toMatch(/^train\.png$/i);
+    expect(opaque.name).toMatch(/^nested\.png$/i);
     expect(String.fromCharCode(...opaque.png)).toBe("PNG");
     expect([opaque.width, opaque.height]).toEqual([640, 400]);
     // Opaque everywhere; the corner is the background, the middle is the model.

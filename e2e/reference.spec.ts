@@ -12,6 +12,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "fs";
 import { join } from "path";
 import { openModel } from "./helpers.ts";
+import { NESTED } from "./models.ts";
 
 const OUT = "reference-results";
 const SAMPLES = Number(process.env.REFERENCE_SAMPLES ?? 512);
@@ -70,7 +71,7 @@ const SCENES: Scene[] = [
     },
   },
   { name: "pyramid4", about: "A small stepped pyramid of bricks", model: { library: "pyramid4" } },
-  { name: "train", about: "A train: many parts, colours and finishes", model: { library: "train" } },
+  { name: "nested", about: "Submodels within submodels, in several colours, one of them see-through", model: { text: NESTED.text } },
 ];
 
 const chosen = process.env.REFERENCE_SCENES?.split(",");

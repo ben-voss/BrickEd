@@ -4,7 +4,8 @@
 
 import { readFile } from "node:fs/promises";
 import { expect, test, type Download, type Page } from "@playwright/test";
-import { command, openModel } from "./helpers.ts";
+import { command, openModel, openText } from "./helpers.ts";
+import { NESTED } from "./models.ts";
 
 /** What is drawn: copies shown, the distinct parts among them, and the model's bounds in LDraw space. */
 const drawn = (page: Page) =>
@@ -40,16 +41,16 @@ function glbJson(bytes: Buffer) {
 }
 
 test("export as glTF binary: one node per copy, each part's mesh once per colour", async ({ page }) => {
-  const errors = await openModel(page, "train");
+  const errors = await openText(page, NESTED);
   const { copies, parts } = await drawn(page);
   const [file] = await downloads(page, "export-gltf", 1);
-  expect(file.suggestedFilename()).toBe("train.glb");
+  expect(file.suggestedFilename()).toBe("nested.glb");
   const gltf = glbJson(await readFile((await file.path())!));
 
   expect(gltf.asset.version).toBe("2.0");
   // The root node (upright, in metres) holds a node per copy.
   const root = gltf.nodes[gltf.scenes[0].nodes[0]];
-  expect(root.name).toBe("train");
+  expect(root.name).toBe("nested");
   expect(root.children).toHaveLength(copies);
   expect(root.matrix[0]).toBeCloseTo(0.0004);
   expect(root.matrix[5]).toBeCloseTo(-0.0004);
@@ -60,7 +61,7 @@ test("export as glTF binary: one node per copy, each part's mesh once per colour
   expect(positions.size).toBe(parts);
   expect(gltf.meshes.length).toBeLessThan(copies);
   for (const m of gltf.meshes) for (const p of m.primitives) expect(p.attributes.NORMAL).toBeDefined();
-  // Materials are LDraw colours by name; the train has transparent windows.
+  // Materials are LDraw colours by name; NESTED has a see-through brick.
   expect(gltf.materials.map((m: { name: string }) => m.name)).toContain("Red");
   expect(gltf.materials.some((m: { alphaMode?: string }) => m.alphaMode === "BLEND")).toBe(true);
   expect(errors).toEqual([]);

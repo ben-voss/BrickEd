@@ -3,12 +3,14 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, type Page } from "@playwright/test";
-import { compareImages, openModel } from "./helpers.ts";
+import { compareImages, openModel, openText } from "./helpers.ts";
+import { NESTED } from "./models.ts";
 
 // Render checks at a fixed 800×600 camera, with the per-copy randomness (colour variation, stud LOD
 // hysteresis, depth of field) switched off so two renders are comparable.
 
-const MODELS = ["pyramid4", "train"];
+// An example model, opened by name, and one built in the tests.
+const MODELS = ["pyramid4", "nested"];
 const STYLES = ["editor", "realistic"] as const;
 
 type ViewerHandle = {
@@ -44,7 +46,8 @@ async function fixCamera(page: Page) {
 }
 
 const renderApp = async (page: Page, model: string, style: string) => {
-  const errors = await openModel(page, model, style as "editor" | "realistic");
+  const s = style as "editor" | "realistic";
+  const errors = model === "nested" ? await openText(page, NESTED, s) : await openModel(page, model, s);
   return { ...(await fixCamera(page)), errors };
 };
 

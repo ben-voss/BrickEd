@@ -53,6 +53,34 @@ export const STEPPED = {
     ].join("\n") + "\n",
 };
 
+const HALF_TURN = "-1 0 0 0 1 0 0 0 -1";
+
+/**
+ * Submodels inside submodels. The main model places Sub A.ldr and Sub D.ldr. Sub A has parts of its own
+ * (two red bricks, a see-through one on them), two copies of Sub B.ldr on top and Sub C.ldr (a plate) under it. The
+ * same part, in the same colour, is placed more than once.
+ */
+export const NESTED = {
+  name: "nested.ldr",
+  text:
+    [
+      ...file("Top.ldr", [[ref(4, 0, 0, 0, "Sub A.ldr"), ref(4, 0, 0, -120, "Sub D.ldr")]]),
+      ...file("Sub A.ldr", [
+        [
+          ref(16, 0, 0, -20, "3001.dat"),
+          ref(16, 0, 0, 20, "3001.dat"),
+          ref(47, 0, -24, 0, "3001.dat"),
+          ref(16, 0, -48, -20, "Sub B.ldr"),
+          ref(16, 0, -48, 20, "Sub B.ldr", HALF_TURN),
+          ref(16, 0, 24, 0, "Sub C.ldr"),
+        ],
+      ]),
+      ...file("Sub B.ldr", [[ref(72, 0, 0, 0, "3039.dat")]]),
+      ...file("Sub C.ldr", [[ref(0, 0, 0, 0, "3020.dat")]]),
+      ...file("Sub D.ldr", [[ref(16, 0, 0, 0, "3001.dat"), ref(15, 0, -24, 0, "3001.dat")]]),
+    ].join("\n") + "\n",
+};
+
 /**
  * An orange 2 x 4 plate upside down on the ground (its tubes up), and a 6 x 6 plate over it, 12 LDU
  * above its top, whose edge is over the plate's end wall (x 40): a hollow under something, beside an

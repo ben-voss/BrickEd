@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, type Page } from "@playwright/test";
-import { command, openModel, state } from "./helpers.ts";
+import { command, openModel, openText, state } from "./helpers.ts";
+import { NESTED } from "./models.ts";
 
 /** ⇧-drags (with another modifier too, if `alt`) from one point of the view to another, as fractions of its size. */
 async function shiftDrag(
@@ -116,7 +117,7 @@ test("⇧-drag on a selected part moves it (no box); a ⇧-click on it takes it 
 });
 
 test("a box takes each submodel as one thing", async ({ page }) => {
-  expect(await openModel(page, "train")).toEqual([]);
+  expect(await openText(page, NESTED)).toEqual([]);
   await shiftDrag(page, [0.01, 0.06], [0.99, 0.99]);
   const counts = () =>
     page.evaluate(() => {

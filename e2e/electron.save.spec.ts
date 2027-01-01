@@ -7,18 +7,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { testLibraryDir } from "../build/devPaths.ts";
+import { NESTED } from "./models.ts";
 
 // Launches the built app (npm run build), opens a model the way Finder does, edits it, saves from the
 // File menu, and checks that only the edited line changed on disk.
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const source = path.join(testLibraryDir, "models/train.ldr");
 
 test("open, edit and save in Electron", async ({}, info) => {
   test.skip(!fs.existsSync(path.join(root, "out/main/index.js")), "run npm run build first");
-  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bricked-")), "train.ldr");
-  const text = fs.readFileSync(source, "utf8");
+  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bricked-")), NESTED.name);
+  const text = NESTED.text;
 
   // Settings and app data of its own: the default library, and nothing shared with a copy of the app you have open.
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "bricked-data-"));
@@ -40,13 +39,13 @@ test("open, edit and save in Electron", async ({}, info) => {
 
     await app.evaluate(({ BrowserWindow }, f) => BrowserWindow.getAllWindows()[0].webContents.send("file:opened", f), {
       path: out,
-      name: "train.ldr",
+      name: NESTED.name,
       text,
     });
-    await expect(win.getByRole("tablist", { name: "Documents" })).toContainText("train.ldr", { timeout: 60_000 });
+    await expect(win.getByRole("tablist", { name: "Documents" })).toContainText(NESTED.name, { timeout: 60_000 });
     await win.waitForFunction(() => !document.querySelector(".overlay"), null, { timeout: 60_000 });
 
-    // Click along the train until a part is selected.
+    // Click across the model until a part is selected.
     const b = (await win.locator(".viewport canvas").boundingBox())!;
     for (let i = 0; i < 20 && (await win.locator(".tree li.selected").count()) === 0; i++) {
       await win.mouse.click(b.x + b.width * (0.15 + i * 0.035), b.y + b.height * (0.75 - i * 0.025));

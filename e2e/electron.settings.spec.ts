@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { testLibraryDir } from "../build/devPaths.ts";
+import { NESTED } from "./models.ts";
 
 // Changing the library from Settings in the built app (npm run build), with a
 // settings file of its own so the real one is never touched.
@@ -41,13 +42,13 @@ test("Settings > Library switches the library, saves it, and redraws the open mo
     await win.getByTestId("start-page").waitFor();
 
     // Open a model and change it, so we can see it survive the switch.
-    const text = fs.readFileSync(path.join(shared, "models/train.ldr"), "utf8");
+    const text = NESTED.text;
     await app.evaluate(({ BrowserWindow }, f) => BrowserWindow.getAllWindows()[0].webContents.send("file:opened", f), {
-      path: path.join(tmp, "train.ldr"),
-      name: "train.ldr",
+      path: path.join(tmp, NESTED.name),
+      name: NESTED.name,
       text,
     });
-    await expect(win.getByRole("tablist", { name: "Documents" })).toContainText("train.ldr", { timeout: 60_000 });
+    await expect(win.getByRole("tablist", { name: "Documents" })).toContainText(NESTED.name, { timeout: 60_000 });
     await win.waitForFunction(() => !document.querySelector(".overlay"), null, { timeout: 60_000 });
     // The Info panel's count (the store handle is only exposed in development builds).
     const placements = async () =>
@@ -55,7 +56,7 @@ test("Settings > Library switches the library, saves it, and redraws the open mo
         (await win.locator("dt", { hasText: "Placements" }).locator("xpath=following-sibling::dd[1]").textContent())?.replace(/,/g, ""),
       );
     const before = await placements();
-    expect(before).toBeGreaterThan(100);
+    expect(before).toBeGreaterThan(0);
 
     // App menu > Settings… (what the menu item sends).
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("menu", "settings"));
@@ -82,7 +83,7 @@ test("Settings > Library switches the library, saves it, and redraws the open mo
 
     // The model is still open, redrawn from the new library.
     await expect.poll(placements, { timeout: 60_000 }).toBe(before);
-    await expect(win.getByRole("tablist", { name: "Documents" })).toContainText("train.ldr");
+    await expect(win.getByRole("tablist", { name: "Documents" })).toContainText(NESTED.name);
     // And the parts panel's pictures come back.
     await win.keyboard.press("Escape");
     await expect(win.locator(".results .thumb.done").first()).toBeVisible({ timeout: 30_000 });
