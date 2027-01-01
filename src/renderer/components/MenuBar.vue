@@ -112,6 +112,7 @@ const menus = computed<{ label: string; items: Entry[] }[]>(() => {
         "-",
         c("Replace with Fewer Parts…", "replace-parts"),
         c("Replace Substitute Parts…", "replace-substitutes"),
+        c("Straighten Rotations", "straighten-rotations"),
       ],
     },
     {

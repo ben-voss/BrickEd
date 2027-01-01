@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: MIT
 
 import { isDataFile, isEmbeddedPart, type LdrDocument, type ModelFile } from "../document/Document";
-import { parseDocument, writeDocument } from "../document/io";
+import { parseDocument, setRef, writeDocument } from "../document/io";
+import { indexRefs } from "../document/Document";
+import { straightening } from "../document/straighten";
 import { normaliseName } from "../ldraw/parse";
 import { readZip, writeZip, ZipError, type ZipEntry } from "./zip";
 
@@ -32,6 +34,8 @@ export interface StudioImport {
   text: string;
   /** Custom parts added to the document, by name. */
   customParts: string[];
+  /** Submodels whose rotations were straightened (see core/document/straighten), by name. */
+  straightened: string[];
 }
 
 /** Names that the library has, out of `names` (normalised). */
@@ -116,7 +120,7 @@ export async function readStudio(bytes: Uint8Array, fileName: string, has: Libra
     throw new Error(`${fileName} isn't a Studio file that can be read: ${err instanceof ZipError ? err.message : String(err)}`);
   }
   const model = entries.find((e) => e.name.toLowerCase() === "model.ldr");
-  const text = model ? decode(model.data) : "";
+  let text = model ? decode(model.data) : "";
   if (!text.trim()) {
     throw new Error(
       `${fileName} has no LDraw model in it (model.ldr is ${model ? "empty" : "missing"}). Open it in Studio and save it again.`,
@@ -124,6 +128,17 @@ export async function readStudio(bytes: Uint8Array, fileName: string, has: Libra
   }
 
   const doc = parseDocument(text, fileName);
+  // Studio places submodels at an angle with their parts turned back inside them: moved into the parts, so both read square.
+  const straight = straightening(doc);
+  if (straight.changes.size) {
+    const where = indexRefs(doc);
+    for (const [id, m] of straight.changes) {
+      const ref = where.get(id)!.ref;
+      setRef(ref, ref.color, m);
+    }
+    text = writeDocument(doc);
+  }
+  const straightened = straight.files;
   const own = new Set(doc.files.map((f) => f.key));
   const custom = customFiles(entries);
   const included = new Map<string, PartFile>();
@@ -146,14 +161,14 @@ export async function readStudio(bytes: Uint8Array, fileName: string, has: Libra
     added = wanted.filter((k) => !inLibrary.has(k) && include(k));
   }
 
-  if (!included.size) return { text, customParts: [] };
+  if (!included.size) return { text, customParts: [], straightened };
 
   const eol = doc.eol;
   const isMpd = doc.files[0].header !== null;
   const main = isMpd ? text : `0 FILE ${fileName}${eol}${text}`;
   const parts = [...included.values()].map((f) => f.text.replace(/\n/g, eol));
   const joined = [main.replace(/(\r?\n)*$/, ""), ...parts].join(eol) + eol;
-  return { text: joined, customParts: [...included.values()].map((f) => f.name) };
+  return { text: joined, customParts: [...included.values()].map((f) => f.name), straightened };
 }
 
 /** Where Studio keeps an embedded part in CustomParts/ (see libraryNameOf). */

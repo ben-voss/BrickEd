@@ -35,6 +35,8 @@ BrickEd looks for a new version as it starts and each day it stays open, and off
 
 Some models use **substitute parts**: moved and alias parts, which stand for another part. When a model has them, BrickEd offers to review them. **Model › Replace Substitute Parts…** lists each one, what it becomes and how often it is used, and puts the parts they stand for in place of the ones you choose, as one undo step.
 
+Some models place a submodel at an angle and turn every part in it back the other way, so the parts sit square in the model. BrickLink Studio writes models like that. Nothing looks wrong, but the parts' rotations in **Properties** read as odd angles, and a part you add in that submodel has to be turned the same way to sit square. When a model has such submodels, BrickEd offers to **straighten** them: the turn moves out of the submodel's placement and into its parts, so both read square, and the model looks exactly the same. **Model › Straighten Rotations** does it at any time, as one undo step. A submodel meant to be at an angle, like a flap on a hinge, is left as it is, and a part that really is tilted keeps its tilt.
+
 ## The window
 
 ### Documents
@@ -442,7 +444,7 @@ The HTML page has its pictures in it, so it works on its own; it prints as the P
 
 BrickLink Studio's `.io` files open with **File › Open**, and **File › Export Studio Model (.io)…** writes one.
 
-- **Opening** reads the model as a new, untitled document, so the `.io` is never overwritten. Custom parts in the file come in with it. Their textures are drawn, and parts only Studio's library has count as missing.
+- **Opening** reads the model as a new, untitled document, so the `.io` is never overwritten. Custom parts in the file come in with it. Their textures are drawn, and parts only Studio's library has count as missing. Submodels that Studio placed at an angle, with their parts turned back inside them, are straightened as they come in (see **Model › Straighten Rotations**).
 - **Exporting** writes the model and its submodels, the document's own parts, and a picture of the active view. Exported files haven't been tried in Studio itself.
 
 ## Settings and rendering

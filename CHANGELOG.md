@@ -200,6 +200,9 @@ longer flicker.
   Substitutes toggle shows them.
 - **Model › Replace Substitute Parts…** lists the substitutes a model uses, what each becomes and how often it is
   used, and puts the parts they stand for in place of the ones you choose. Opening a model that uses any offers to.
+- **Model › Straighten Rotations**: a submodel placed at an angle with its parts turned back inside it (as Studio writes
+  them) has the turn moved into its parts, so both read square and parts added to it sit square; the model looks the
+  same. Studio files are straightened as they open, and opening an LDraw file that has such submodels offers to.
 - In the Model Tree, a row's show and hide button is the right-most, and a narrow panel cuts long names short rather
   than pushing the buttons out of sight. Steps and submodels are marked with icons, to leave more room for names.
 - No more flicker where two parts share a face: a transparent part shows cleanly over the brick it stands on, and

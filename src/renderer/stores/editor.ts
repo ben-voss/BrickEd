@@ -134,6 +134,7 @@ const DOCUMENT_COMMANDS: MenuCommand[] = [
   "submodel-from-selection",
   "submodel-inline",
   "replace-substitutes",
+  "straighten-rotations",
   "replace-parts",
   "steps-all",
   "step-first",
@@ -244,6 +245,27 @@ export const useEditorStore = defineStore("editor", () => {
     if (!e) return;
     const n = e.replaceSubstitutes(r.subs, new Set(keys));
     if (n) showNotice(`Replaced ${n} moved or alias part${n === 1 ? "" : "s"} with the part${n === 1 ? "" : "s"} they stand for.`);
+  }
+
+  // ---- Straightening rotations (see core/document/straighten) ----
+
+  /** A model just opened with submodels whose rotations can be straightened: offered (in its viewport), until answered. */
+  const straightenOffer = ref<{ docId: string; files: string[] } | null>(null);
+
+  /** Offers to straighten a newly opened document's rotations, if any can be. */
+  function offerStraightening(d: DocTab) {
+    const files = d.editor.straightenable();
+    if (files.length && docs.value.includes(d)) straightenOffer.value = { docId: d.id, files };
+  }
+
+  /** Model > Straighten Rotations (and the offer's Straighten): one undo step, or says there is nothing to do. */
+  function straightenRotations() {
+    const d = activeDoc.value;
+    if (!d) return;
+    if (straightenOffer.value?.docId === d.id) straightenOffer.value = null;
+    const n = d.editor.straightenRotations();
+    if (!n) return showNotice("This model's submodels are as straight as they can be.");
+    showNotice(`Straightened the rotations in ${n} submodel${n === 1 ? "" : "s"}. The model looks the same.`, 6000);
   }
 
   // ---- Replacing parts with fewer (see Editor.replacementOptions) ----
@@ -427,6 +449,7 @@ export const useEditorStore = defineStore("editor", () => {
       "submodel-from-selection": on(!none),
       "submodel-inline": on(selectedSubmodels.value > 0),
       "replace-parts": on(selection.value.length > 1),
+      "straighten-rotations": on(!empty),
       frame: on(!empty),
       "frame-selection": on(!none),
       "toggle-orthographic": on(true, activeOrthographic.value),
@@ -692,6 +715,7 @@ export const useEditorStore = defineStore("editor", () => {
       if (kept) restoreViewState(d, kept);
       void thumbnailSoon(d);
       void offerSubstitutes(d);
+      offerStraightening(d);
     });
 
   // ---- How documents are left (see shared/viewState) ----
@@ -772,6 +796,10 @@ export const useEditorStore = defineStore("editor", () => {
     if (studio.customParts.length) {
       const n = studio.customParts.length;
       notes.push(`${n} custom part${n === 1 ? " is" : "s are"} embedded in the document`);
+    }
+    if (studio.straightened.length) {
+      const n = studio.straightened.length;
+      notes.push(`the rotations in ${n} submodel${n === 1 ? " were" : "s were"} straightened (the model looks the same)`);
     }
     if (notes.length) notice.value = `Opened ${file.name} from Studio. ${notes.join("; ")}.`;
   }
@@ -1025,6 +1053,7 @@ export const useEditorStore = defineStore("editor", () => {
     }
     keepViewState(d);
     if (substituteOffer.value?.docId === d.id) substituteOffer.value = null;
+    if (straightenOffer.value?.docId === d.id) straightenOffer.value = null;
     if (substituteReview.value?.docId === d.id) substituteReview.value = null;
     // Its picture as it was left (not with changes thrown away).
     if (!d.editor.dirty) await keepThumbnail(d);
@@ -1187,6 +1216,8 @@ export const useEditorStore = defineStore("editor", () => {
         return void e?.inlineSelection();
       case "replace-substitutes":
         return void reviewSubstitutes();
+      case "straighten-rotations":
+        return straightenRotations();
       case "replace-parts":
         return void offerReplacements();
       case "steps-all":
@@ -1321,6 +1352,8 @@ export const useEditorStore = defineStore("editor", () => {
     error,
     notice,
     substituteOffer,
+    straightenOffer,
+    straightenRotations,
     substituteReview,
     replaceOffer,
     offerReplacements,

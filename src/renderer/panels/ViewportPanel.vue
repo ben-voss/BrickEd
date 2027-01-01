@@ -31,6 +31,13 @@ const offerText = computed(() => {
   return `This model uses ${kinds} part${n === 1 ? "" : "s"}, which stand${n === 1 ? "s" : ""} in for other parts.`;
 });
 
+/** What the straightening offer says: which submodels. */
+const straightenText = computed(() => {
+  const files = store.straightenOffer?.files ?? [];
+  const names = files.length <= 3 ? files.join(", ") : `${files.slice(0, 2).join(", ")} and ${files.length - 2} more`;
+  return `${files.length === 1 ? "A submodel is" : `${files.length} submodels are`} placed at an angle, with ${files.length === 1 ? "its" : "their"} parts turned back inside ${files.length === 1 ? "it" : "them"} (${names}). Straighten them, so their rotations read square? The model looks the same.`;
+});
+
 onMounted(() => {
   el.value!.appendChild(store.attachView(props.docId, props.viewId, props.start, props.ortho));
   // A right-click in a view (it has selected what it was on): the selection's commands. Pastes land where it was.
@@ -185,6 +192,17 @@ async function onDrop(e: DragEvent) {
       <span>{{ offerText }}</span>
       <button class="primary" @click="store.reviewSubstitutes()">Review…</button>
       <button @click="store.substituteOffer = null">Not Now</button>
+    </div>
+    <!-- Its submodels' rotations can be straightened: offered once the substitutes offer (if any) is answered. -->
+    <div
+      v-else-if="docShown && viewId === 'viewport' && store.straightenOffer?.docId === docId"
+      class="offer"
+      role="alertdialog"
+      aria-label="Straighten rotations"
+    >
+      <span>{{ straightenText }}</span>
+      <button class="primary" @click="store.straightenRotations()">Straighten</button>
+      <button @click="store.straightenOffer = null">Not Now</button>
     </div>
     <ReplacePanel v-if="docShown && viewId === 'viewport' && store.replaceOffer?.docId === docId" />
     <div v-if="docShown && store.notice && !store.error" class="notice" @click="store.notice = null">{{ store.notice }}</div>

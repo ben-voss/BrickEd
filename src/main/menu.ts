@@ -174,6 +174,7 @@ function render(): void {
         { type: "separator" },
         item("Replace with Fewer Parts…", "replace-parts"),
         item("Replace Substitute Parts…", "replace-substitutes"),
+        item("Straighten Rotations", "straighten-rotations"),
       ],
     },
     {

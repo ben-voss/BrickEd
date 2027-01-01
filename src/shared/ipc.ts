@@ -51,6 +51,7 @@ export type MenuCommand =
   | "submodel-from-selection"
   | "submodel-inline"
   | "replace-substitutes"
+  | "straighten-rotations"
   | "replace-parts"
   | "steps-all"
   | "step-first"

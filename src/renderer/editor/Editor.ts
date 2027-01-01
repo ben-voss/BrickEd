@@ -123,6 +123,7 @@ import { boxesOf, groundBox, pushedOut, type FreeEnds, type Obb } from "@core/fl
 import { flipped, quickShape, type QuickShape } from "@core/flex/shapes";
 import { getParam, matrixParam, readPath, withTwist, type PathPoint } from "@core/flex/ldcadPath";
 import { ReplaceRefs, substituteChanges, type Substitute } from "@core/document/substitutes";
+import { straightening } from "@core/document/straighten";
 import {
   basicShape,
   cellIndex,
@@ -5861,6 +5862,22 @@ export class Editor {
     if (changes.size === 0) return 0;
     this.apply(new ReplaceRefs(changes.size === 1 ? "Replace Substitute Part" : "Replace Substitute Parts", changes));
     return changes.size;
+  }
+
+  /** The submodels whose turn can be moved into their parts, so both read square (core/document/straighten), by name. */
+  straightenable(): string[] {
+    return straightening(this.doc).files;
+  }
+
+  /**
+   * Straightens the rotations of the submodels that can be (see straightenable):
+   * the model looks the same. One undo step; resolves to how many submodels.
+   */
+  straightenRotations(): number {
+    const s = straightening(this.doc);
+    if (s.changes.size === 0) return 0;
+    this.apply(new UpdateRefs("Straighten Rotations", this.doc, new Map([...s.changes].map(([id, m]) => [id, { m }]))));
+    return s.files.length;
   }
 
   /** Copies the selection, then deletes it (one undo step). */

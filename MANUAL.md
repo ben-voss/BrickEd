@@ -259,6 +259,8 @@ The **Parts List** tab counts every part in your model, with its colour. Click a
 
 **File › Export 3D Model** saves your model for other 3D programs, such as Blender. **File › Export Studio Model** saves it for BrickLink Studio.
 
+Models from BrickLink Studio sometimes have a submodel placed at an angle with its parts turned back inside it, so the numbers in **Properties** look odd even though nothing is tilted. BrickEd straightens them when you open a Studio file, and offers to when you open an LDraw file like that. **Model › Straighten Rotations** does it too. The model looks just the same.
+
 ## Building instructions
 
 <img src="images/manual/export-instructions.png" alt="The Export Instructions box: the choices on the left, and a preview of the pages on the right" width="700">

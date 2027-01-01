@@ -140,6 +140,22 @@ describe("Studio .io", () => {
     expect(back.customParts).toEqual([]);
   });
 
+  it("straightens a submodel placed at an angle with its parts turned back inside it, as Studio writes them", async () => {
+    const S = 0.707107;
+    const text = [
+      "0 FILE main.ldr",
+      `1 16 0 0 0 1 0 0 0 ${S} -${S} 0 ${S} ${S} panel.ldr`,
+      "0 FILE panel.ldr",
+      `1 4 0 0 0 1 0 0 0 ${S} ${S} 0 -${S} ${S} 3001.dat`,
+      "",
+    ].join("\r\n");
+    const io = await writeStudio(parseDocument(text, "main.ldr"), { totalParts: 1, random: fixed });
+    const back = await readStudio(io, "main.ldr", noLibrary);
+    expect(back.straightened).toEqual(["panel.ldr"]);
+    const doc = parseDocument(back.text, "main.ldr");
+    for (const file of doc.files) expect(refsOf(file)[0].m.slice(0, 9)).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  });
+
   it("explains a file without a model", async () => {
     const empty = await writeZip([{ name: "model.ldr", data: new Uint8Array() }], { password: STUDIO_PASSWORD, random: fixed });
     await expect(readStudio(empty, "x.ldr", noLibrary)).rejects.toThrow(/model\.ldr is empty/);
