@@ -16,6 +16,28 @@ BrickEd runs as a desktop app on Mac, Linux and Windows. Download it from the [r
 
 BrickEd is MIT licensed (see [LICENCE](LICENCE)). It needs an [LDraw parts library](https://library.ldraw.org/), which is not included (see [The LDraw library](#the-ldraw-library)).
 
+## Contributing
+
+Contributions are welcome. Report bugs, post feature requests and ask questions in the [issue tracker](https://github.com/ben-voss/BrickEd/issues). For a bug, say what you did, what you expected and what happened, and attach the model file if you can (or a small one that shows the same thing).
+
+To send a change, open a pull request. Every change should come with automated tests: a fix with a test that fails without it, and a new feature with tests for what it does. A pull request must pass all of these before it's merged:
+
+```sh
+npm run lint
+npm run typecheck
+npm test               # unit tests (Vitest)
+npm run build
+npm run test:render    # Playwright: the whole app, in a browser and in Electron
+```
+
+A user-facing change updates [MANUAL.md](MANUAL.md), [USER-GUIDE.md](USER-GUIDE.md) and the [CHANGELOG](CHANGELOG.md) too. New source files should start with the MIT licence header. Don't commit LDraw or Rebrickable data, or models you don't have the right to share via the MIT licence: tests build the small models they need in code (`e2e/models.ts`).
+
+## AI
+
+BrickEd is built with the help of AI. Its code is generated with the help of AI under careful direction, and each change is reviewed before it's committed. AI-generated contributions are welcome on the same terms: review them carefully yourself, understand what they change, and send only what you would stand behind as your own work.
+
+This way of working is why the project asks for a high standard of automated testing with every commit. The tests are what show that a change does what it says and breaks nothing else. A change without tests, or one that leaves any of them failing, won't be merged, however it was written.
+
 ## Running
 
 ```sh
