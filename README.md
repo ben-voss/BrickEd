@@ -40,7 +40,9 @@ To see what a new user sees, such as setting up the library, run a **first run**
 
 In `npm run dev`, the window reloads when it loses touch with the dev server, as after the computer sleeps, and open documents are lost. A built or packaged app has no dev server and doesn't reload. If the GPU drops the WebGL context (which sleep can also do), the views rebuild their lighting when it comes back.
 
-The tests open example models that aren't in this repository: `duck.ldr` and `train.ldr` from the library's `models/` folder, and `pyramid4.ldr`, `pyramid50.ldr` and `studio_texmaps1.io` from the `models/` folder of [buildinginstructions.js](https://github.com/LasseD/buildinginstructions.js) (put them, or a link to that folder, in this project's `models/`; see `MODEL_DIRS` below). Some unit tests also read parts from the library. Tests whose files are missing are skipped.
+The first time the tests run (`build/testData.ts`, from Vitest's global setup and before Playwright's web server starts), they download LDraw's library (`complete.zip` and `ldrawunf.zip`, about 200 MB) into this project's `library/`, unless `LDRAW_LIBRARY` names one or `library/` already has one, and Rebrickable's data (`all_downloads.zip`) into `resources/rebrickable/`. Git ignores both. `node build/testData.ts` does the same by hand.
+
+The tests also open example models that aren't in this repository: `duck.ldr` and `train.ldr` from the library's `models/` folder, and `pyramid4.ldr`, `pyramid50.ldr` and `studio_texmaps1.io` from the `models/` folder of [buildinginstructions.js](https://github.com/LasseD/buildinginstructions.js) (put them, or a link to that folder, in this project's `models/`; see `MODEL_DIRS` below). Tests whose files are missing are skipped.
 
 Rendering needs a GPU. The Playwright tests use the installed Chrome (`channel: "chrome"`) with Metal through ANGLE, not Playwright's bundled headless shell.
 

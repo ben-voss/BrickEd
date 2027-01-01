@@ -31,6 +31,8 @@ Ports the geometry doesn't show.
   Where a part is a piece of a shortcut, its ports are the shortcut's too:
   the pin hole of the buffer beam `4022.dat`, that its coupling's pin
   (`4022c01.dat`) turns in.
+  An axle hole drawn without an axle-hole primitive is an `axleHole` at
+  each opening: the BuWizz micro motor's axle bush (`t1197.dat`), its output.
 
 A port's kinds are those of `ports.ts`: `clip`, `bar`, and `pinHole`,
 `axleHole` and `barHole` (`at` a point, `along` into the hole). A pivot drawn

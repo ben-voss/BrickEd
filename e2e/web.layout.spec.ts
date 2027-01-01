@@ -72,6 +72,8 @@ test("the axis indicator turns its view, and can show axes or be hidden", async 
   await expect(indicator.locator('[data-side="back"]')).toHaveCount(0);
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  // (Settings opens on its Library tab.)
+  await page.locator("dialog.settings[open]").getByRole("tab", { name: "Rendering" }).click();
   const select = page.getByRole("dialog").getByLabel("Axis indicator");
   await select.selectOption("axes");
   await expect(indicator.locator("text", { hasText: /^X$/ })).toHaveCount(1);

@@ -91,6 +91,8 @@ test("recent files are listed, open again, and can be taken off the list", async
   await page.getByRole("menuitem", { name: "Open…" }).click();
   await (await chooser).setFiles({ name: "mine.ldr", mimeType: "text/plain", buffer: Buffer.from(text) });
   await expect(tabs(page)).toHaveText(["duck.ldr", "mine.ldr"]);
+  // A file is listed once it has opened: closed while still loading, it wouldn't be.
+  await loaded(page);
 
   // Closing both leaves the Start page, listing them newest first.
   await page.getByRole("button", { name: "Close mine.ldr" }).click();

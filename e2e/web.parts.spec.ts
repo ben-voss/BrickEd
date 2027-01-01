@@ -74,7 +74,7 @@ test("parts can be filtered by a colour they were made in (from Rebrickable's da
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
-  const library = page.locator(".library");
+  const library = page.locator(".panel.library");
   await showPartsAs(page, "Text");
   await chooseCategory(page, "Brick");
   const numbers = () => library.locator(".results .num").allTextContents();
@@ -363,7 +363,7 @@ test("the category dropdown leaves out categories the toggles leave empty; a new
   page,
 }) => {
   const errors = await openModel(page, "pyramid4");
-  const library = page.locator(".library");
+  const library = page.locator(".panel.library");
   const select = library.getByRole("combobox", { name: "Category" });
   const options = async () => {
     await select.click();
@@ -398,7 +398,7 @@ test("the category dropdown leaves out categories the toggles leave empty; a new
 test("the colour filter's colours stay in the window, whole, when the Parts panel is narrow", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 600 });
   await page.goto("/");
-  const library = page.locator(".library");
+  const library = page.locator(".panel.library");
   await expect.poll(async () => (await library.boundingBox())?.width).toBeLessThan(150);
   await library.getByRole("button", { name: "Filter by colour" }).click();
   const colours = page.getByRole("dialog", { name: "Filter by colour" });

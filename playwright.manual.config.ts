@@ -25,9 +25,11 @@ export default defineConfig({
     launchOptions: { args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] },
   },
   webServer: {
-    command: "npm run dev:web",
+    // First, LDraw's library and Rebrickable's data, downloaded if they aren't there (build/testData.ts).
+    command: "node build/testData.ts && npm run dev:web",
     url: "http://localhost:5180",
     reuseExistingServer: true,
-    timeout: 60_000,
+    // (The first run's downloads are about 230 MB.)
+    timeout: 30 * 60_000,
   },
 });

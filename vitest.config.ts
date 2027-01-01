@@ -7,5 +7,6 @@ import { aliases } from "./build/aliases.ts";
 
 export default defineConfig({
   resolve: { alias: aliases },
-  test: { include: ["tests/**/*.test.ts"], environment: "node" },
+  // Downloads LDraw's library and Rebrickable's data the first time (build/testData.ts).
+  test: { include: ["tests/**/*.test.ts"], environment: "node", globalSetup: ["tests/globalSetup.ts"] },
 });
