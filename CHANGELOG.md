@@ -112,6 +112,8 @@ and [links](https://example.com) in them.
 ### Export
 
 - glTF and OBJ export keep the faces of older parts, whose sides aren't known, visible from both sides, as the app draws them.
+- **Export Image** with a transparent background: a part's outline against the background is its edge colour, as in a picture with
+  the background, not a shade lighter or darker.
 
 ### Building
 

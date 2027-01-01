@@ -79,6 +79,33 @@ for (const style of ["editor", "realistic"] as const) {
   });
 }
 
+// One black 1 x 1 plate, close up: its outline, edge lines over the background, once took the background out of their
+// colour (the G-buffer's reflected light cleared to it), so the same pixel was the edge's grey on black, darker on grey,
+// and near-black on the usual light background, and the transparent picture (drawn on black and on grey) didn't match
+// the opaque one there.
+test("a transparent export's opaque pixels match the opaque export, at a part's outline too", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  await page.evaluate(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (text) => (window as any).brickedStore.openFile({ path: null, name: "outline.ldr", text }),
+    "1 0 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat\n",
+  );
+  await page.waitForFunction(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    return e.name === "outline.ldr" && !e.loading && !!e.lastSync;
+  });
+  await page.waitForTimeout(500);
+  const opaque = await exportImage(page, 640, 400, false);
+  const clear = await exportImage(page, 640, 400, true);
+  const solid = [];
+  for (let i = 0; i < clear.data.length; i += 4) if (clear.data[i + 3] === 255) solid.push(i);
+  expect(solid.length).toBeGreaterThan(640 * 400 * 0.1); // the plate fills much of the picture
+  const off = solid.filter((i) => [0, 1, 2].some((c) => Math.abs(clear.data[i + c] - opaque.data[i + c]) > 6));
+  expect(off.length).toBe(0);
+  expect(errors).toEqual([]);
+});
+
 test("the dialog keeps the view's shape, and refuses sizes the GPU can't draw", async ({ page }) => {
   await openModel(page, "pyramid4");
   await command(page, "export-image");

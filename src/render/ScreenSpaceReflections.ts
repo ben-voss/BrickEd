@@ -489,14 +489,19 @@ export class ScreenSpaceReflections {
    * the normal to one facing the camera. (three.js clears every target to the
    * background; as a normal stored 0-1, black is one turned far aside, which edge
    * pixels, partly background, took in: a picture drawn on black then differed
-   * from one on grey.)
+   * from one on grey.) The reflected environment light (the four-target layout's
+   * own target) to none: cleared to the background, an edge line drawn over it
+   * (which leaves the G-buffer as it is) had the background taken out of its
+   * colour, so a part's outline went near-black on a light background.
    */
   private clearGBuffer(renderer: WebGLRenderer, scene: Scene) {
     const colour = renderer.getClearColor(new Color());
     const alpha = renderer.getClearAlpha();
     if (scene.background instanceof Color) renderer.setClearColor(scene.background, 1);
     renderer.clear(true, true, true);
-    (renderer.getContext() as WebGL2RenderingContext).clearBufferfv(WebGL2RenderingContext.COLOR, 1, [0.5, 0.5, 0, 1]);
+    const gl = renderer.getContext() as WebGL2RenderingContext;
+    gl.clearBufferfv(gl.COLOR, 1, [0.5, 0.5, 0, 1]);
+    if (!this.options.packed) gl.clearBufferfv(gl.COLOR, 3, [0, 0, 0, 0]);
     renderer.setClearColor(colour, alpha);
   }
 
