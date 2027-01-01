@@ -5,7 +5,7 @@
 import type { LDrawFile, TexmapCmd } from "@core/ldraw/parse";
 import { finishOf, resolveColor } from "@core/ldraw/colors";
 import type { ColorDef, LineData, LodData, PartGeometryData, PartStuds } from "@core/types";
-import { isDuploStud, isSnapStud, isTube } from "@core/ldraw/studSnap";
+import { isDuploStud, isOpenStud, isPeg, isSnapStud, isTube } from "@core/ldraw/studSnap";
 import { isJoint } from "@core/ldraw/collision";
 import { collisionBoxes } from "./collisionShape";
 import {
@@ -40,6 +40,9 @@ interface PortsFound {
   tubes: number[][];
   /** Its Duplo studs (see isDuploStud). */
   duplo: number[][];
+  /** Its open studs (see isOpenStud) and the pegs under it (see isPeg). */
+  open: number[][];
+  pegs: number[][];
 }
 
 /**
@@ -358,6 +361,8 @@ function flatten(
             if (isRound(name)) ports.rounds.push({ name, m: placed });
             if (isTube(name)) ports.tubes.push(placed);
             if (isDuploStud(name)) ports.duplo.push(placed);
+            if (isOpenStud(name)) ports.open.push(placed);
+            if (isPeg(name)) ports.pegs.push(placed);
             // Which way it faces (a bar out, a hole in): out unless inverted (flatten keeps a mirrored copy's
             // triangles facing as they did, so a mirrored cylinder faces as the cylinder does).
             if (cert && !file.primitive && isBarShape(name)) ports.bars.push({ name, m: placed, outward: invert === cmd.invert });
@@ -512,6 +517,8 @@ export function buildStudGeometry(
     connectors: new Float32Array(0),
     tubes: new Float32Array(0),
     duploStuds: new Float32Array(0),
+    openStuds: new Float32Array(0),
+    pegs: new Float32Array(0),
     ports: new Float32Array(0),
     collision: new Float32Array(0),
   };
@@ -549,7 +556,7 @@ export function buildPartGeometry(
 ): PartGeometryData {
   const studRefs: StudRef[] = [];
   const found: number[][] = [];
-  const portsFound: PortsFound = { ports: [], rounds: [], bars: [], axles: [], tubes: [], duplo: [] };
+  const portsFound: PortsFound = { ports: [], rounds: [], bars: [], axles: [], tubes: [], duplo: [], open: [], pegs: [] };
   const hasImage = image && ((name: string) => image(name) >= 0);
   const f0 = flatten(part, resolve, missing, 0, studRefs, found, portsFound, hasImage);
   // Nozzles are drawn plainly: looked for only in pneumatic parts, where they are (not in tubes: their bulged ends look alike).
@@ -587,6 +594,8 @@ export function buildPartGeometry(
     connectors: connectorsOf(found),
     tubes: connectorsOf(portsFound.tubes),
     duploStuds: connectorsOf(portsFound.duplo),
+    openStuds: connectorsOf(portsFound.open),
+    pegs: connectorsOf(portsFound.pegs),
     ports: packPorts(portsOf(part.name, part.description, f0, portsFound, nozzles)),
     collision: collisionOf(f0),
   };

@@ -121,6 +121,9 @@ and [links](https://example.com) in them.
 
 - A part goes under another as well as on top: pointed at a part's underside from below, a new, pasted or dragged
   part goes under it, its studs up in the underside.
+- A 1 x N plate or brick's peg (the pin under it, between its studs) goes down into an open stud: a 1 x 2 plate pointed at
+  the middle of a round 1 x 1 plate or brick with an open stud goes centred on it, half a stud off the grid, and a part
+  with an open stud goes up onto the peg under one. **Select Connected** counts a part held by its peg as joined.
 - Offset plates and jumpers (a 1 x 3 plate with two studs, a 1 x 2 or 2 x 2 jumper) go on the studs their footprint
   covers, in line with the plate below, not half a stud along in line with their own studs.
 

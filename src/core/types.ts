@@ -115,6 +115,16 @@ export interface PartGeometryData extends LodData {
    */
   duploStuds: Float32Array;
   /**
+   * Its open studs (see isOpenStud in core/ldraw/studSnap.ts), the ones of
+   * `connectors` a peg goes down into, as connectors are.
+   */
+  openStuds: Float32Array;
+  /**
+   * The pegs under it (see isPeg in core/ldraw/studSnap.ts: a 1 x N plate's
+   * solid tube), as tubes are. Each goes down into an open stud.
+   */
+  pegs: Float32Array;
+  /**
    * Where a flexible part's end can go on this one beyond its studs: pin
    * holes, axle holes, pneumatic nozzles, axles and bars (core/ldraw/ports.ts), packed as
    * packPorts writes them (13 numbers each).

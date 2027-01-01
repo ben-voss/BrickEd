@@ -73,6 +73,30 @@ export function isTube(name: string): boolean {
   return TUBE.test(name.toLowerCase().replace(/^stu2/, "stud"));
 }
 
+/**
+ * The open studs (p/), hollow, that a peg goes down into: the 1 x N plate's or
+ * brick's peg between its sockets (see isPeg), or a bar. Plain, for round
+ * 2 x 2 parts and for octagonal ones, with and without base edges.
+ */
+const OPEN_STUDS: ReadonlySet<string> = new Set(["2", "2a", "6", "6a", "17", "17a"].map((s) => `stud${s}.dat`));
+
+/** Whether a stud primitive (as a type-1 line names it) is an open one (see OPEN_STUDS). */
+export function isOpenStud(name: string): boolean {
+  return OPEN_STUDS.has(name.toLowerCase().replace(/^stu2/, "stud"));
+}
+
+/**
+ * The solid tube under a 1 x N plate or brick, between its sockets (stud3,
+ * stud3a): a peg, that goes down into an open stud (a round 1 x 1 plate with
+ * an open stud: the 1 x 2 plate on it centred, half a stud off the grid).
+ */
+const PEG = /^stud3a?\.dat$/;
+
+/** Whether a primitive (as a type-1 line names it) is a peg under a part (see PEG). */
+export function isPeg(name: string): boolean {
+  return PEG.test(name.toLowerCase().replace(/^stu2/, "stud"));
+}
+
 /** One stud apart, LDU. */
 export const STUD = 20;
 /** One Duplo stud apart, LDU. */
@@ -128,6 +152,11 @@ export function socketsOf(
   return { xs: axis(min[0], max[0], phaseX), zs: axis(min[2], max[2], phaseZ), y };
 }
 
+/** Where a part's pegs (isPeg: transforms as drawn, pointing down its +Y) are across its underside, x and z. */
+export function pegsOf(pegs: readonly (readonly number[])[]): [number, number][] {
+  return pegs.filter((t) => -t[4] / (Math.hypot(t[1], t[4], t[7]) || 1) > 0.99).map((t) => [t[9], t[11]]);
+}
+
 /** The part being placed. */
 export interface Placing {
   sockets: Sockets;
@@ -142,6 +171,10 @@ export interface Placing {
   duplo?: Sockets;
   /** Its own studs (part space), to go up into another part's sockets (see snapUnder); its Duplo ones apart. */
   studs?: readonly (readonly number[])[];
+  /** Which of its studs are open (see isOpenStud), by index: another part's peg goes down into one (see snapUnder). */
+  open?: readonly boolean[];
+  /** Its pegs (part space, x and z; see pegsOf): each goes down into an open stud, as a socket goes onto any. */
+  pegs?: readonly (readonly [number, number])[];
   duploStuds?: readonly (readonly number[])[];
 }
 
@@ -185,8 +218,11 @@ export function snapToStuds(
   studs: readonly (readonly number[])[],
   point: Vec3,
   accept?: (m: number[]) => boolean,
+  /** Which of `studs` are open (see isOpenStud), by index: the part's pegs go down into those too. */
+  open: readonly boolean[] = [],
 ): Snap | null {
   const { xs, zs, y } = part.sockets;
+  const pegs = part.pegs ?? [];
   /** The k values in a list nearest v. */
   const nearest = (list: number[], v: number, k: number) => [...list].sort((a, b) => Math.abs(a - v) - Math.abs(b - v)).slice(0, k);
   const candidates: { cost: number; snap: Snap }[] = [];
@@ -219,6 +255,14 @@ export function snapToStuds(
         const t = transformPoint([...rot, 0, 0, 0], [sx, y, sz]);
         candidates.push({ cost: dx * dx + dz * dz + off, snap: { m: [...rot, s[9] - t[0], s[10] - t[1], s[11] - t[2]], stud: index } });
       }
+    // Into an open stud: a peg, at the underside's height (its end is flush with it), as a socket.
+    if (open[index])
+      for (const [px, pz] of pegs) {
+        const dx = part.handle[0] - px - q[0];
+        const dz = part.handle[2] - pz - q[2];
+        const t = transformPoint([...rot, 0, 0, 0], [px, y, pz]);
+        candidates.push({ cost: dx * dx + dz * dz + off, snap: { m: [...rot, s[9] - t[0], s[10] - t[1], s[11] - t[2]], stud: index } });
+      }
   });
   // Nearest first; of those about as near, the one on more studs (see ON_STUDS); the first of equals (the first stud) wins.
   candidates.sort((a, b) => a.cost - b.cost);
@@ -226,10 +270,13 @@ export function snapToStuds(
   if (near.length > 1) {
     const at = (v: readonly number[]) => v.map((x) => Math.round(x * 10)).join(" ");
     const taken = new Set(studs.map((s) => at(s.slice(9, 12))));
+    const openTaken = new Set(studs.filter((_, i) => open[i]).map((s) => at(s.slice(9, 12))));
     for (const c of near) {
       let on = 0;
       for (const sx of xs) for (const sz of zs) if (taken.has(at(transformPoint(c.snap.m, [sx, y, sz])))) on++;
-      c.cost -= (ON_STUDS * on) / (xs.length * zs.length);
+      // A peg in an open stud holds the part as a socket on a stud does.
+      for (const [px, pz] of pegs) if (openTaken.has(at(transformPoint(c.snap.m, [px, y, pz])))) on++;
+      c.cost -= (ON_STUDS * on) / (xs.length * zs.length + pegs.length);
     }
     candidates.sort((a, b) => a.cost - b.cost);
   }
@@ -251,7 +298,7 @@ export function snapToStuds(
 export function snapUnder(
   part: Placing,
   studs: readonly (readonly number[])[],
-  target: { sockets: Sockets; m: readonly number[] },
+  target: { sockets: Sockets; m: readonly number[]; pegs?: readonly (readonly [number, number])[] },
   point: Vec3,
   accept?: (m: number[]) => boolean,
 ): Snap | null {
@@ -259,10 +306,11 @@ export function snapUnder(
   const back = (r: readonly number[]) => compose(target.m, inverse(r));
   const snap = snapToStuds(
     // The target's handle: the point, in its space; it should end up at the part's handle.
-    { sockets: target.sockets, handle: transformPoint(inverse(target.m), point), m: compose(inverse(part.m), target.m) },
+    { sockets: target.sockets, pegs: target.pegs, handle: transformPoint(inverse(target.m), point), m: compose(inverse(part.m), target.m) },
     studs,
     part.handle,
     accept && ((r) => accept(back(r))),
+    part.open,
   );
   return snap && { m: back(snap.m), stud: snap.stud };
 }

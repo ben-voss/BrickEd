@@ -387,6 +387,8 @@ function transferables(r: PartsResult): Transferable[] {
       p.connectors.buffer,
       p.tubes.buffer,
       p.duploStuds.buffer,
+      p.openStuds.buffer,
+      p.pegs.buffer,
       p.ports.buffer,
       p.collision.buffer,
     );

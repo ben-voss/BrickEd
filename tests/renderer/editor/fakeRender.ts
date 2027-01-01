@@ -150,6 +150,12 @@ export class FakeViewer {
   partDuploStuds(): number[][] {
     return [];
   }
+  partOpenStuds(): number[][] {
+    return [];
+  }
+  partPegs(): number[][] {
+    return [];
+  }
   partPorts(part: string): Port[] {
     return this.ports[part] ?? [];
   }

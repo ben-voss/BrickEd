@@ -74,7 +74,7 @@ import { parseDocument, writeDocument } from "@core/document/io";
 import { partNumber, partsList, type PartsListEntry } from "@core/document/partsList";
 import type { ExportSource } from "@render/modelExport";
 import { compose, det3, flattens, IDENTITY, inverse, toColumnMajor, transformPoint, translated } from "@core/ldraw/matrix";
-import { DUPLO_STUD, snapToStuds, snapUnder, socketsOf, type Placing } from "@core/ldraw/studSnap";
+import { DUPLO_STUD, pegsOf, snapToStuds, snapUnder, socketsOf, type Placing } from "@core/ldraw/studSnap";
 import { Obstacles, type Solid } from "@core/ldraw/collision";
 import { clipboardText, filesUsedBy, planPaste, readClipboard, wouldContainItself } from "@core/document/clipboard";
 import { flatten } from "@core/document/flatten";
@@ -3680,7 +3680,13 @@ export class Editor {
       items.push({
         id,
         studs: this.viewer.partStuds(p.part).map((st) => compose(p.m, st)),
-        sockets: lattice ? lattice.xs.flatMap((x) => lattice.zs.map((z) => transformPoint(p.m, [x, lattice.y, z]) as StackVec)) : [],
+        // And its pegs, at the underside's height: one in an open stud holds it as a socket does (a solid stud would be in the way).
+        sockets: lattice
+          ? [
+              ...lattice.xs.flatMap((x) => lattice.zs.map((z) => transformPoint(p.m, [x, lattice.y, z]) as StackVec)),
+              ...pegsOf(this.viewer.partPegs(p.part)).map(([x, z]) => transformPoint(p.m, [x, lattice.y, z]) as StackVec),
+            ]
+          : [],
         up: [-p.m[1] / len, -p.m[4] / len, -p.m[7] / len],
       });
     }
@@ -5006,9 +5012,22 @@ export class Editor {
       // A Duplo part (its studs Duplo's): its underside a Duplo stud apart too, for Duplo studs.
       ...(duplo.length > 0 ? { duplo: socketsOf(min, max, duplo, [], DUPLO_STUD), duploStuds: duplo } : {}),
       studs: this.viewer.partStuds(part),
+      open: this.openStuds(part),
+      pegs: pegsOf(this.viewer.partPegs(part)),
       handle: transformPoint(inverse(m), handle),
       m,
     };
+  }
+
+  /** Which of a part's studs (as partStuds lists them) are open, a peg going down into them (see isOpenStud). */
+  private openStuds(part: string): boolean[] {
+    const at = (s: readonly number[]) =>
+      s
+        .slice(9, 12)
+        .map((v) => Math.round(v * 10))
+        .join(" ");
+    const open = new Set(this.viewer.partOpenStuds(part).map(at));
+    return this.viewer.partStuds(part).map((s) => open.has(at(s)));
   }
 
   /**
@@ -5029,7 +5048,8 @@ export class Editor {
     // Onto its studs. A Duplo part onto Duplo studs, by its Duplo underside; else onto ordinary studs (a Duplo part
     // too, over four of them).
     const duplo = placing.duplo ? this.viewer.partDuploStuds(on.part) : [];
-    const [own, sockets] = placing.duplo && duplo.length > 0 ? [duplo, placing.duplo] : [this.viewer.partStuds(on.part), placing.sockets];
+    const ontoDuplo = placing.duplo !== undefined && duplo.length > 0;
+    const [own, sockets] = ontoDuplo ? [duplo, placing.duplo!] : [this.viewer.partStuds(on.part), placing.sockets];
     const studs = own.map((s) => compose(toContext, compose(on.m, s)));
     const reach = duplo.length > 0 ? DUPLO_REACH : STUD_REACH;
     const toStud = Math.min(...studs.map((s) => away(s.slice(9, 12))));
@@ -5040,7 +5060,7 @@ export class Editor {
       below && placing.duploStuds?.length && below.duplo
         ? { studs: placing.duploStuds, sockets: below.duplo, reach: DUPLO_REACH }
         : below && placing.studs?.length
-          ? { studs: placing.studs, sockets: below.sockets, reach: STUD_REACH }
+          ? { studs: placing.studs, sockets: below.sockets, pegs: below.pegs, reach: STUD_REACH }
           : null;
     let toSocket = Infinity;
     // Looking up, in the part's own space (LDraw's -Y is up): at its underside.
@@ -5051,12 +5071,19 @@ export class Editor {
     if (under && fromBelow)
       for (const x of under.sockets.xs)
         for (const z of under.sockets.zs) toSocket = Math.min(toSocket, away(transformPoint(onM, [x, under.sockets.y, z])));
+    // (Its pegs too, where the part going under has open studs.)
+    const pegs = under && "pegs" in under && placing.open?.some(Boolean) ? under.pegs : undefined;
+    if (under && fromBelow && pegs)
+      for (const [x, z] of pegs) toSocket = Math.min(toSocket, away(transformPoint(onM, [x, under.sockets.y, z])));
     if (under && toSocket <= under.reach && toSocket < toStud) {
-      const snap = snapUnder(placing, under.studs, { sockets: under.sockets, m: onM }, point, accept);
+      const snap = snapUnder(placing, under.studs, { sockets: under.sockets, m: onM, pegs }, point, accept);
       return snap ? snap.m.map(clean) : null;
     }
     if (toStud > reach) return null;
-    const snap = snapToStuds({ ...placing, sockets }, studs, point, accept);
+    // A Duplo part on Duplo studs has no pegs; else the hit part's open studs take the pegs.
+    const snap = ontoDuplo
+      ? snapToStuds({ ...placing, sockets, pegs: undefined }, studs, point, accept)
+      : snapToStuds({ ...placing, sockets }, studs, point, accept, this.openStuds(on.part));
     return snap ? snap.m.map(clean) : null;
   }
 

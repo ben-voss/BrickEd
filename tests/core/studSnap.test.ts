@@ -4,7 +4,19 @@
 
 import { describe, expect, it } from "vitest";
 import { compose, IDENTITY, inverse, transformPoint } from "../../src/core/ldraw/matrix";
-import { DUPLO_STUD, isDuploStud, isSnapStud, isTube, snapToStuds, snapUnder, socketsOf, type Vec3 } from "../../src/core/ldraw/studSnap";
+import {
+  DUPLO_STUD,
+  isDuploStud,
+  isOpenStud,
+  isPeg,
+  isSnapStud,
+  isTube,
+  pegsOf,
+  snapToStuds,
+  snapUnder,
+  socketsOf,
+  type Vec3,
+} from "../../src/core/ldraw/studSnap";
 import { geometriesOf } from "./libraryPorts";
 
 const at = (x: number, y: number, z: number, r: readonly number[] = IDENTITY) => [...r.slice(0, 9), x, y, z];
@@ -81,6 +93,24 @@ describe("sockets of library parts", () => {
       }
     return { sockets: socketsOf(min, max, unpack(g.connectors), unpack(g.tubes)), bottom: max[1] };
   };
+
+  it("open studs and pegs: round 1 x 1s with an open stud have one; a 1 x 2 plate and brick a peg under their middle", async () => {
+    const parts = ["85861.dat", "3062b.dat", "4073.dat", "3023b.dat", "3004.dat", "3024.dat"];
+    const geometry = await geometriesOf(parts);
+    const unpack = (c: Float32Array) => Array.from({ length: c.length / 12 }, (_, i) => Array.from(c.subarray(12 * i, 12 * i + 12)));
+    const found = parts.map((p) => {
+      const g = geometry.get(p)!;
+      return [p, unpack(g.openStuds).length, pegsOf(unpack(g.pegs))];
+    });
+    expect(found).toEqual([
+      ["85861.dat", 1, []],
+      ["3062b.dat", 1, []],
+      ["4073.dat", 0, []],
+      ["3023b.dat", 0, [[0, 0]]],
+      ["3004.dat", 0, [[0, 0]]],
+      ["3024.dat", 0, []],
+    ]);
+  });
 
   it("offset plates and jumpers: on the studs their footprints cover, not in line with their own studs", async () => {
     const parts = {
@@ -238,6 +268,45 @@ describe("isSnapStud", () => {
       expect(isSnapStud(n)).toBe(true);
     for (const n of ["stud3.dat", "stud4.dat", "stud4a.dat", "stud20.dat", "stud14.dat", "studline.dat", "4-4cyli.dat"])
       expect(isSnapStud(n)).toBe(false);
+  });
+});
+
+describe("pegs and open studs", () => {
+  // A 1 x 2 plate: its peg under its middle, between its sockets, flush with its underside.
+  const plate = () => ({ ...brick(2, 1, 8), pegs: pegsOf([at(0, 4, 0, [1, 0, 0, 0, -1, 0, 0, 0, 1])]), m: at(0, 0, 0) });
+  // A round 1 x 1 plate's stud, its base 8 up.
+  const stud = at(0, -8, 0);
+
+  it("knows pegs and open studs from the other stud primitives", () => {
+    for (const n of ["stud2.dat", "stud2a.dat", "stu26.dat", "STUD17A.DAT"]) expect(isOpenStud(n), n).toBe(true);
+    for (const n of ["stud.dat", "stud3.dat", "stud4.dat", "stud9.dat", "studa.dat"]) expect(isOpenStud(n), n).toBe(false);
+    for (const n of ["stud3.dat", "stud3a.dat", "stu23.dat"]) expect(isPeg(n), n).toBe(true);
+    for (const n of ["stud4.dat", "stud3b.dat", "stud.dat"]) expect(isPeg(n), n).toBe(false);
+  });
+
+  it("puts a part's peg down into an open stud, the part centred on it, when pointed at its middle", () => {
+    const snap = snapToStuds(plate(), [stud], [0, -8, 0], undefined, [true]);
+    close(snap!.m, at(0, -16, 0));
+  });
+
+  it("puts a socket on it, where the pointer is nearer one, or the stud isn't open", () => {
+    // Pointed 8 along: its middle 10 along, its socket at -10 on the stud.
+    close(snapToStuds(plate(), [stud], [8, -8, 0], undefined, [true])!.m, at(10, -16, 0));
+    expect(Math.abs(snapToStuds(plate(), [stud], [0, -8, 0], undefined, [false])!.m[9])).toBe(10);
+    expect(Math.abs(snapToStuds(plate(), [stud], [0, -8, 0])!.m[9])).toBe(10);
+  });
+
+  it("puts an open stud up onto the peg of a part above", () => {
+    const above = plate();
+    const round = { ...brick(1, 1, 8), open: [true], m: at(0, 0, 0) };
+    // The pointer under the 1 x 2's middle, at its peg.
+    const snap = snapUnder(
+      { ...round, handle: [0, 0, 0] },
+      round.studs,
+      { sockets: above.sockets, m: IDENTITY, pegs: above.pegs },
+      [0, 8, 0],
+    );
+    close(snap!.m, at(0, 8, 0));
   });
 });
 

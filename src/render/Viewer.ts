@@ -2054,6 +2054,16 @@ export class Viewer {
     return transforms(this.partData.get(part)?.tubes);
   }
 
+  /** A part's open studs (PartGeometryData.openStuds), as partStuds gives studs. Empty if its geometry isn't loaded. */
+  partOpenStuds(part: string): number[][] {
+    return transforms(this.partData.get(part)?.openStuds);
+  }
+
+  /** The pegs under a part (PartGeometryData.pegs), as partTubes gives tubes. Empty if its geometry isn't loaded. */
+  partPegs(part: string): number[][] {
+    return transforms(this.partData.get(part)?.pegs);
+  }
+
   /** A part's Duplo studs (PartGeometryData.duploStuds), as partStuds gives studs. Empty if its geometry isn't loaded. */
   partDuploStuds(part: string): number[][] {
     return transforms(this.partData.get(part)?.duploStuds);

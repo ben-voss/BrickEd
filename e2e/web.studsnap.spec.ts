@@ -374,3 +374,54 @@ test("a part dropped on a tile's top doesn't go under it: the sockets are taken 
   expect((await state(page)).position![1]).toBeLessThan(top);
   expect(errors).toEqual([]);
 });
+
+test("a 1 x 2 plate pointed at a round 1 x 1's open stud goes centred on it, its peg in the stud; on a solid stud, by a socket", async ({
+  page,
+}) => {
+  const errors = await openModel(page, "pyramid4");
+  const result = await page.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    e.selectAll();
+    e.deleteSelection();
+    // A round 1 x 1 plate with an open stud, a round 1 x 1 brick with one, and a round 1 x 1 plate with a solid one.
+    await e.paste(
+      [
+        "1 1 0 0 0 1 0 0 0 1 0 0 0 1 85861.dat",
+        "1 1 100 0 0 1 0 0 0 1 0 0 0 1 3062b.dat",
+        "1 1 200 0 0 1 0 0 0 1 0 0 0 1 4073.dat",
+        "",
+      ].join("\n"),
+      null,
+    );
+    await e.sync.prepare(["85861.dat", "3062b.dat", "4073.dat", "3023b.dat"]);
+    const on = (part: string) => {
+      const round = e.sync.placements.find((p: { part: string }) => p.part === part);
+      const [x, y, z] = round.m.slice(9);
+      // At the middle of its stud's top, 4 above its own.
+      const pointer = { key: round.key, point: { toArray: () => [x, y - 4, z] } };
+      const box = e.viewer.partBounds("3023b.dat");
+      return e
+        .studSnap(pointer, e.placing("3023b.dat", [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], [0, box.max.y, 0]))
+        ?.slice(9)
+        .map((v: number, k: number) => v - [x, y, z][k]);
+    };
+    const found = { plate: on("85861.dat"), brick: on("3062b.dat"), solid: on("4073.dat") };
+    // Put there, a 1 x 2 plate is joined to the round plate by its peg: Select Connected takes both.
+    e.selectAll();
+    e.deleteSelection();
+    const [dx, dy, dz] = found.plate;
+    await e.paste(`1 1 0 0 0 1 0 0 0 1 0 0 0 1 85861.dat\n1 4 ${dx} ${dy} ${dz} 1 0 0 0 1 0 0 0 1 3023b.dat\n`, null);
+    const ids = (part: string) => e.doc.files[0].lines.filter((l: { file?: string }) => l.file === part).map((l: { id: number }) => l.id);
+    e.select(ids("85861.dat"));
+    e.selectConnected();
+    return { ...found, connected: [...e.selection].sort(), expected: [...ids("85861.dat"), ...ids("3023b.dat")].sort() };
+  });
+  expect(result.connected).toEqual(result.expected);
+  // Its underside on the round part's top (8 up for a plate, as the brick's origin is its top too).
+  expect(result.plate).toEqual([0, -8, 0]);
+  expect(result.brick).toEqual([0, -8, 0]);
+  expect(result.solid.slice(1)).toEqual([-8, 0]);
+  expect(Math.abs(result.solid[0])).toBe(10);
+  expect(errors).toEqual([]);
+});
