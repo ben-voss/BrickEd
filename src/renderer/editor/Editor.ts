@@ -3878,8 +3878,24 @@ export class Editor {
       for (const k of kids) if (!this.infoWaits.has(k)) this.infoWaits.set(k, read);
       await read;
     }
+    this.refreshPartDrag();
     this.updatePathHandles();
     this.changed();
+  }
+
+  /**
+   * Parts read during a drag (started before what they're made of was read, as
+   * straight after a paste): what it joins, is stopped by and rides on, as now
+   * known, for the rest of it. Where it has got to stays.
+   */
+  private refreshPartDrag() {
+    const edit = this.partDrag;
+    if (!edit) return;
+    // (Worked out from where the parts started, as when it began.)
+    edit.op?.revert(this.doc);
+    edit.graph = connect(this.jointNodes());
+    Object.assign(edit, this.dragging(edit.graph, edit.moving));
+    edit.op?.apply(this.doc);
   }
 
   /** Starts reading what the edited file's parts are made of, for their connectors. */

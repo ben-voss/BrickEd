@@ -64,6 +64,43 @@ test("a curve dragged by another goes end to end with it", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a curve dragged before its track's ends are read still goes end to end, once they are", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const [, second] = await model(page, [
+    "1 4 -18 -8 23 1 0 0 0 1 0 0 0 1 53400c04.dat",
+    "1 4 -824 -8 -777 0 0 -1 0 1 0 1 0 0 53400c04.dat",
+  ]);
+  await editor(page, `e.select([${second.id}])`);
+  // As on a busy machine: what the parts are made of not read yet, and slow to come.
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    e.partInfos.clear();
+    e.infoWaits.clear();
+    const read = e.partTexts.bind(e);
+    e.partTexts = async (names: string[]) => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return read(names);
+    };
+  });
+  const mid = placedAt(second.m, [565.69, -12, -234.31]);
+  const [from, out, back] = await Promise.all(
+    [mid, [mid[0] + 150, mid[1], mid[2]], [mid[0] + 20, mid[1], mid[2]]].map((p) => onScreen(page, p)),
+  );
+  await page.mouse.move(from.clientX, from.clientY);
+  await page.mouse.down();
+  await page.mouse.move(out.clientX, out.clientY, { steps: 10 });
+  // The ends come in while it is held: the reads the drag started (of the pieces, and what they're made of) all done.
+  await expect.poll(() => page.evaluate(() => (window as any).brickedStore.editor.infoWaits.size)).toBeGreaterThan(0); // eslint-disable-line @typescript-eslint/no-explicit-any
+  await page.evaluate(() => Promise.all((window as any).brickedStore.editor.infoWaits.values())); // eslint-disable-line @typescript-eslint/no-explicit-any
+  await page.mouse.move(back.clientX, back.clientY, { steps: 10 });
+  await page.mouse.up();
+  const [first, moved] = await parts(page);
+  const end = placedAt(moved.m, [800, 0, -800]);
+  end.forEach((v, k) => expect(v).toBeCloseTo(first.m[9 + k], 1));
+  expect(errors).toEqual([]);
+});
+
 /** Two 9V straights along X from -160 to 480, a 9V train motor on the first facing +X, a 1 x 1 plate dropped on a stud of it. */
 async function train(page: Page) {
   const [, , motor] = await model(page, [

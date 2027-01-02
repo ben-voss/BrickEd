@@ -141,6 +141,8 @@ and [links](https://example.com) in them.
   covers, in line with the plate below, not half a stud along in line with their own studs.
 - A hose or tube dragged too long for itself offers the longer one that reaches where the drag ended, not one that
   reached only partway along it (as a busy computer could offer).
+- A part dragged straight after it is pasted or opened, before BrickEd has read what it is made of, snaps to track ends
+  and joints once that is read, during the same drag. It used to move only by the grid until dragged again.
 
 ### Faster drawing
 
