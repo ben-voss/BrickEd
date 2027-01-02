@@ -123,7 +123,7 @@ and [links](https://example.com) in them.
 - BrickEd is in Open With for Studio's `.io` files, but never takes them over: they keep Studio's icon, and Studio stays their app.
 - On a Mac the app declares `.ldr` and `.mpd` as LDraw model types (plain text, and 3D content), so macOS knows them by type and not only by extension. Studio's `.io` is left for Studio to declare.
 - The toolbar shows the app icon's brick, in its selection corners, beside BrickEd's name.
-- On a Mac the app draws its own title bar: BrickEd's mark and name beside the traffic lights, a dash and the document in front's name (with Edited when it has unsaved changes), and Settings at the right. The toolbar no longer repeats the name or Settings there.
+- On a Mac the app draws its own title bar: BrickEd's mark and name beside the traffic lights, a dash and the document in front's name (with Edited when it has unsaved changes), and Settings at the right. The toolbar no longer repeats the name or Settings there. The window's own title, which shows in full screen and in the Window menu, reads the same: BrickEd — and the document's name.
 - The Settings dialog and the library setup use the same mark beside the headings for the LDraw parts library and Rebrickable's part data.
 
 ### Views

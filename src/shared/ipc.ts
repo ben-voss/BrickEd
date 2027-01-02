@@ -101,6 +101,7 @@ export interface OpenedFile {
 
 /** The window's title and file: those of its active document. */
 export interface WindowState {
+  /** The name of the document in front, or empty on the Start page. */
   title: string;
   dirty: boolean;
   path: string | null;

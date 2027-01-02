@@ -31,6 +31,7 @@ test("the title bar names the app and the open file, and holds Settings", async 
     const bar = win.getByTestId("titlebar");
     // The app's name alone on the Start page; the toolbar no longer has it, nor Settings.
     await expect(bar).toHaveText(/^\s*BrickEd\s*$/);
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle())).toBe("BrickEd");
     await expect(win.locator(".toolbar .brand")).toHaveCount(0);
     await expect(win.locator(".toolbar").getByRole("button", { name: "Settings", exact: true })).toHaveCount(0);
     // The bar drags the window; its button doesn't.
@@ -49,10 +50,14 @@ test("the title bar names the app and the open file, and holds Settings", async 
     await expect(bar.getByTestId("titlebar-file")).toHaveText(name, { timeout: 60_000 });
     await expect(bar).toContainText(`BrickEd — ${name}`);
     await expect(bar).not.toContainText("Edited");
+    // The native title (full screen's, and the Window menu's) says the same.
+    const native = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle());
+    await expect.poll(native).toBe(`BrickEd — ${name}`);
     await win.waitForFunction(() => !document.querySelector(".overlay"), null, { timeout: 60_000 });
     await win.locator(".tree li.part").first().click();
     await win.keyboard.press("Delete");
     await expect(bar).toContainText("Edited");
+    await expect.poll(native).toBe(`BrickEd — ${name} — Edited`);
 
     // Settings, from the bar.
     await bar.getByRole("button", { name: "Settings", exact: true }).click();

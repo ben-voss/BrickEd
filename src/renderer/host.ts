@@ -440,7 +440,7 @@ function webHost(): Host {
     },
     htmlToPdf: null,
     setWindowState: (s) => {
-      document.title = `${s.dirty ? "● " : ""}${s.title} — BrickEd`;
+      document.title = s.title ? `${s.dirty ? "● " : ""}${s.title} — BrickEd` : "BrickEd";
       unsaved = s.unsaved.length;
     },
     setMenuState: () => {},

@@ -355,7 +355,8 @@ ipcMain.on(IPC.windowState, (e, state: WindowState) => {
   const info = win && windows.get(win);
   if (!win || !info) return;
   info.state = state;
-  win.setTitle(`${state.title}${state.dirty ? " — Edited" : ""}`);
+  // As the page's title bar has it (TitleBar.vue): the native one shows in full screen, and in the Window menu.
+  win.setTitle(state.title ? `${app.name} — ${state.title}${state.dirty ? " — Edited" : ""}` : app.name);
   win.setDocumentEdited(state.dirty);
   win.setRepresentedFilename(state.path ?? "");
 });

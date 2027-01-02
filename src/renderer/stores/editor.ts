@@ -503,7 +503,7 @@ export const useEditorStore = defineStore("editor", () => {
 
   function publishWindowState() {
     host.setWindowState({
-      title: title.value,
+      title: editor.value ? title.value : "",
       dirty: dirty.value,
       path: path.value,
       unsaved: docs.value.filter((d) => d.editor.dirty).map((d) => d.editor.name),
