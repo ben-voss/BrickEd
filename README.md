@@ -68,6 +68,8 @@ Some tests open small models made in code (`e2e/models.ts`). Others open example
 
 Rendering needs a GPU. The Playwright tests use the installed Chrome (`channel: "chrome"`) with Metal through ANGLE, not Playwright's bundled headless shell.
 
+The Playwright tests run eight spec files at a time (fewer on a machine with fewer than 16 cores), which takes the whole suite about two minutes. While working on one thing, run only its specs, as in `npx playwright test e2e/web.tracks.spec.ts`, or `npx playwright test --only-changed` for the specs changed since the last commit, and `--last-failed` to rerun what failed. `--workers=1` runs them one at a time.
+
 ## Packaging
 
 [electron-builder](https://www.electron.build/) makes the desktop packages (`electron-builder.yml`), in `release/<version>/`:
