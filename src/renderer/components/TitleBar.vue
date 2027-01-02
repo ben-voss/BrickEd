@@ -72,6 +72,11 @@ host.onFullScreen((f) => (full.value = f));
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The name is the logo's word: larger than the file name after it. */
+.name strong {
+  font-size: 16px;
+  letter-spacing: 0.01em;
+}
 .edited {
   margin-left: 6px;
   color: var(--muted);
