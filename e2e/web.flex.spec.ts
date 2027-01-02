@@ -345,6 +345,38 @@ test.describe("copy and paste", () => {
   });
 });
 
+test("the longer part offered is the one for where a drag ends, though the answers for earlier on come later", async ({ page }) => {
+  const errors = await openModel(page, "pyramid4");
+  const box = (await page.locator(".viewport canvas").boundingBox())!;
+  await editor(page, `e.addPartAt("71944.dat", 14, ${box.x + box.width * 0.7}, ${box.y + box.height * 0.75})`);
+  await expect.poll(() => editor(page, `e.viewer.pathHandleOnScreen(1)`)).not.toBeNull();
+  // Each search answers sooner than the one before it, as a busy machine may: the first answers last.
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const e = (window as any).brickedStore.editor;
+    const search = e.longerFlexPart.bind(e);
+    let n = 0;
+    e.longerFlexPart = async () => {
+      const delay = Math.max(0, 1500 - 200 * n++);
+      const found = await search();
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      return found;
+    };
+  });
+  // Dragged far, by way of lengths a shorter hose would reach.
+  await drag(page, (await editor(page, `e.viewer.pathHandleOnScreen(1)`)) as Point, {
+    clientX: box.x + box.width * 0.08,
+    clientY: box.y + box.height * 0.9,
+  });
+  await expect(page.getByTestId("flex-too-short")).toBeVisible();
+  // Every answer in.
+  await page.waitForTimeout(1800);
+  await page.getByTestId("flex-use-longer").click();
+  await expect.poll(() => editor(page, `window.brickedStore.undoLabel`)).toBe("Change Length");
+  await expect(page.getByTestId("flex-too-short")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("a ribbed hose, read from the library part: the same pieces straight, its length kept bent, a longer one offered", async ({
   page,
 }) => {

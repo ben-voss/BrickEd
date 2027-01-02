@@ -74,10 +74,14 @@ function shapeLabel(part: string): string {
 const longer = ref<Candidate | null>(null);
 watch(
   () => [flex.value?.tooShort, flex.value?.kind.part, Math.round(flex.value?.length ?? 0)],
-  async () => {
+  async (_now, _before, onCleanup) => {
+    // A drag changes the length many times over: an answer for a length since left behind (which may
+    // come after a later one's) is dropped, so the part offered is one that reaches the path as it is.
+    let stale = false;
+    onCleanup(() => (stale = true));
     longer.value = null;
     const found = flex.value?.tooShort ? await store.editor?.longerFlexPart() : null;
-    if (flex.value?.tooShort) longer.value = found ?? null;
+    if (!stale && flex.value?.tooShort) longer.value = found ?? null;
   },
   { immediate: true },
 );

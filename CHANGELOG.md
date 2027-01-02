@@ -139,6 +139,8 @@ and [links](https://example.com) in them.
   with an open stud goes up onto the peg under one. **Select Connected** counts a part held by its peg as joined.
 - Offset plates and jumpers (a 1 x 3 plate with two studs, a 1 x 2 or 2 x 2 jumper) go on the studs their footprint
   covers, in line with the plate below, not half a stud along in line with their own studs.
+- A hose or tube dragged too long for itself offers the longer one that reaches where the drag ended, not one that
+  reached only partway along it (as a busy computer could offer).
 
 ### Faster drawing
 
