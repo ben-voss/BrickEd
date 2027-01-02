@@ -119,7 +119,8 @@ and [links](https://example.com) in them.
 
 ### File icons
 
-- `.ldr`, `.mpd` and `.io` files show BrickEd's icon on a page, with their type beneath it, once the app is installed.
+- `.ldr` and `.mpd` files show BrickEd's icon on a page, with their type beneath it, once the app is installed.
+- BrickEd is in Open With for Studio's `.io` files, but never takes them over: they keep Studio's icon, and Studio stays their app.
 - On a Mac the app declares `.ldr` and `.mpd` as LDraw model types (plain text, and 3D content), so macOS knows them by type and not only by extension. Studio's `.io` is left for Studio to declare.
 - The toolbar shows the app icon's brick, in its selection corners, beside BrickEd's name.
 - On a Mac the app draws its own title bar: BrickEd's mark and name beside the traffic lights, a dash and the document in front's name (with Edited when it has unsaved changes), and Settings at the right. The toolbar no longer repeats the name or Settings there.

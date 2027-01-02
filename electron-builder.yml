@@ -28,6 +28,8 @@ extraResources:
     to: icon.png
 
 # Each with its icon (resources/file-<ext>.icns on macOS, .ico on Windows; see build/icon/makeIcon.ts).
+# Studio's .io isn't here: that is Studio's, and BrickEd is only one of the apps that can open
+# it, with no icon of its own for it (mac.extendInfo below, and resources/installer.nsh).
 fileAssociations:
   - ext: ldr
     name: LDraw Model
@@ -37,10 +39,6 @@ fileAssociations:
     name: LDraw Multi-Part Model
     role: Editor
     icon: file-mpd
-  - ext: io
-    name: BrickLink Studio Model
-    role: Editor
-    icon: file-io
 
 mac:
   category: public.app-category.graphics-design
@@ -54,6 +52,12 @@ mac:
   # the formats are LDraw.org's, not BrickEd's. Studio's .io is left to Studio to declare.
   # The icons are the ones the file associations above copy into the app's Resources.
   extendInfo:
+    # Studio's .io: BrickEd opens it when asked (Open With), but never as the default, and gives it no icon.
+    CFBundleDocumentTypes:
+      - CFBundleTypeName: BrickLink Studio Model
+        CFBundleTypeExtensions: [io]
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
     UTImportedTypeDeclarations:
       - UTTypeIdentifier: org.ldraw.ldr
         UTTypeDescription: LDraw Model
@@ -81,6 +85,8 @@ win:
 
 nsis:
   oneClick: false
+  # Adds BrickEd to Open With for Studio's .io, without taking the extension over.
+  include: resources/installer.nsh
   allowToChangeInstallationDirectory: true
 
 linux:

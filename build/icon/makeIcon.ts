@@ -17,7 +17,6 @@
  *
  *   resources/file-ldr.{svg,icns,ico}   LDraw models
  *   resources/file-mpd.{svg,icns,ico}   LDraw multi-part models
- *   resources/file-io.{svg,icns,ico}    BrickLink Studio models
  *
  * Run: node build/icon/makeIcon.ts
  *
@@ -172,7 +171,7 @@ function markSvg(): string {
 }
 
 /** The file types with icons of their own (electron-builder.yml's fileAssociations), by extension: their labels. */
-const FILE_TYPES = { ldr: "LDR", mpd: "MPD", io: "IO" };
+const FILE_TYPES = { ldr: "LDR", mpd: "MPD" };
 
 /** A page with its top-right corner folded over (1024 x 1024), and the fold. */
 const PAGE = "M234 50 H634 L834 250 V930 a44 44 0 0 1 -44 44 H234 a44 44 0 0 1 -44 -44 V94 a44 44 0 0 1 44 -44 Z";
