@@ -6,8 +6,6 @@
 
 # Roadmap
 
-- Make file icon distinct from the app icon.
-
 - Add part prices from Bricklink.   Show prices in the parts chooser tool tips and the part preview panel.  Show the total cost for all the parts in the model.
 
 - Add uploading a wanted list into Bricklink & updating an existing parts list.  This will require some kind of account authorization.
