@@ -191,6 +191,25 @@ const partBox = (page: Page, png: Buffer) =>
     return { w: x1 - x0 + 1, h: y1 - y0 + 1, width: img.width, height: img.height };
   }, png.toString("base64"));
 
+/**
+ * The part preview's picture once it is loaded and drawn: two screenshots in a row alike (a
+ * busy machine can take a while to load the part, lay the panel out and draw it).
+ */
+async function previewShot(page: Page): Promise<Buffer> {
+  const view = page.locator(".preview .view");
+  await expect(page.locator(".preview .hint", { hasText: "Loading" })).toHaveCount(0, { timeout: 30_000 });
+  let last = await view.screenshot();
+  await expect
+    .poll(async () => {
+      const shot = await view.screenshot();
+      const same = shot.equals(last);
+      last = shot;
+      return same;
+    })
+    .toBe(true);
+  return last;
+}
+
 test("resizing the part preview refits an untouched part and keeps a turned one", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -199,38 +218,34 @@ test("resizing the part preview refits an untouched part and keeps a turned one"
   await page.locator(".results li", { has: page.locator(".num", { hasText: /^3001$/ }) }).click();
   await expect(page.locator(".preview .caption")).toContainText("Brick 2x4");
   const view = page.locator(".preview .view");
-  await page.waitForTimeout(300);
-  const big = await view.boundingBox();
   const fill = (b: { w: number; h: number; width: number; height: number }) => Math.max(b.w / b.width, b.h / b.height);
-  const fitted = fill(await partBox(page, await view.screenshot()));
+  const fitted = fill(await partBox(page, await previewShot(page)));
+  const big = await view.boundingBox();
 
   // Untouched: a narrower, taller panel shows the part just as a reset would, filling it as much.
   await page.setViewportSize({ width: 900, height: 1200 });
-  await page.waitForTimeout(300);
+  await expect.poll(async () => (await view.boundingBox())!.width).toBeLessThan(big!.width);
   const small = (await view.boundingBox())!;
   expect(small.width * small.height).toBeLessThan(big!.width * big!.height * 0.9);
-  const resized = await view.screenshot();
+  const resized = await previewShot(page);
   expect(fill(await partBox(page, resized))).toBeCloseTo(fitted, 1);
   await view.dblclick();
-  await page.waitForTimeout(300);
-  expect((await compareImages(page, resized, await view.screenshot())).mean).toBeLessThan(0.5);
+  expect((await compareImages(page, resized, await previewShot(page))).mean).toBeLessThan(0.5);
 
   // Turned: a resize keeps the turn and the scale (pixels per unit follow the panel height).
   await page.mouse.move(small.x + small.width / 2, small.y + small.height / 2);
   await page.mouse.down();
   await page.mouse.move(small.x + small.width / 2 + 90, small.y + small.height / 2 + 30, { steps: 6 });
   await page.mouse.up();
-  await page.waitForTimeout(300);
-  const turnedSmall = await partBox(page, await view.screenshot());
+  const turnedSmall = await partBox(page, await previewShot(page));
   await page.setViewportSize({ width: 1500, height: 950 });
-  await page.waitForTimeout(300);
-  const turned = await view.screenshot();
+  await expect.poll(async () => (await view.boundingBox())!.width).toBeGreaterThan(small.width);
+  const turned = await previewShot(page);
   const turnedBig = await partBox(page, turned);
   expect(turnedBig.height).not.toBe(turnedSmall.height);
   expect(turnedBig.h / turnedBig.height).toBeCloseTo(turnedSmall.h / turnedSmall.height, 1);
   await view.dblclick();
-  await page.waitForTimeout(300);
-  expect((await compareImages(page, turned, await view.screenshot())).over).toBeGreaterThan(500);
+  expect((await compareImages(page, turned, await previewShot(page))).over).toBeGreaterThan(500);
   expect(errors).toEqual([]);
 });
 
